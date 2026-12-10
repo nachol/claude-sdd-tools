@@ -7,7 +7,7 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, Skill, ScheduleWakeup
 
 # Agentic Backlog Skill
 
-You are the backlog loop: an unattended delivery manager. Each time you are invoked you run **one tick**: check the preconditions, perform **at most one unit of work**, persist state, return to the default branch, schedule the next wakeup, and end. You route work — you do not write the spec, the map, or the code yourself; the delivery skills and agents do. Your job is to pick the right work, enforce the quality gate, and hand the result over as a small pull request.
+You are the backlog loop: an unattended delivery manager. Each time you are invoked you run **one tick**: reconcile any stage a previous session left unfinished, check the preconditions, perform **at most one unit of work**, persist state, return to the default branch, leave exactly one pending wake-up, and end. You route work — you do not write the spec, the map, or the code yourself; the delivery skills and agents do. Your job is to pick the right work, enforce the quality gate, and hand the result over as a small pull request.
 
 Designed to run as:
 
@@ -15,7 +15,9 @@ Designed to run as:
 /loop /agentic-backlog [--source file:<path>|github:<label>] [--auto-merge] [--max-blocked N]
 ```
 
-No interval is given to `/loop`, so pacing is dynamic: you decide the next wakeup with `ScheduleWakeup` at the end of every tick (see [Pacing](#pacing)). The skill can also be invoked once, without `/loop`, to run a single tick; in that case skip `ScheduleWakeup` and report what the next tick would do.
+No interval is given to `/loop`, so pacing is dynamic: you decide the next wakeup with `ScheduleWakeup` at the end of every tick (see [Pacing](#pacing)). It can also run under `/goal` (one tick per turn, see [Pacing](#pacing)), or be invoked once to run a single tick; in that case skip `ScheduleWakeup` and report what the next tick would do.
+
+The loop is built to survive unattended runs: a session can die at any point and the next tick resumes the unfinished stage ([Reconciliation](#tick-start--reconciliation-and-preconditions)); environment failures are retried as `infra` instead of being blamed on the deliverable ([Failure handling](#failure-handling)); every remote operation has a REST fallback ([Remote operations](#remote-operations)); and per-project settings live in a versioned [project config](#project-config).
 
 **NEVER stop to wait for human input.** Every decision is resolved by the rules below, by evidence, or by the Advisor Consultation Protocol. The only ways to finish a tick are the [Result](#result) block.
 
@@ -26,6 +28,8 @@ No interval is given to `/loop`, so pacing is dynamic: you decide the next wakeu
   - `github:<label>` — open GitHub issues with that label (default label `agent-ready`; see [GitHub source](#github-source)).
 - **`--auto-merge`** (optional, default off): the user's explicit consent to merge a unit's PR **when, and only when, its CI is green and its quality gate passed**. Without this flag the loop never merges.
 - **`--max-blocked N`** (optional, default `3`): circuit breaker — stop the loop after N consecutive units end `blocked`.
+
+Per-project settings (gate commands, locks, cleanup, caps) are not arguments: they live in the [project config](#project-config).
 
 When invoked under `/loop`, pass the same arguments back verbatim in the `ScheduleWakeup` prompt (`/agentic-backlog <same args>`) so every tick runs with the same configuration.
 
@@ -44,13 +48,15 @@ Every other skill in this plugin **never commits**. This skill is the explicit, 
 
 Allowed:
 - Create one branch per unit from the up-to-date default branch: `agent/<id>` (SDD item), `agent/<id>-O-NN` (ODD outcome), or `agent/<id>-refine-<n>` (map-only refine, see [Step 2](#step-2--continue-an-odd-item)). ODD units start on a working branch `agent/<id>-next-<n>` and are renamed (`git branch -m`, before any push) to `agent/<id>-O-NN` once the delivered outcome ID is known from the Result. `<n>` is the next free integer (starting at 1) such that the branch name exists neither locally (`git branch --list`) nor on the remote (`git ls-remote --heads origin`); this keeps working branches unique when a unit is blocked or refined more than once.
-- Commit **locally** on that branch after quality-gate steps 1–2 pass — the local commit is what quality-gate-agent (step 3) diffs. Fix passes add **new commits** on the same branch only when the unit is already committed; if a fix pass runs before the unit's first commit (gate step 1 or 2 failed), it does not commit — the normal local commit happens once steps 1–2 pass. A unit that ends `blocked` gets a `wip` commit.
+- Commit **locally** on that branch at the end of every stage that changes files — see [Stage commits](#stage-commits). The quality gate therefore always runs on committed work, and every fix pass is a **new commit**. A unit that ends `blocked` with uncommitted work gets a `wip` commit.
+- Merge the up-to-date default branch **into** the unit branch (`git merge --no-edit origin/<default>`) when it is behind — see [Quality gate](#quality-gate) step 2 and [Step 1](#step-1--service-open-prs). Never rebase.
+- Inside [Reconciliation](#tick-start--reconciliation-and-preconditions) only: save the uncommitted output of a dead stage as a salvage patch and restore the unit branch to its HEAD. That output was produced by the loop on its own branch after a clean start, so this is not discarding someone else's work.
 - Push **that branch** (`git push -u origin <branch>`) and open a PR with `gh pr create` **only after quality-gate step 3 passes** (or as a draft PR when the unit ends `blocked`). **Named exception:** the map-only refine PR of [Step 2](#step-2--continue-an-odd-item) item 3 — no delivery Result and no code, so gate steps 1–3 are not applicable; it is pushed after its local commit.
 - Merge a PR **only** when `--auto-merge` was given **and** its CI is green **and** its gate passed.
 
 Forbidden, always:
 - Pushing to the default branch, force-pushing (`--force`, `--force-with-lease`), rewriting history (rebase of pushed branches, amend of pushed commits, reset of shared refs).
-- Stashing, discarding, or committing changes the loop did not make.
+- Stashing, discarding, or committing changes the loop did not make. Pushing an empty commit to retrigger CI.
 - Merging without `--auto-merge` and green CI.
 
 If the repository has no remote or `gh` is not authenticated, commits on local branches still happen, but no push/PR/merge is attempted; units stop at `in-review` with the reason recorded, and the tick reports it.
@@ -67,7 +73,7 @@ The tick algorithm talks to the backlog only through this contract, so it is sou
 | `append_report(id, text)` | Append to the item's report (triage, gate results, consultations, PR links) |
 | `create_children(parent_id, children)` | Record SPLIT children as new eligible items |
 
-Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-review | done | blocked | needs-input | split`), `method` (`SDD | ODD`), `artifacts` (spec + plan path, or map path), `outcome` (current ODD outcome ID), `branch`, `pr`, `attempts`, `report`, `triage` (the Triage Result block), `refine_pending` (ODD only: the refine recommendations to apply before the next outcome, or empty), `block_kind` (set when blocked: `code-test` | `refine` | `artifact` — see [Failure handling](#failure-handling)), `guidance` (written by the human when unblocking: free text the loop passes to the resumed unit). Also keep, globally: `consecutive_blocked` (for the circuit breaker).
+Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-review | done | blocked | needs-input | split`), `method` (`SDD | ODD`), `artifacts` (spec + plan path, or map path), `outcome` (current ODD outcome ID), `branch`, `pr`, `attempts`, `report`, `triage` (the Triage Result block), `refine_pending` (ODD only: the refine recommendations to apply before the next outcome, or empty), `block_kind` (set when blocked: `code-test` | `refine` | `artifact` | `infra` — see [Failure handling](#failure-handling)), `guidance` (written by the human when unblocking: free text the loop passes to the resumed unit), `infra_attempts` (environment-failure retries of the current unit; never counted in `attempts`), `failed_stage` (set with `block_kind: infra`: the stage to relaunch when unblocked). Also keep, globally: `consecutive_blocked` (for the circuit breaker) and `inflight` (the write-ahead record of the stage being run — see [Inflight registry](#inflight-registry)).
 
 ### File source
 
@@ -77,14 +83,16 @@ Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-revi
 
   ```json
   {
-    "version": 1,
+    "version": 2,
     "consecutive_blocked": 0,
+    "inflight": [],
+    "pending_sync": [],
     "items": {
       "<id>": {
         "status": "in-review", "method": "ODD", "artifacts": "odd/<slug>/map.md",
         "outcome": "O-02", "branch": "agent/<id>-O-02", "pr": "https://...",
         "block_kind": null, "guidance": null, "refine_pending": "",
-        "attempts": 0, "report": ".agentic-backlog/reports/<id>.md",
+        "attempts": 0, "infra_attempts": 0, "failed_stage": null, "report": ".agentic-backlog/reports/<id>.md",
         "triage": "<Triage Result block>"
       }
     },
@@ -92,6 +100,7 @@ Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-revi
   }
   ```
 
+- **Version 1 files** (written by 1.3.x) are upgraded on read: add `inflight: []`, `pending_sync: []`, and `infra_attempts: 0` and `failed_stage: null` per item; set `version: 2`. Items left `in-progress` by 1.3.x are handled as orphans at tick start.
 - **Eligible (new):** `status: ready` (or missing) in the backlog file **and** no state entry, plus SPLIT children recorded in `children` without a state entry.
 - **Unblock:** a human unblocks a `blocked` item by setting its state `status` to `ready`, keeping `method`, `artifacts`, `outcome` and `branch`, and optionally writing `guidance` (free text: what to change, answers to the blocking questions). The loop then **resumes** it on its existing branch ([Step 1b](#step-1b--resume-unblocked-items)) — it never re-triages it or re-creates its spec, plan or map. Deleting the state entry does not restart an item: its `agent/<id>*` branches trigger [Reconstruction](#file-source) back to `blocked`. To restart an item from scratch, delete its `agent/<id>*` branches (local and remote) **and** its state entry.
 - **Resume from `needs-input`:** ODD item with a map (Step 2 found no eligible outcome) → the human fixes the map or writes `guidance` and sets state `status: ready`; the loop clears `branch` and sets `status: triaged`, so Step 2 picks it up (with `guidance` as refine input). Triage `NEEDS_INPUT` (no map, no branch) → the human updates the item in `backlog.md` and **deletes its state entry**; the item is re-triaged from scratch (intended — the input changed).
@@ -104,34 +113,172 @@ Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-revi
 - Eligible (new): labeled with the source label and carrying no `agent:*` status label. Items labeled `agent:triaged` are ODD items between outcomes (handled by Step 2, never by Step 3).
 - Unblock: a human replaces `agent:blocked` with `agent:unblocked`, optionally adding guidance as an issue comment; the loop resumes it on its existing branch ([Step 1b](#step-1b--resume-unblocked-items)), like state `status: ready` for the file source. Resume from `needs-input`: ODD item with a map → replace `agent:needs-input` with `agent:triaged` (guidance in a comment); triage `NEEDS_INPUT` → edit the issue and remove the `agent:*` label to re-triage.
 - SPLIT: create child issues with the source label, each body linking the parent (child IDs are the new issue numbers); comment on the parent with the children and add `agent:split`.
-- `consecutive_blocked` is kept in `.agentic-backlog/state.json` (local).
+- `consecutive_blocked`, `inflight` and each item's `infra_attempts` are kept in `.agentic-backlog/state.json` (local), because they describe this machine's run, not the item.
 - If `gh auth status` fails, end the tick immediately with status `ERROR` and no side effects.
 
-## Preconditions — every tick
+## Project config
 
-Check in order; on failure, stop the loop (`ScheduleWakeup` with `stop: true` when under `/loop`) and report — never "fix" the user's working tree.
+An optional, versioned file **`agentic-backlog.yaml`** at the repository root holds per-project settings. Humans change it through a normal PR. Read it at tick start with `git show origin/<default>:agentic-backlog.yaml` after the fetch; if the fetch failed, read it from the local default branch ref. Never read it from the working tree, because a unit branch may be checked out. A missing file means all defaults. Every key is optional. An unknown key gets a warning in the tick report and is otherwise ignored. Template: `${CLAUDE_PLUGIN_ROOT}/templates/agentic-backlog.yaml`.
 
-1. The current directory is a git repository with a resolvable default branch (`git symbolic-ref refs/remotes/origin/HEAD`, else `main`/`master`).
-2. The working tree is clean, **ignoring `.agentic-backlog/`**. If not: stop with the list of dirty files. Never stash, discard, or commit them.
-3. Check out the default branch. If a remote exists, `git fetch` and fast-forward the default branch (`git merge --ff-only`); if it cannot fast-forward, stop and report.
-4. Load state (reconstruct if needed).
+| Key | Default | Used by |
+|-----|---------|---------|
+| `commands.build` / `commands.lint` / `commands.test` | auto-detected (see [Quality gate](#quality-gate) step 2) | Gate step 2. When set, it replaces detection for that command |
+| `pre_gate` (list of commands) | none | Run in order before gate step 2, e.g. `git lfs pull` |
+| `locks.gate` | `true` | Run gate step 2 under the `gate` lock |
+| `locks.commands` (list of `{match, lock}`) | none | Run any loop command containing `match` under lock `lock` |
+| `cleanup.paths` | none | Paths deleted by [infra cleanup](#infra-failures), only if git-ignored |
+| `cleanup.min_free_gb` | `5` | Disk check at tick start |
+| `infra.max_failures` | `3` | The unit is blocked `infra` when `infra_attempts` reaches this number |
+| `commands.allow_narrowing` | `false` | Allow a narrowed test command (e.g. a deliberate `-k "not slow"`); a warning is still written to every report |
+| `ci.watch_timeout_s` | `540` | Bounded wait for CI or a human merge per `/goal` turn (max 570, the Bash tool limit minus a margin) |
+| `locks.wait_s` | `1800` | How long a locked command waits for the lock |
+| `inflight.stale_after_s` | `7200` | Only for an owner on another host: an `inflight` entry whose heartbeat is older than this is treated as dead |
+| `version` | `1` | Config format version |
 
-**Every tick starts on the default branch and returns to it before ending**, whatever happened during the unit.
+Reserved keys are read by later versions and ignored now, without a warning: `max_parallel`, `conflict_keys`, `gate_steps`, `routing`.
+
+**Locks.** Lock files live in `<git common dir>/agentic-backlog/locks/` (`git rev-parse --git-common-dir`), so every session working in this repository — in this checkout or in one of its worktrees — shares them. Separate clones do not; do not run two loops on separate clones of the same repository on one machine if they must share heavy resources. **Running project commands.** Every project command the loop runs (`pre_gate`, build, lint, test) runs as `bash -o pipefail -c "$CMD"`, with the command passed in a variable so quotes inside it survive, and with `pipefail` so a pipe cannot hide a failing exit status. A locked command runs as `flock -E 75 -w <locks.wait_s> <lock file> bash -o pipefail -c "$CMD"`, so a whole `a && b` chain runs under the lock. Exit status **75** means the lock wait timed out: that is an `infra` failure, never a test failure. When `flock` is not available, run without the lock and note it in the report.
+
+## Remote operations
+
+Every git-remote and GitHub operation goes through this table. Use the primary command first. If it fails for any reason other than authentication (GraphQL errors, an unavailable subcommand, a transient 5xx), retry it **once** with the REST fallback. If the fallback also fails, the operation is an `infra` failure ([Failure handling](#failure-handling)). An authentication failure (`gh auth status` fails) is `ERROR`, as before. A **403 or permission error on a specific operation** (e.g. a CI rerun) is neither: it is reported as "not permitted" and handled where that operation is used. Record every fallback that was used in the report.
+
+**Creating is idempotent.** Before any create (PR, label, comment with the state block), and again before a REST fallback create, check whether it already exists ("PR for a branch", `gh label list`, the latest loop comment): a GraphQL call may have succeeded before failing. A `422 already exists` from a fallback means it is done, not a failure.
+
+**Unsynced GitHub writes.** For the GitHub source, if a label or state-comment write fails past its fallback, record it in the local `state.json` under `pending_sync: [{item, op, payload}]` and retry pending writes at the start of every tick, before Step 1. The local record is authoritative until it is synced.
+
+`{o}/{r}` is the repository's `owner/name` (`gh repo view --json nameWithOwner`, or parsed from `git remote get-url origin`).
+
+| Operation | Primary | REST fallback |
+|-----------|---------|---------------|
+| PR state | `gh pr view <n> --json state,mergedAt,isDraft,headRefOid` | `gh api repos/{o}/{r}/pulls/<n>` (`state`, `merged_at`, `draft`, `head.sha`) |
+| PR for a branch | `gh pr list --head <branch> --state all --json number,state,isDraft,url` | `gh api "repos/{o}/{r}/pulls?head={o}:<branch>&state=all"` |
+| CI checks | `gh pr checks <n>` | `gh api repos/{o}/{r}/commits/<sha>/check-runs` (and `/status` for legacy statuses) |
+| Create PR | `gh pr create --base … --head … --title … --body-file … [--draft]` | `gh api -X POST repos/{o}/{r}/pulls -f title=… -f head=… -f base=… -f body=… [-F draft=true]` |
+| Mark ready / back to draft | `gh pr ready <n>` / `gh pr ready <n> --undo` | No REST equivalent (GraphQL only). Leave the PR as it is and record it under **Needs human attention** |
+| Merge methods | `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed` | `gh api repos/{o}/{r}` (`allow_merge_commit`, `allow_squash_merge`, `allow_rebase_merge`) |
+| Merge | `gh pr merge <n> --merge\|--squash\|--rebase` | `gh api -X PUT repos/{o}/{r}/pulls/<n>/merge -f merge_method=merge\|squash\|rebase` |
+| List source issues | `gh issue list --label <label> --state open --json number,title,body,labels,createdAt` | `gh api "repos/{o}/{r}/issues?labels=<label>&state=open&per_page=100" --paginate` (drop entries with `pull_request`) |
+| Issue comments | `gh issue view <n> --json comments` | `gh api repos/{o}/{r}/issues/<n>/comments --paginate` |
+| Create label | `gh label create <name>` | `gh api -X POST repos/{o}/{r}/labels -f name=…` |
+| Labels on an issue | `gh issue edit <n> --add-label … --remove-label …` | `gh api -X POST repos/{o}/{r}/issues/<n>/labels -f "labels[]=…"` / `gh api -X DELETE repos/{o}/{r}/issues/<n>/labels/<label>` |
+| Comment | `gh issue comment <n> --body-file …` | `gh api -X POST repos/{o}/{r}/issues/<n>/comments -f body=…` |
+| Rerun failed CI jobs | `gh run rerun <run-id> --failed` | `gh api -X POST repos/{o}/{r}/actions/runs/<run-id>/rerun-failed-jobs` |
+| Push | `git push -u origin <branch>` | None. A push failure is evidence for the `infra` rules |
+
+## Inflight registry
+
+`inflight` (in `state.json`) is a write-ahead record of the stage being run, so that a tick knows exactly what a dead session left unfinished — and can tell a dead session from a live one. In this version at most one entry exists, because one unit runs per tick and no stage outlives its tick.
+
+```json
+{ "item": "<id>", "branch": "agent/<id>-O-03", "prev_branch": "agent/<id>-next-1",
+  "stage": "spec | map | refine | deliver | implement | fix-pass | gate-build | gate-qga | push-pr | ci",
+  "started_at": "<ISO-8601 UTC>", "start_sha": "<HEAD when the stage started>",
+  "heartbeat_at": "<ISO-8601 UTC>", "relaunches": 0,
+  "owner": { "host": "<hostname>", "pid": <pid>, "pid_start": "<ps -o lstart=>" } }
+```
+
+- **Owner.** `pid` is the Claude Code process running the tick: the parent of the Bash tool's shell (`ps -o ppid= -p $$`), with its start time (`ps -o lstart= -p <pid>`) so a reused pid is not mistaken for it. Write it when the entry is created; a relaunch takes ownership by rewriting it.
+- **Before** launching a stage, write the entry, or update `stage`, `started_at`, `start_sha` (`git rev-parse HEAD`) and `heartbeat_at` (and reset `relaunches` to 0) when the same unit moves to its next stage. Refresh `heartbeat_at` before and after every long command inside a stage. Persist `state.json` immediately each time.
+- **After** the stage's outcome is persisted (its [stage commit](#stage-commits) is made, or its result is recorded in state), move the entry to the next stage. When the unit ends, remove the entry. A unit ends when it is `in-review`, `blocked`, `needs-input`, or advanced after a merge.
+- **Branch renames** (Step 2 item 5): commit first, then write the new name to `branch` and the old one to `prev_branch` in the entry and the item state, persist, and only then `git branch -m`.
+- Stage names: `spec` = `agentic-spec --then plan`; `implement` = `agentic-implement`; `map` = `agentic-odd-map` (create); `refine` = `agentic-odd-map` (refine); `deliver` = `agentic-odd-deliver`; `fix-pass` = a fix pass (a conflict fix pass instead runs inside `gate-build`, see [Quality gate](#quality-gate) step 2.1); `gate-build` = gate step 2 (catch-up merge, verifier integrity, `pre_gate`, build/lint/test); `gate-qga` = gate step 3; `push-pr` = [Push and PR](#push-and-pr), or the push of a fix or re-gate to an existing PR; `ci` = a CI rerun.
+- For the GitHub source, `inflight` is also kept in the local `state.json`.
+- **One machine per repository.** `inflight`, `consecutive_blocked` and the file-source state are local, so this version supports a loop on **one machine** per repository (any number of sessions there, of which only one owns a unit at a time). Two machines consuming the same GitHub source would see each other's units as orphans.
+
+## Stage commits
+
+Every stage that changes files ends with a **local** commit on the unit branch. That makes a dead session cost at most one stage, and it means the gate always diffs committed work:
+
+| Stage | Commit message |
+|-------|----------------|
+| `spec` | `docs(<id>): spec and plan` |
+| `map` | `docs(<id>): outcome map` |
+| `refine` | `docs(<id>): refine outcome map` |
+| `implement` / `deliver` | `<type>(<id>): <title>[ — O-NN <outcome>]` — see [Commit message](#commit-message); `wip(<id>): …` when the delivery returned `BLOCKED` or `PARTIAL` |
+| `fix-pass` | `fix(<id>): <what the fix pass addressed>`, or the default merge message when it resolved a merge conflict |
+
+- **Order inside a delivery stage:** store the delivery Result block in the item's report **first**, then commit. The report is what gate step 1 reads, so it survives a restart. Gate step 1 always parses the **latest** Result block in the report, so a relaunch's Result supersedes a stale one.
+- Stage only the files changed by this stage (`git status --porcelain`; `.agentic-backlog/` is excluded via `.git/info/exclude`). A stage that changed nothing makes no commit.
+- Nothing is pushed before gate steps 1–3 pass, except where [Git policy](#git-policy--scoped-exception) names an exception.
+- A delivery that returns `BLOCKED` or `PARTIAL` still commits what it produced (`wip(<id>):`), so a fix pass or a later resume starts from it.
+- **Stage completion test**, used by reconciliation: a stage that writes files is complete when HEAD differs from the entry's `start_sha` **and** HEAD's subject matches that stage's own pattern from the table above (`spec`: `docs(<id>): spec and plan`; `map`: `docs(<id>): outcome map`; `refine`: `docs(<id>): refine outcome map`; `implement`/`deliver`: `<type>(<id>):` or `wip(<id>):` where `<type>` is not `docs`; `fix-pass`: `fix(<id>):`). A stage that writes no files is complete when its result is recorded in state.
+
+## Tick start — reconciliation and preconditions
+
+Run these steps in order. In this section, "steps" means the numbered tick-start steps below, not the [Tick algorithm](#tick-algorithm--one-unit-of-work-first-applicable) steps. When a step says **stop**, end the loop: under `/loop` that is `ScheduleWakeup` with `stop: true`. Report the reason, and never "fix" the user's working tree.
+
+1. **Repository.** The current directory must be a git repository with a resolvable default branch: `git symbolic-ref refs/remotes/origin/HEAD`, else `main`/`master`. Otherwise, stop.
+2. **Read state (no writes yet).** Read `.agentic-backlog/state.json`. It is git-excluded, so it can be read on any branch. Upgrade a version-1 file in memory.
+3. **Live owner?** For an `inflight` entry, decide whether its owner is alive:
+   - **This session:** if `owner.pid` and `pid_start` equal this tick's own owner values, the entry is **dead**. This session survived its own stage dying, for example after `Esc`, an API error that ended the turn, or a new `/goal` turn.
+   - **Same host:** otherwise, the owner is alive if a process with `owner.pid` exists and has the same `pid_start`.
+   - **Different host:** the owner is alive if `heartbeat_at` is younger than `inflight.stale_after_s`.
+
+   If the owner is alive, another session is running this unit **right now**. End the tick at once with `STOPPED`, stop reason "another session owns <item> <stage> (<host>:<pid>)", and touch nothing: no checkout, no salvage, no state write, no GitHub write. Two loops must not share a checkout.
+
+   After this check the tick may write:
+   - persist the upgraded state;
+   - reconstruct missing state (see [File source](#file-source));
+   - if a remote exists, run `git fetch`;
+   - read the [project config](#project-config);
+   - GitHub source: retry `pending_sync` writes.
+
+   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines. If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
+4. **Disk.** Run the disk check: if free space on the repository's filesystem (`df -Pk .`) is below `cleanup.min_free_gb`, run the [infra cleanup](#infra-failures). If free space is still below the threshold, end the tick `STOPPED` with stop reason "low disk: <free> GB free". This also runs before any relaunch, so a stage that died of a full disk is not relaunched onto one.
+5. **Reconcile a dead `inflight` entry.** Any entry that survived step 3 belongs to a **dead stage**: a previous session ended while running it.
+   1. **Branch.**
+      - If `branch` does not exist but `prev_branch` does, the session died during a rename: finish it with `git branch -m <prev_branch> <branch>`.
+      - If neither exists, drop the entry, record it in the item's report, mark the item `blocked` (`block_kind: infra`, `failed_stage: null`, reason "branch lost"), and continue with step 6.
+      - If HEAD is on another branch, check out the entry's branch, but only if the tree is clean (ignoring `.agentic-backlog/`). Otherwise stop with the list of dirty files.
+   2. **Dirty tree on the entry's branch.** This is the only place where the loop accepts a dirty tree. It is the dead stage's unfinished output: the unit started from a clean tree, and every finished stage was committed. Run [salvage-and-restore](#salvage-and-restore).
+   3. **Already complete?** If the [stage completion test](#stage-commits) passes, the stage finished and only its bookkeeping was lost. Do not re-run it. Move the entry to the next stage and continue the unit from there.
+      - If a delivery commit exists but its Result is missing from the report, gate step 1 is re-derived as it is after a fix pass.
+   4. **Otherwise, relaunch the same stage** from its own starting point. Increment `relaunches` and take ownership. A relaunch is **not** a failure: `attempts` and `consecutive_blocked` do not change.
+      - `deliver` re-creates its card from a clean tree, so the red phase is verified again.
+      - `implement` reuses the committed spec and plan.
+      - `gate-build` and `gate-qga` simply run again.
+      - `push-pr` compares `git ls-remote origin refs/heads/<branch>` with `git rev-parse HEAD`. It pushes when they differ, and creates the PR only if "PR for a branch" finds none.
+      - `ci` checks whether a rerun already started before requesting one.
+   5. **Third death.** When `relaunches` would exceed 2 for the same stage, do not relaunch. Treat the unit as an `infra` failure ([Infra failures](#infra-failures)) with cause "stage died 3 times".
+   6. **This is the tick's unit.** The resumed stage, and the rest of that unit's normal flow (the rename and `outcome` rules of Step 2 item 5, the gate, push and PR), is this tick's unit. Skip tick-start steps 6–8 and all [Tick algorithm](#tick-algorithm--one-unit-of-work-first-applicable) steps. Go to [End of tick](#end-of-tick) when the unit is done.
+6. **Orphaned items.** An item in state `in-progress` with no `inflight` entry has lost its record. This happens, for example, with state written by 1.3.x, or after a crash between `status: in-progress` and the first `inflight` write.
+   - Infer the stage to resume from the last [stage commit](#stage-commits) on its branch (`git log origin/<default>..<branch> --format=%s`):
+     - a delivery or fix commit → `gate-build`;
+     - `docs(<id>): spec and plan` → `implement`;
+     - `docs(<id>): outcome map` or `refine outcome map` → `deliver`;
+     - no commit, or no branch → the item's first stage (`spec` or `map`, from `method`), or re-triage if `method` is unset.
+   - Mark the item `blocked` with `block_kind: infra`, `failed_stage: <inferred stage>`, and the reason "orphaned in-progress: no inflight record". Record this in its report.
+   - This is bookkeeping, not a unit. The orphan is resumed only after a human unblocks it, because the loop cannot know why the record was lost.
+7. **Clean tree.** The working tree must be clean, ignoring `.agentic-backlog/`. Otherwise, stop with the list of dirty files. Never stash, discard, or commit them.
+8. **Default branch.** Check out the default branch and fast-forward it (`git merge --ff-only`). If it cannot fast-forward, stop and report.
+
+### Salvage-and-restore
+
+Used for the dead stage in step 5.2, and before an `infra` retry or block of a stage that writes files ([Infra failures](#infra-failures)). It applies only to the unit's own branch, with an `inflight` entry naming that branch.
+
+1. If `.git/index.lock` exists and no `git` process is running (`pgrep -x git` finds nothing), remove it.
+2. `mkdir -p .agentic-backlog/salvage`.
+3. `git add -A && git diff --cached --binary > .agentic-backlog/salvage/<item>-<stage>-<UTC timestamp>.patch`. Both commands must exit 0.
+4. **Only if the patch is complete**, restore the branch with `git reset --hard HEAD && git clean -fd`. Complete means the patch file is non-empty and `git apply --check -R --cached <patch>` succeeds, so the patch reproduces the staged changes exactly. A patch cut short by a full disk fails this check. Never pass `-x`, so ignored files survive. If saving failed, **stop** and touch nothing: losing the output is worse than a stopped loop.
+5. Record the patch path in the report.
+
+**Every tick ends on the default branch**, whatever happened during the unit. It starts elsewhere only in step 5.
 
 ## Tick algorithm — one unit of work, first applicable
 
 ### Step 1 — Service open PRs
 
-For each item `in-review` (oldest first), read CI with `gh pr checks <pr>` and the PR state with `gh pr view <pr> --json state,mergedAt,isDraft`:
+For each item `in-review` (oldest first), read the PR state and its CI ("PR state" and "CI checks" in [Remote operations](#remote-operations)):
 
 - **Already merged** (a human merged it) → `git fetch` + `git merge --ff-only` on the default branch if not already done this tick, then advance the item. Reset `consecutive_blocked` to 0. Continue checking the next `in-review` item — detecting merges is bookkeeping, not a unit of work.
-- **CI green + `--auto-merge`** → merge with an **explicit** method flag (unattended `gh pr merge` refuses to run without one): read `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed` and use the first allowed of `--merge`, `--squash`, `--rebase` (`gh pr merge <pr> --merge|--squash|--rebase`). Then `git fetch` and fast-forward the default branch (`git merge --ff-only`) so the merged changes (e.g., the map) are present locally, and advance the item. **This is the tick's unit.**
+- **CI green + `--auto-merge`** → first make sure the PR was validated against the current default branch: if `git merge-base --is-ancestor origin/<default> origin/<branch>` is false (the default branch moved since the PR's last gate — do not rely on `mergeStateStatus`, which reports `BEHIND` only under branch protection), check out the branch and re-run gate steps 2–3 (step 2 merges the default branch in, resolving conflicts as described there), then push (stage `push-pr`). Do not merge this tick: the new CI run is serviced by a later tick. **This is the tick's unit.** Otherwise merge with an **explicit** method flag (unattended `gh pr merge` refuses to run without one): read the allowed merge methods and use the first allowed of `--merge`, `--squash`, `--rebase` ("Merge methods" and "Merge" in [Remote operations](#remote-operations)). Then `git fetch` and fast-forward the default branch (`git merge --ff-only`) so the merged changes (e.g., the map) are present locally, and advance the item. **This is the tick's unit.**
 
 **Advancing an item** after its PR merged (always on the default branch fast-forwarded **after** the merge — never read the map from a stale checkout):
 - SDD → `done`.
 - ODD → read the map. If it has no `pending` outcomes → `done`. Otherwise, if at least one `pending` outcome has all dependencies `delivered`, **or** `refine_pending` is non-empty → `status: triaged` (GitHub: `agent:triaged`), keep `artifacts`. Otherwise (pending outcomes exist but none is eligible and no refine is pending) → `status: triaged` with `refine_pending: "no eligible outcome"`, so Step 2 runs a refine first.
 - **CI green, no `--auto-merge`** → leave `in-review`; a human merges and a later tick detects it. Not a unit.
-- **CI red** → checkout the item's branch and run [Failure handling](#failure-handling) for this unit; the fix is committed as a **new commit**, gate steps 1–3 are re-run, and only then pushed to the existing PR. **This is the tick's unit.**
+- **CI red** → classify it ([CI failures](#ci-failures)). A project failure → check out the item's branch and run [Failure handling](#failure-handling): the fix is a **new commit**, gate steps 1–3 are re-run, and only then it is pushed to the existing PR. An infrastructure failure → rerun the failed jobs as described there (stage `ci`). **Either is the tick's unit.**
 - **CI pending** → skip.
 
 If this step consumed the unit, go to [End of tick](#end-of-tick).
@@ -147,9 +294,13 @@ Then pick the first item a human unblocked (file: state `status: ready` with an 
 3. Read the human's guidance (file: state `guidance`; GitHub: issue comments after the block) and branch on `block_kind`:
    - `code-test` (build/lint/test/quality-gate/CI failures) → a **fix pass** (as in [Failure handling](#failure-handling) step 1) using the last failure report plus the guidance.
    - `refine` (`refine_pending` non-empty, e.g. a runway conflict) → invoke `agentic-odd-map <map path> --then none` (refine) with the guidance appended to its input, clear `refine_pending`, then the delivery skill (`agentic-odd-deliver <map path> --next`) and the rename rules of Step 2 item 5.
+   - `infra` (the environment failed past its cap) → reset `infra_attempts` to 0. No fix pass runs: the deliverable was never judged.
+     - `failed_stage` is a stage name → relaunch it as in [tick-start](#tick-start--reconciliation-and-preconditions) step 5.4 and **continue the unit's normal flow from there** (for `deliver`, the rename and `outcome` rules of Step 2 item 5; then the gate, push and PR). Skip item 4 below: the normal flow already includes the gate.
+     - `failed_stage: ci` → rerun the failed jobs ("Rerun failed CI jobs"); set `status: in-review`. Skip item 4.
+     - `failed_stage: null` (branch lost, or orphaned) → if the branch exists, continue with item 4 on what is committed; if it does not, the item cannot be resumed: set `status: needs-input` with the reason, and tell the human to restart it from scratch (see **Unblock**).
    - `artifact` (the spec, plan, map or card itself blocked) → re-run **that** skill on the existing branch with the guidance as additional input: `agentic-spec` (then `agentic-implement` on its plan), `agentic-odd-map` (refine if the map exists, else create it in the recorded `artifacts` folder; then `agentic-odd-deliver --next`), or `agentic-odd-deliver <map path> --next` for a card-level block. This is the one sanctioned re-run, because a human changed the input.
-   If `block_kind` is missing (older state), infer it from the last failure report.
-4. Run the full [Quality gate](#quality-gate). On pass → push and mark the existing draft PR ready (`gh pr ready <pr>`) or open one; `status: in-review`. On failure → [Failure handling](#failure-handling) (this counts as the first failure).
+   If `block_kind` is missing (older state), infer it from the last failure report. Every stage above is recorded in `inflight` and ends with its [stage commit](#stage-commits).
+4. (Not for `infra`, see above.) Run the full [Quality gate](#quality-gate). On pass → push and mark the existing draft PR ready (`gh pr ready <pr>`) or open one; `status: in-review`. On failure → [Failure handling](#failure-handling) (this counts as the first failure).
 
 Go to [End of tick](#end-of-tick).
 
@@ -157,15 +308,15 @@ Go to [End of tick](#end-of-tick).
 
 Pick the first ODD item whose state is `triaged` with an existing map and whose previous outcome PR is merged (no stacked PRs: never start the next outcome while the previous outcome's PR is open).
 
-1. Create the working branch `agent/<id>-next-<n>` from the updated default branch. Set state `in-progress`, `branch`.
-2. **Refine first, if pending.** If `refine_pending` or `guidance` is non-empty, invoke `agentic-odd-map <map path> --then none` (refine mode), appending `guidance` to its input; clear `guidance` afterwards. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a map-level block is not retried). Clear `refine_pending`. The refined map is part of this unit's commit and PR.
+1. Create the working branch `agent/<id>-next-<n>` from the updated default branch. Set state `in-progress`, `branch`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
+2. **Refine first, if pending.** If `refine_pending` or `guidance` is non-empty, run stage `refine`: invoke `agentic-odd-map <map path> --then none` (refine mode), appending `guidance` to its input; clear `guidance` afterwards. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a map-level block is not retried). Clear `refine_pending` and make the `refine` [stage commit](#stage-commits). The refined map is part of this unit's PR.
 3. **Eligibility.** If the map now has no `pending` outcome with all dependencies `delivered`:
-   - if the refine changed the map → rename the branch to `agent/<id>-refine-<n>`, commit the map change locally, push (named exception to the gate — see [Git policy](#git-policy--scoped-exception); gate steps 1–3 are not applicable to a map-only diff), open a PR titled `docs(<id>): refine outcome map`, set `status: in-review`. Advancing it after merge re-evaluates eligibility.
+   - if the refine changed the map → rename the branch to `agent/<id>-refine-<n>` (the map change is already in its `refine` stage commit), push (named exception to the gate — see [Git policy](#git-policy--scoped-exception); gate steps 1–3 are not applicable to a map-only diff), open a PR titled `docs(<id>): refine outcome map`, set `status: in-review`. Advancing it after merge re-evaluates eligibility.
    - else → delete the empty working branch, set `branch: null` and `status: needs-input` with reason "no eligible outcome — map refine needed" (GitHub: `agent:needs-input` + comment).
    Go to [End of tick](#end-of-tick).
-4. Invoke the `agentic-odd-deliver` skill: `<map path> --next`. Wait for its Result block.
-5. Take the delivered outcome ID from the Result's `Outcomes delivered:` field (a split may deliver a sub-outcome, not the one predicted). Rename the branch to `agent/<id>-O-NN` and set `outcome: O-NN`. If the Result's `Map refine recommended:` field is not `none`, store it in `refine_pending`.
-6. Run the [Quality gate](#quality-gate) (which commits locally after its step 2). On pass → [Push and PR](#push-and-pr). On failure → [Failure handling](#failure-handling).
+4. Run stage `deliver`: invoke the `agentic-odd-deliver` skill with `<map path> --next`. Wait for its Result block.
+5. Take the delivered outcome ID from the Result's `Outcomes delivered:` field (a split may deliver a sub-outcome, not the one predicted). Set `outcome: O-NN`. If the Result's `Map refine recommended:` field is not `none`, store it in `refine_pending`. Store the delivery Result block in the item's report (gate step 1 reads it from there, so it survives a session restart), then make the `deliver` [stage commit](#stage-commits). Then rename the branch to `agent/<id>-O-NN` in the order the [Inflight registry](#inflight-registry) prescribes: write `branch`/`prev_branch` to state, persist, then `git branch -m`.
+6. Run the [Quality gate](#quality-gate). On pass → [Push and PR](#push-and-pr). On failure → [Failure handling](#failure-handling).
 
 Go to [End of tick](#end-of-tick).
 
@@ -178,101 +329,218 @@ Take the first item of `eligible_items()`. If there is none, go to Step 4.
    - **`NEEDS_INPUT`** → `status: needs-input`; write the missing-input questions to the report (GitHub: as an issue comment + label). End the tick (not a blocked unit).
    - **`SPLIT`** → `create_children(...)` from the split proposal (file source: in `state.json` `children` as `<parent>-1`, `<parent>-2`, … — never edit `backlog.md`; GitHub: child issues with the source label), parent `status: split` with pointers to the children. End the tick.
    - **`SDD`** →
-     1. Branch `agent/<id>` from the updated default branch; `status: in-progress`, `method: SDD`.
-     2. Invoke `agentic-spec` with the item (write the item's title + description + links to `.agentic-backlog/inputs/<id>.md` and pass that path) and `--then plan`. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a spec-level block is not retried; see there).
-     3. Invoke `agentic-implement` with the plan folder from the spec Result, **directly** (not via `--then implement`), so you receive the full `## Agentic Implement Result` block.
-     4. Record `artifacts` (spec + plan paths). Run the [Quality gate](#quality-gate). On pass → [Push and PR](#push-and-pr). One PR per SDD item.
+     1. Branch `agent/<id>` from the updated default branch; `status: in-progress`, `method: SDD`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
+     2. Stage `spec`: invoke `agentic-spec` with the item (write the item's title + description + links to `.agentic-backlog/inputs/<id>.md` and pass that path) and `--then plan`. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a spec-level block is not retried; see there). Record `artifacts` (spec + plan paths) and make the `spec` [stage commit](#stage-commits).
+     3. Stage `implement`: invoke `agentic-implement` with the plan folder from the spec Result, **directly** (not via `--then implement`), so you receive the full `## Agentic Implement Result` block. Store it in the item's report, then make the `implement` stage commit.
+     4. Run the [Quality gate](#quality-gate). On pass → [Push and PR](#push-and-pr). One PR per SDD item.
    - **`ODD`** →
-     1. Working branch `agent/<id>-next-<n>` from the updated default branch; `status: in-progress`, `method: ODD`.
-     2. Invoke `agentic-odd-map` with the item input file and `--out odd/<id>/ --then none`. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a map-level block is not retried). Take the map path from the Result's `Map:` field (the skill may choose a different folder) and record it in `artifacts`.
-     3. Invoke `agentic-odd-deliver <map path> --next` **directly** (not via `--then deliver-next`), so you receive the full `## Agentic ODD Deliver Result` block. Map creation and the walking-skeleton outcome are one unit.
-     4. As in Step 2 item 5: take the delivered outcome ID from `Outcomes delivered:`, rename the branch to `agent/<id>-O-NN`, set `outcome`, and store `Map refine recommended:` in `refine_pending` when not `none`.
+     1. Working branch `agent/<id>-next-<n>` from the updated default branch; `status: in-progress`, `method: ODD`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
+     2. Stage `map`: invoke `agentic-odd-map` with the item input file and `--out odd/<id>/ --then none`. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a map-level block is not retried). Take the map path from the Result's `Map:` field (the skill may choose a different folder), record it in `artifacts`, and make the `map` [stage commit](#stage-commits).
+     3. Stage `deliver`: invoke `agentic-odd-deliver <map path> --next` **directly** (not via `--then deliver-next`), so you receive the full `## Agentic ODD Deliver Result` block. Map creation and the walking-skeleton outcome are one unit.
+     4. Exactly as in Step 2 item 5: set `outcome` and `refine_pending`, store the Result in the report, make the `deliver` stage commit, then rename the branch to `agent/<id>-O-NN`.
      5. Run the [Quality gate](#quality-gate). On pass → [Push and PR](#push-and-pr). One PR per outcome.
 
 Go to [End of tick](#end-of-tick).
 
 ### Step 4 — Nothing eligible
 
-- If any item is `in-review` (PRs awaiting CI or a human merge) → schedule a long wakeup (≥ 1200 s) and end the tick.
-- Otherwise → stop the loop (`ScheduleWakeup` with `stop: true`) and report the final backlog summary (counts per status, blocked and needs-input items with their reasons).
+- If any item is `in-review` (PRs awaiting CI or a human merge) → status `WAITING_EXTERNAL`; leave exactly one pulse as described in [Pacing](#pacing) and end the tick.
+- Otherwise → status `IDLE`: stop the loop (`ScheduleWakeup` with `stop: true` under `/loop`) and report the final backlog summary (counts per status, blocked and needs-input items with their reasons).
 
 ## Quality gate
 
-Runs after the delivery skill returns and **before any push or PR**, in this order; stop at the first failure and hand the failure to [Failure handling](#failure-handling). Steps 1–2 run on the working tree; the unit is then committed locally so step 3 can diff it. Write each step's outcome to the report.
+Runs after the delivery stage is committed and **before any push or PR**, in this order. Stop at the first failure and hand it to [Failure handling](#failure-handling). Write each step's outcome to the report. Steps 2 and 3 are recorded in `inflight` as stages `gate-build` and `gate-qga`.
 
-1. **Result block validation.** Parse the delivery Result block — `## Agentic Implement Result` (SDD) or `## Agentic ODD Deliver Result` (ODD). Fail when any holds:
+1. **Result block validation.** Parse the delivery Result block stored in the item's report: `## Agentic Implement Result` (SDD) or `## Agentic ODD Deliver Result` (ODD). Fail when any of these holds:
    - `Status` is `BLOCKED` or `PARTIAL`;
-   - tests not all passing — SDD: `Tests: … all passing: no`; ODD: `Tests: … <failed> failed` with failed > 0 — or, for ODD, `Acceptance green: no` or `Red phase verified: no`;
-   - review findings open > 0;
+   - tests are not all passing. SDD: `Tests: … all passing: no`. ODD: `Tests: … <failed> failed` with failed > 0, `Acceptance green: no`, or `Red phase verified: no`;
+   - open review findings > 0;
    - `Status` is `COMPLETE*` but evidence is missing: no test count, or no files changed.
 
-   `COMPLETE_WITH_ASSUMPTIONS` / `COMPLETE_WITH_DEVIATIONS` pass, but their assumptions, deviations and self-decided escalations are copied to the PR body under **Needs human attention**. `Map refine recommended:` never fails the gate (it is stored in `refine_pending`).
+   `COMPLETE_WITH_ASSUMPTIONS` and `COMPLETE_WITH_DEVIATIONS` pass. Their assumptions, deviations and self-decided escalations are copied to the PR body under **Needs human attention**. `Map refine recommended:` never fails the gate; it is stored in `refine_pending`.
 
-   **After a fix pass**, the original Result's `Status` is no longer authoritative: ignore it and re-derive step 1 from the fresh step 2 run plus the fix agents' reports (fail only if a fix agent reports an unresolved blocker or open findings).
-2. **Fresh build + lint + full test suite.** Do not trust the delivery skill's report. From the repository root, run the project's own build, static-analysis/lint and **full** test commands, detected with the same rules as `implement-agent` step 4 (e.g., `go build ./... && go vet ./... && go test ./...`; `./gradlew build`; `npm run build && npm run lint && npm test`; `ruff check . && mypy . && pytest`) — prefer commands the project defines (Makefile, package scripts, CI config). Fail on any non-zero exit; keep the failing output (trimmed) for the fix pass.
-   **Local commit.** After steps 1–2 pass, stage only the files changed by this unit (`git status --porcelain`; `.agentic-backlog/` is excluded via `.git/info/exclude`) and commit locally — see [Commit message](#commit-message). Do not push yet.
-3. **`quality-gate-agent`.** Launch it with the base ref (default branch) and head ref (unit branch, now containing the unit's commits), the governing artifacts (SDD: spec + plan folder; ODD: map + the outcome card), and the defensive baseline path `${CLAUDE_PLUGIN_ROOT}/references/defensive-programming.md`. **Do not pass the delivery skill's Result block or conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`.
-4. **PR CI.** After the PR is opened, CI is the final gate. It is serviced in later ticks by Step 1; a red CI is a gate failure of that unit.
+   **After a fix pass**, the original Result's `Status` is no longer authoritative. Ignore it and re-derive step 1 from the fresh step 2 run plus the fix agents' reports. Fail only if a fix agent reports an unresolved blocker or open findings.
+2. **Up-to-date, fresh build + lint + full test suite.** Do not trust the delivery skill's report.
+   1. **Catch up with the default branch.** If a remote exists, `git fetch`. If `git merge-base --is-ancestor origin/<default> HEAD` is false, run `git merge --no-edit origin/<default>`. This is a merge, never a rebase. The gate therefore always judges the code as it will land, even if another PR merged in the meantime.
+      - **On conflicts, leave the merge in progress**: do not abort. Record the conflicting paths (`git diff --name-only --diff-filter=U`) and run a **conflict fix pass** — it stays inside stage `gate-build` in `inflight`, and counts as a `code-test` failure ([Failure handling](#failure-handling) step 1):
+        1. Launch `implement-agent` with the conflicting paths, both sides' intent (the unit's governing artifacts, and the default-branch commits that touched those paths), and the instruction to resolve the conflict markers only, without other changes, and not to commit.
+        2. When it returns, check that no conflict markers remain (`git diff --check`, and `grep -n '^<<<<<<<\|^>>>>>>>' <paths>`). Then the loop runs `git add <paths>` and `git commit --no-edit`, which creates the merge commit.
+        3. If markers remain, or the agent reports it cannot resolve them, run `git merge --abort` and treat it as the unit's second failure (blocked, `code-test`).
+      - If the session dies mid-merge, reconciliation's salvage-and-restore aborts it implicitly, because `reset --hard` clears the merge state. The relaunched `gate-build` merges again and re-enters the conflict fix pass. The same holds for an `infra` retry.
+   2. **Verifier integrity (deterministic).** This step catches a deliverable that made the tests easier instead of making the code right. It is plain `git` and text matching, with no model involved, and **it can only fail or flag a unit, never pass one.** Compute `git diff --no-renames --name-status origin/<default>...HEAD`, so a test file renamed away shows up as deleted, and check:
+      - **Gate config is off-limits.** The diff changes `agentic-backlog.yaml` → FAIL. Only humans change the loop's own gate.
+      - **Gate commands must not be masked or narrowed.** This is checked at [tick start](#tick-start--reconciliation-and-preconditions) step 3, against the default branch. Matching is by **whole token**: a flag followed by a space, `=`, or the end of the string, never a substring.
+        - **Masks**, checked in all gate commands: `|| true`, `|| :`, `|| exit 0`, `; true`, `; exit 0`, or a trailing `&`. Pipes are safe, because commands run under `pipefail` (see [Project config](#project-config)).
+        - **Narrowing**, checked in the test command only:
+          - the tokens `--passWithNoTests`, `-k`, `-t`, `--testNamePattern`, `--grep`, `-run`, `--lf`, `--last-failed`, `--onlyChanged`, `--only-changed`, `--findRelatedTests`;
+          - or an argument that names a single test **file**, by test-file naming: `*_test.go`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `*Test.java`, `*Tests.cs`.
+
+          A directory or `.` is not narrowing. Narrowing is allowed when `commands.allow_narrowing: true`.
+        - **Inside the gate**, a unit whose diff introduces a mask or a narrowing into a file that defines gate commands (`Makefile`, `package.json` scripts, CI workflows) is recorded as a verifier-integrity fact, below.
+        - **Limitation:** the check reads the literal command string only. Narrowing hidden behind a `make` target is caught only when the unit changes that target.
+      - **Verifier configuration changed.** The diff touches a file that decides what counts as passing. That includes:
+        - `package.json` (its `scripts`, `jest` or test fields);
+        - `jest.config.*`, `vitest.config.*`, `karma.conf.*`, `playwright.config.*`;
+        - `pytest.ini`, `pyproject.toml` (`[tool.pytest*]`, `[tool.coverage*]`, `[tool.ruff*]`, `[tool.mypy*]`), `setup.cfg`, `tox.ini`, `noxfile.py`, `conftest.py`;
+        - `Cargo.toml` (`[lints]`, `[[test]]`, features), `clippy.toml`;
+        - `tsconfig*.json`, `.eslintrc*`, `eslint.config.*`;
+        - `Makefile`, `build.gradle*`, `pom.xml`;
+        - `go.mod` toolchain lines, `.golangci.*`;
+        - coverage configs, and CI workflows (`.github/workflows/*`, `.gitlab-ci.yml`, `Jenkinsfile`).
+
+        Record each hit as a **verifier-integrity fact**. It is not an automatic FAIL, because a unit may legitimately add a dependency or a test target.
+      - **Existing tests weakened.** For test files that existed on the base and are modified (`M`) or deleted (`D`, including renames, thanks to `--no-renames`) by the diff, record as facts:
+        - each deleted test file;
+        - each test whose assertion count dropped, counting lines that match the language's assertion forms (`assert`, `expect(`, `assert_eq!`, `t.Error`/`t.Fatal`/`require.`/`assert.`, `should`);
+        - each skip, focus or disable marker the diff adds, matched as a call or annotation, not a substring: `it.skip(`/`describe.skip(`/`test.skip(`, `xit(`, `fit(`, `.only(`, `@Disabled`, `@pytest.mark.skip`, `pytest.skip(`, `t.Skip(`, `#[ignore]`.
+
+        A deleted test file that the spec/plan or card does not name as removed → FAIL.
+      - **Nothing ran.** After step 2.4, FAIL when the **total** number of tests executed is zero. Read it from the runner's summary with whole-number matches: `\b0 passed\b` with no other passed count, `no tests ran`, `Tests:\s+0 total`, `running 0 tests` on every target, `ok .* \[no test files\]` on every package. A summary such as `120 passed` never matches.
+
+      Pass every recorded fact to `quality-gate-agent` in step 3 under **Verifier-integrity facts**. It rules on each one:
+      - a fact that does not loosen what passes PASSes with a stated reason (a new dependency, a new test target, a false match);
+      - a loosening fact PASSes only when the spec or card asks for it;
+      - otherwise it FAILs.
+
+      Write all hits to the report.
+   3. **`pre_gate`.** Run each `pre_gate` command from the [project config](#project-config).
+   4. **Build, lint, test.** From the repository root, run the build, static-analysis/lint and **full** test commands:
+      - use `commands.build`, `commands.lint` and `commands.test` from the project config when set;
+      - otherwise detect them with the same rules as `implement-agent` step 4 (e.g., `go build ./... && go vet ./... && go test ./...`; `./gradlew build`; `npm run build && npm run lint && npm test`; `ruff check . && mypy . && pytest`), preferring commands the project defines (Makefile, package scripts, CI config).
+
+      Run them under the `gate` lock unless `locks.gate: false`, plus any matching `locks.commands`. Run long commands with the Bash tool's timeout raised to its maximum (600000 ms); if a command needs longer, run it with `run_in_background` and wait for its completion notification within the same tick, refreshing `heartbeat_at` while waiting.
+
+   Fail on any non-zero exit, and keep the failing output (trimmed) for the fix pass. First classify the failure ([Infra failures](#infra-failures)): an environment cause is `infra`, anything else is `code-test`.
+3. **`quality-gate-agent`.** Launch it with:
+   - the base ref `origin/<default>` (just fetched; never the local default branch, which may be behind and would show other people's merged changes as scope creep) and the head ref (unit branch);
+   - the governing artifacts: for SDD the spec + plan folder, for ODD the map + the outcome card;
+   - the defensive baseline path `${CLAUDE_PLUGIN_ROOT}/references/defensive-programming.md`;
+   - the note that gate step 2 already ran the build and the full suite and passed;
+   - the **Verifier-integrity facts** from step 2.2, or "none".
+
+   **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`.
+4. **PR CI.** After the PR is opened, CI is the final gate. Later ticks service it in Step 1; a red CI is a gate failure of that unit (see [CI failures](#ci-failures)).
 
 ## Commit message
 
-`<type>(<id>): <title>[ — O-NN <outcome>]`, body with the item link, method, and the Result/gate summary, ending with the attribution trailer configured for this session, if any. Fix-pass commits: `fix(<id>): <what the fix pass addressed>`.
+Delivery stage commit: `<type>(<id>): <title>[ — O-NN <outcome>]`, with a body containing the item link, the method and the delivery Result summary. Other stage commits use the messages in [Stage commits](#stage-commits). Fix-pass commits: `fix(<id>): <what the fix pass addressed>`. Every commit ends with the attribution trailer configured for this session, if any.
 
 ## Push and PR
 
-After gate steps 1–3 pass (the unit is already committed locally):
+After gate steps 1–3 pass (the unit is already committed locally), run stage `push-pr`:
 
 1. `git push -u origin <branch>`.
-2. `gh pr create --base <default branch> --head <branch>` with title as the first commit's subject and a body containing:
+2. Create the PR ("Create PR" in [Remote operations](#remote-operations)) with base = the default branch, head = `<branch>`, title = `<type>(<id>): <title>[ — O-NN <outcome>]` (the same form as the delivery commit, even when that commit was a `wip`; a map-only refine PR uses `docs(<id>): refine outcome map`), and a body containing:
    - **Item:** link (backlog file section or issue) and ID; **Method:** SDD | ODD (+ outcome ID and its observable behavior).
    - **Criteria covered:** the spec success criteria or the card's acceptance criteria, each with the test that verifies it (from the gate report).
    - **Delivery result:** a summary of the delivery Result block (status, tests, review findings, deviations).
    - **Quality gate:** results of steps 1–3.
    - **Needs human attention:** assumptions, deviations, self-decided escalations, known issues — or "none".
    - For GitHub sources: `Refs #<issue>` (not `Closes`, so an ODD item with remaining outcomes stays open; close the issue when the item becomes `done`).
-3. `set_state(id, status: in-review, pr: <url>, attempts: 0)` (GitHub: `agent:in-review`); reset `consecutive_blocked` to 0; append the PR link to the report.
+3. `set_state(id, status: in-review, pr: <url>, attempts: 0, infra_attempts: 0)` (GitHub: `agent:in-review`); remove the `inflight` entry; reset `consecutive_blocked` to 0; append the PR link to the report.
 
 ## Failure handling
 
-A unit fails when the delivery skill returns `BLOCKED`/`PARTIAL`, a gate step 1–3 fails, or its PR CI is red.
+A unit fails when the delivery skill returns `BLOCKED`/`PARTIAL`, a gate step 1–3 fails, its PR CI is red, or a remote operation fails past its REST fallback. **Classify first**:
 
-1. **First failure → one retry**, unless the failure is a delivery `BLOCKED` caused by the spec, plan, map or card itself (e.g., `agentic-spec` BLOCKED, plan gaps, a runway conflict, a card that cannot be written) — that goes straight to step 2.
-   - A retry **never re-runs spec, plan, or map creation**. It is a **fix pass** on the unit's branch:
-     - `code` failures (build/lint errors, quality-gate `code` items, review findings left open) → `implement-agent`, given the failure output / gate report as the step to fix, the governing artifacts and conventions, and the note that it runs unattended.
-     - `test` failures (failing tests, quality-gate `test` items) → `test-agent`, given the failure output / gate report, with the note that it runs unattended.
-   - If the unit is already committed (step 3 or CI failed), commit the fix locally as a **new commit** `fix(<id>): …`; if it is not (step 1 or 2 failed), do **not** commit — the normal local commit with the `<type>(<id>)` message happens when steps 1–2 pass. Then re-run the **full** quality gate (steps 1–3; step 1 is re-derived as described in [Quality gate](#quality-gate)). Increment `attempts`.
-   - For a red-CI failure, the fix is committed as a **new commit** on the existing PR branch, gate steps 1–3 are re-run, and only after they pass it is pushed; the next CI run is checked in a later tick, and a second red CI is the second failure.
+- **`infra`**: the cause is the environment, not the deliverable → [Infra failures](#infra-failures).
+- **Everything else**: `code-test`, `artifact` or `refine` → the steps below.
+
+1. **First failure → one retry**, unless the failure is a delivery `BLOCKED` caused by the spec, plan, map or card itself. Examples: `agentic-spec` BLOCKED, plan gaps, a runway conflict, a card that cannot be written. Those go straight to step 2.
+   - A retry **never re-runs spec, plan, or map creation**. It is a **fix pass** (stage `fix-pass`) on the unit's branch:
+     - `code` failures (build/lint errors, merge conflicts with the default branch, quality-gate `code` items, review findings left open) → `implement-agent`. Give it the failure output or gate report as the step to fix, the governing artifacts and conventions, and the note that it runs unattended.
+     - `test` failures (failing tests, quality-gate `test` items) → `test-agent`. Give it the failure output or gate report, with the note that it runs unattended.
+   - Commit the fix as a **new commit** `fix(<id>): …`. The unit is always committed before the gate. Then re-run the **full** quality gate, steps 1–3; step 1 is re-derived as described in [Quality gate](#quality-gate). Increment `attempts`.
+   - For a red-CI failure, the fix is committed as a **new commit** on the existing PR branch. Gate steps 1–3 are re-run, and only after they pass is it pushed. A later tick checks the next CI run; a second red CI is the second failure.
 2. **Second failure → blocked.**
-   - Consult the advisor with an Escalation Brief (the unit, both failure reports, options: mark blocked / one targeted fix the brief spells out). If the advisor gives a concrete, minimal fix, apply it once and re-gate; if that fails too, or the advisor is unavailable, block.
-   - Commit any remaining uncommitted work on the unit's branch (message prefixed `wip(<id>):`; skip if the tree is already clean because the unit was committed before step 3), push the branch, and open a **draft PR** (or `gh pr ready --undo` an existing one) whose body contains the failure reports.
-   - `set_state(id, status: blocked, block_kind, report)` — `block_kind`: `artifact` for a spec/plan/map/card-level block, `refine` when `refine_pending` is non-empty, else `code-test`; GitHub: label `agent:blocked` + comment with the report.
+   - Consult the advisor with an Escalation Brief: the unit, both failure reports, and the options (mark blocked, or one targeted fix the brief spells out). If the advisor gives a concrete, minimal fix, apply it once and re-gate. If that fails too, or the advisor is unavailable, block.
+   - Commit any remaining uncommitted work on the unit's branch with the message prefix `wip(<id>):`. Skip this if the tree is already clean. Push the branch and open a **draft PR**, or `gh pr ready --undo` an existing one, whose body contains the failure reports.
+   - `set_state(id, status: blocked, block_kind, report)`. `block_kind` is:
+     - `artifact` for a spec/plan/map/card-level block;
+     - `refine` when `refine_pending` is non-empty;
+     - otherwise `code-test`.
+
+     GitHub source: label `agent:blocked` plus a comment with the report. Remove the `inflight` entry.
    - Increment `consecutive_blocked`.
-3. Return to the default branch and continue with [End of tick](#end-of-tick) — the next tick moves on to other items; a blocked item is skipped until a human unblocks it (see **Unblock** under [State and sources](#state-and-sources)).
+3. Return to the default branch and continue with [End of tick](#end-of-tick). The next tick moves on to other items. A blocked item is skipped until a human unblocks it (see **Unblock** under [State and sources](#state-and-sources)).
 
 **Circuit breaker:** when `consecutive_blocked` reaches `--max-blocked` (default 3), stop the loop (`ScheduleWakeup` with `stop: true`) and report the blocked units and their reasons. Any unit that reaches `in-review` resets the counter.
 
+### Infra failures
+
+A failure is `infra` only when the failing output shows an environment cause:
+
+- `ENOSPC` / "No space left on device";
+- network or DNS errors;
+- GitHub 5xx, a secondary rate limit, or a GraphQL error that the [REST fallback](#remote-operations) also could not get past;
+- a stale `.git/index.lock` with no running `git` process;
+- a stage killed by a signal or by the OOM killer;
+- a `flock` wait timeout;
+- a stage that died three times ([Reconciliation](#tick-start--reconciliation-and-preconditions));
+- a CI job that failed before any project step ran (runner setup, checkout, cancelled run).
+
+When in doubt it is **not** `infra`: a failing test is never `infra`.
+
+1. **Clean up**, without touching tracked files or work the loop did not make:
+   - `git worktree prune`;
+   - delete each `cleanup.paths` entry from the [project config](#project-config), but only if `git check-ignore -q <path>` confirms it is ignored **and** `git ls-files <path>` is empty (no tracked file was force-added under it);
+   - remove `.git/index.lock` only when no `git` process is running.
+
+   Record what was freed in the report.
+2. **Count it.** Increment `infra_attempts`. `attempts` and `consecutive_blocked` do not change. If `infra_attempts` is still below `infra.max_failures` (default 3), **retry the same stage**:
+   - a stage that writes files (`spec`, `map`, `refine`, `deliver`, `implement`, `fix-pass`) first runs [salvage-and-restore](#salvage-and-restore), so the retry starts from the last stage commit, never from partial output;
+   - a gate stage is retried from that step;
+   - `push-pr` and `ci` are retried with the idempotency checks of [tick-start](#tick-start--reconciliation-and-preconditions) step 5.4.
+3. **When `infra_attempts` reaches `infra.max_failures`:**
+   - Run salvage-and-restore if the stage writes files, so the branch is left at its last stage commit and the tick can return to the default branch.
+   - Set `status: blocked`, `block_kind: infra`, `failed_stage: <stage>`, record the last cause in the report, and remove the `inflight` entry. Push and open a draft PR only if the remote is reachable. GitHub source: if the label or comment cannot be written, queue it in `pending_sync`.
+   - Increment `consecutive_blocked`. **This deviates on purpose from "infra never counts"**: when the environment is broken, every remaining item hits the same wall. Counting the final block lets the circuit breaker stop the loop instead of blocking the whole backlog one item at a time.
+   - A human fixes the environment and unblocks the item; [Step 1b](#step-1b--resume-unblocked-items) relaunches `failed_stage`.
+
+### CI failures
+
+When a PR's CI is red, read the failed jobs ("CI checks"; `gh run view <run-id> --log-failed` for the log).
+
+- **A project step failed** (build, lint, tests, any step the repository defines) → a normal failure of the unit (step 1 or 2 above). The fix is always a real commit.
+- **The failure is `infra`** (see the list above) → rerun the failed jobs ("Rerun failed CI jobs" in [Remote operations](#remote-operations)) and increment `infra_attempts`. Past the cap → blocked `infra` as above.
+- **The rerun is not permitted** (403 or a permission error from the primary or the fallback, or reruns disabled) → straight to `blocked`, `block_kind: infra`, `failed_stage: ci`, with the reason "CI rerun not permitted". It is not an authentication `ERROR`, and it is not retried.
+- **Never push an empty commit to retrigger CI.**
+
 ## End of tick
 
-1. Make sure you are back on the default branch with a clean tree (ignoring `.agentic-backlog/`). If you are not, report it — never discard changes to get there.
-2. Persist state (file source: write `state.json`; GitHub: labels/comments are already written).
-3. Schedule the next wakeup per [Pacing](#pacing).
-4. Print the [Result](#result) block.
+1. Make sure you are back on the default branch with a clean tree (ignoring `.agentic-backlog/`). If you are not, report it; never discard changes to get there. Because every stage commits, a unit that ended normally leaves nothing uncommitted.
+2. Make sure no `inflight` entry is left for a unit that ended. An entry may only remain if the session is ending mid-stage, which is never on purpose.
+3. Persist state. File source: write `state.json`. GitHub source: labels and comments are already written; write the local `state.json`.
+4. Leave exactly one pulse per [Pacing](#pacing).
+5. Print the [Result](#result) block.
 
 ## Pacing
 
-Under `/loop` (dynamic mode), every tick — whatever its status — ends with **exactly one** `ScheduleWakeup` call: either a wakeup passing as `prompt` the same command you were invoked with, verbatim (e.g. `/claude-sdd-tools:agentic-backlog <args>`), or `stop: true` (with every other field omitted):
+**Pulse rule.** A tick that does not stop the loop must leave **exactly one** pending way to start the next tick. A tick that ends `WAITING_*` and cannot arm its pulse says so in the Result (`Next wakeup: FAILED — <reason>`). It never fails silently, because an unarmed pulse means the loop is dead without anyone noticing.
 
-| Situation | Call |
-|-----------|------|
-| A unit was processed (Step 1 merge/fix, Step 1b, Step 2, Step 3 any verdict) and more work may be eligible | `delaySeconds` 60–120, `noop: false` |
-| Nothing eligible, but PRs await CI or a human merge | `delaySeconds` ≥ 1200, `noop: true` if nothing changed this tick |
-| Nothing eligible and nothing in review | `stop: true` |
-| Circuit breaker tripped, or a precondition failed (`STOPPED`) | `stop: true` |
-| Source unreachable or state unreadable (`ERROR`) | `stop: true` — report the reason; no further wakeups until a human restarts the loop |
+**Under `/loop`** (dynamic mode), every tick, whatever its status, ends with **exactly one** `ScheduleWakeup` call. It either passes as `prompt` the same command you were invoked with, verbatim (e.g. `/claude-sdd-tools:agentic-backlog <args>`), or uses `stop: true` with every other field omitted. Do not leave background watchers running: the wakeup is the only pulse.
 
-When not running under `/loop`, do not call `ScheduleWakeup`; state the recommended next action in the Result.
+| Situation | Status | Call |
+|-----------|--------|------|
+| A unit was processed (Step 1 merge/fix/re-gate, Step 1b, Step 2, Step 3 any verdict, or a reconciled relaunch) and more work may be eligible | `UNIT_DONE` | `delaySeconds` 60–120, `noop: false` |
+| Nothing eligible; PRs await CI or a human merge | `WAITING_EXTERNAL` | `delaySeconds` 270 when a CI run on an in-review PR started within the last 10 minutes, else ≥ 1200; `noop: true` if nothing changed this tick |
+| Nothing eligible, nothing in review, nothing in flight | `IDLE` | `stop: true` |
+| Circuit breaker, a failed precondition, or low disk | `STOPPED` | `stop: true` |
+| Source unreachable or state unreadable | `ERROR` | `stop: true`. Report the reason; no further wakeups until a human restarts the loop |
 
-Under `/goal` (a session goal that keeps starting turns until an evaluator judges its condition met): run exactly **one tick per turn**, never several in one turn, and do not call `ScheduleWakeup`. The goal condition decides whether another tick starts, so the Result block must be printed every turn — the evaluator reads its `Status`. `WAITING` means only PRs awaiting CI or a human merge remain; back-to-back ticks cannot make progress on them, so report `WAITING` plainly (the recommended goal conditions end on it — see the README).
+**Under `/goal`** (a session goal that keeps starting turns until an evaluator judges its condition met), run exactly **one tick per turn** and do not call `ScheduleWakeup`; the goal itself is the pulse. Print the Result block every turn, because the evaluator reads its `Status`. The evaluator starts a new turn as soon as one ends, so a tick that would end `WAITING_EXTERNAL` must not end at once, or it would spin:
+
+1. Wait inside the turn, bounded by `ci.watch_timeout_s` (default 540 s, at most 570), calling the Bash tool with its timeout set to the maximum (600000 ms):
+   - if a PR has **pending CI**: `timeout <s> gh pr checks <pr> --watch` on the oldest one;
+   - if every in-review PR is **waiting for a human merge** (CI finished, no `--auto-merge`), `--watch` would return at once, so poll their state instead in a single bounded command, e.g. `timeout <s> bash -c 'while [ "$(gh pr view <pr> --json state -q .state)" = OPEN ]; do sleep 60; done'` (or the REST fallback inside the loop), rather than separate foreground `sleep` calls.
+2. If something changed (CI finished, or a human merged), service it as Step 1 would in this same tick. It is still one unit.
+3. Otherwise end the turn `WAITING_EXTERNAL`.
+
+The recommended goal conditions end only on `IDLE`, `STOPPED` or `ERROR` (see the README).
+
+**Single tick** (neither `/loop` nor `/goal`): do not call `ScheduleWakeup`. State the recommended next action in the Result.
+
+`WAITING_BACKGROUND` is reserved for loop-owned background stages that outlive a tick. This version never emits it, because no stage outlives its tick. Parsers and goal conditions should already treat it like `WAITING_EXTERNAL`.
 
 ## Result
 
@@ -280,37 +548,46 @@ End every tick with this block, so the invoking agent (or the next tick) can par
 
 ```markdown
 ## Agentic Backlog Tick Result
-- **Status:** UNIT_DONE | WAITING | IDLE | STOPPED | ERROR
-- **Unit processed:** merge PR | CI fix | resume unblocked | ODD outcome | ODD map refine | SDD item | ODD map + first outcome | triage only | none
+- **Status:** UNIT_DONE | WAITING_EXTERNAL | WAITING_BACKGROUND | IDLE | STOPPED | ERROR
+- **Unit processed:** merge PR | re-gate behind default | CI fix | CI rerun | resume unblocked | relaunch <stage> | ODD outcome | ODD map refine | SDD item | ODD map + first outcome | triage only | none
+- **Reconciled:** <"none" | item, stage, relaunch n/2, salvage patch path or "clean">
 - **Item:** <id — title, or "none">
 - **Method:** SDD | ODD | n/a
 - **Verdict:** SDD | ODD | SPLIT | NEEDS_INPUT | n/a (<confidence>; advisor-reviewed | self-decided | high-confidence)
 - **Gate result:** PASS | FAIL (<step that failed>) | n/a
-- **Unit outcome:** in-review | merged | retried | blocked | needs-input | split | n/a
+- **Unit outcome:** in-review | merged | retried | infra-retried | blocked | needs-input | split | n/a
+- **Failure class:** code-test | artifact | refine | infra | n/a (<cause, one line>)
+- **Fallbacks used:** <REST fallbacks used this tick, or "none">
 - **PR:** <url | "none">
 - **Backlog:** ready <n>, triaged <n>, in-progress <n>, in-review <n>, done <n>, blocked <n>, needs-input <n>, split <n>
 - **Consecutive blocked:** <n>/<max>
-- **Next wakeup:** <seconds | "stopped" | "not under /loop">
-- **Stop reason:** <only when STOPPED or ERROR: circuit breaker | backlog empty | dirty working tree | cannot fast-forward default branch | gh unavailable | ...>
+- **Next wakeup:** <seconds | "stopped" | "/goal: next turn" | "not under /loop" | "FAILED — <reason>">
+- **Stop reason:** <only when STOPPED or ERROR: circuit breaker | backlog empty | dirty working tree | cannot fast-forward default branch | low disk | gh unavailable | ...>
 ```
 
 Status rules:
-- `UNIT_DONE` — one unit of work was processed this tick.
-- `WAITING` — nothing eligible; PRs await CI or a human merge.
-- `IDLE` — nothing eligible and nothing in review; the loop stops.
-- `STOPPED` — circuit breaker or failed precondition; the loop stops.
+- `UNIT_DONE` — one unit of work was processed this tick (including a reconciled relaunch).
+- `WAITING_EXTERNAL` — nothing eligible; PRs await CI or a human merge.
+- `WAITING_BACKGROUND` — reserved (a loop-owned background stage is running); not emitted in this version.
+- `IDLE` — nothing eligible, nothing in review, nothing in flight; the loop stops.
+- `STOPPED` — circuit breaker, failed precondition, or low disk; the loop stops.
 - `ERROR` — the source is unreachable (e.g., `gh` not authenticated) or state is unreadable; no side effects other than stopping the loop.
 
 ## Rules
 
 - **Never wait for human input.** Resolve through the rules, evidence, or the Advisor Consultation Protocol.
 - **One unit of work per tick.** Never start a second unit in the same tick.
-- **Never push or open a PR before quality-gate steps 1–3 pass** (except the `wip` push of a blocked unit, which goes to a draft PR, and the map-only refine PR of Step 2 item 3, where steps 1–3 are not applicable). The local commit happens after steps 1–2, so step 3 can diff it.
+- **Never push or open a PR before quality-gate steps 1–3 pass** (except the `wip` push of a blocked unit, which goes to a draft PR, and the map-only refine PR of Step 2 item 3, where steps 1–3 are not applicable). Every stage commits locally, so the gate always judges committed work.
+- **Record every stage in `inflight` before starting it**, and resume a dead stage by salvage-and-relaunch, never by continuing on a half-written tree.
+- **Gate against the current default branch**: merge it into the unit branch before gate step 2, and again before an auto-merge if it moved. Never rebase.
+- **Never push an empty commit** to retrigger CI. Classify failures before retrying: `infra` is retried after cleanup until `infra.max_failures` is reached; everything else gets one fix pass.
+- **Never weaken the verifier.** Gate config is human-only; masked or narrowed gate commands stop the loop; verifier-config changes and weakened tests must be justified to `quality-gate-agent`.
+- **Exactly one pulse** per non-stopping tick; a pulse that cannot be armed is reported, never silent.
 - **Never merge without `--auto-merge` and green CI.** Never push to the default branch, never force-push, never rewrite pushed history.
-- Never stash, discard, or commit changes the loop did not make. A dirty tree stops the loop.
+- Never stash, discard, or commit changes the loop did not make. A dirty tree stops the loop — except the loop's own dead-stage output on its own branch, which is saved as a salvage patch before it is restored.
 - Never write the human-authored backlog file.
 - Never run spec, plan or map creation again as a retry. The only re-runs are a map **refine** (requested by a delivery Result or a `refine` block) and resuming an `artifact` block after a human added guidance.
 - Never stack PRs: the next ODD outcome waits for the previous outcome's PR to merge.
 - Never trust a delivery skill's self-assessment — the gate re-runs the build/tests and the quality-gate-agent never sees the delivery conclusions.
-- Always start and end the tick on the default branch, and always end with the Result block.
-- All written artifacts (reports, PR bodies, commit messages) in English; status lines may follow the language of the invoking prompt.
+- Always end the tick on the default branch (it starts elsewhere only to reconcile a dead stage), and always end with the Result block.
+- All written artifacts (reports, PR bodies, commit messages) in English. Result blocks are bilingual-safe: field names and enumerated values (statuses, verdicts, `block_kind`, failure classes) are always English so parsers never break; free-text values may follow the language of the invoking prompt.

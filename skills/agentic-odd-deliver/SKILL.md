@@ -107,6 +107,7 @@ End your final response with this block. **Every field is mandatory** — write 
 
 ## Rules
 
+- **Bilingual-safe Result block.** Field names and enumerated values (statuses, verdicts, sources) are always English, so parsers never break. Free-text values may follow the language of the invoking prompt.
 - **Never wait for human input.** Every question is resolved through evidence or the Advisor Consultation Protocol.
 - All Rules of `/odd-deliver` apply, except those about asking the user (replaced by consultations), the commit reminder (replaced by the Result), and the one-outcome-per-run rule when `--all` is given.
 - Never skip a stage. An outcome is not delivered until its Close stage has run; with `--all`, the next outcome never starts before the previous one is closed.

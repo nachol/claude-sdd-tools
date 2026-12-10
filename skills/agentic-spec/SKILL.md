@@ -434,6 +434,7 @@ Use `COMPLETE_WITH_ASSUMPTIONS` when there is at least one `self-decided` key de
 
 ## Rules
 
+- **Bilingual-safe Result block.** Field names and enumerated values (statuses, verdicts, sources) are always English, so parsers never break. Free-text values may follow the language of the invoking prompt.
 - **Never wait for human input.** Every question is resolved through research or the Advisor Consultation Protocol.
 - Never skip Phase 1. The most common engineering mistake is solving the wrong problem.
 - Never skip a phase gate or its consultation.

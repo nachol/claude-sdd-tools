@@ -114,6 +114,7 @@ Use `COMPLETE_WITH_ASSUMPTIONS` when there is at least one `self-decided` key de
 
 ## Rules
 
+- **Bilingual-safe Result block.** Field names and enumerated values (statuses, verdicts, sources) are always English, so parsers never break. Free-text values may follow the language of the invoking prompt.
 - **Never wait for human input.** Every question is resolved through research or the Advisor Consultation Protocol.
 - All Rules of `/odd-map` apply, with "confirmed by the user" read as "resolved and logged per the protocol".
 - **Never make an unrecorded decision.** Every key decision is logged with its source before it is treated as decided.

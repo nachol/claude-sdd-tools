@@ -42,6 +42,7 @@ Map the Overall Readiness to an action for the invoking agent:
 
 ## Rules
 
+- **Bilingual-safe Result block.** Field names and enumerated values (statuses, verdicts, sources) are always English, so parsers never break. Free-text values may follow the language of the invoking prompt.
 - All Rules of `/spec-input-check` apply: be specific, quote the document, prioritize actionable suggestions, do not rewrite the document, be honest about readiness, respect the requester's intent.
 - Do not run `agentic-spec` or `/spec`. This skill is a pre-check; the invoking agent decides what to run next.
 - Never wait for human input.
