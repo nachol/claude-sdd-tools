@@ -1,0 +1,47 @@
+# agentic-backlog.yaml — project config for the agentic-backlog loop.
+# Copy to the repository root and commit it. Every key is optional; delete what you do not need.
+# The loop reads this file from the up-to-date default branch, so changes take effect once merged.
+version: 1
+
+# Gate step 2. When a command is set it replaces auto-detection for that command.
+commands:
+  build: "cargo build --workspace"
+  lint: "cargo clippy --workspace -- -D warnings"
+  test: "cargo test --workspace"
+
+# Run before gate step 2, in order (e.g. fetch large files the build needs).
+pre_gate:
+  - "git lfs pull"
+
+# Serialize heavy commands with flock across every session working in this repository
+# (this checkout and its worktrees; lock files live in <git common dir>/agentic-backlog/locks/).
+locks:
+  gate: true            # gate step 2 runs under the `gate` lock (default true)
+  commands:             # any loop command containing `match` runs under lock `lock`
+    - match: "cargo "
+      lock: "cargo"
+  wait_s: 1800          # how long a locked command waits for the lock
+
+# Infra cleanup and the disk check at tick start.
+cleanup:
+  paths:                # deleted only if git-ignored
+    - "target/"
+    - "node_modules/.cache/"
+  min_free_gb: 5
+
+infra:
+  max_failures: 3       # the unit is blocked (block_kind: infra) at the 3rd environment failure
+
+ci:
+  watch_timeout_s: 540  # bounded wait per /goal turn for CI or a human merge (max 570)
+
+inflight:
+  stale_after_s: 7200   # only for an owner on another host: heartbeat older than this = dead stage
+
+# Gate commands must not mask exit codes (|| true, ; true, a trailing &) or narrow the test run
+# (-k, -t, --passWithNoTests, a single test file — whole tokens): the loop stops at tick start if they do.
+# Commands run under `bash -o pipefail`, so pipes are safe. To keep a deliberate narrowing:
+#   commands:
+#     allow_narrowing: true
+
+# Reserved for later versions (ignored now): max_parallel, conflict_keys, gate_steps, routing

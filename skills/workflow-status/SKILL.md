@@ -22,8 +22,9 @@ You are **strictly read-only**. You never change state, never fix what you find,
 Read the artifact formats from their source of truth when a detail matters: `${CLAUDE_PLUGIN_ROOT}/skills/agentic-backlog/SKILL.md` (state fields, statuses, labels, branch names), `${CLAUDE_PLUGIN_ROOT}/skills/odd-map/SKILL.md` (map.md template), `${CLAUDE_PLUGIN_ROOT}/agents/outcome-agent.md` (card template), `${CLAUDE_PLUGIN_ROOT}/skills/agentic-spec/SKILL.md` (spec layout).
 
 1. **Backlog loop**
-   - File source: the backlog file (`## <title>` sections with a fenced `yaml` block: `id`, `title`, `links`, `status: ready | hold`), `.agentic-backlog/state.json` (`items.<id>`: `status`, `method`, `artifacts`, `outcome`, `branch`, `pr`, `attempts`, `report`, `triage`, `refine_pending`, `block_kind`, `guidance`; global `consecutive_blocked`; `children`), and `.agentic-backlog/reports/<id>.md` (read only the latest sections you need).
-   - GitHub source: `gh issue list --label <label> --state all --json number,title,labels,state,url` and, for items needing detail, the hidden `<!-- agentic-backlog-state {...} -->` block in the latest loop comment (`gh issue view <n> --json comments`).
+   - File source: the backlog file (`## <title>` sections with a fenced `yaml` block: `id`, `title`, `links`, `status: ready | hold`), `.agentic-backlog/state.json` (`items.<id>`: `status`, `method`, `artifacts`, `outcome`, `branch`, `pr`, `attempts`, `report`, `triage`, `refine_pending`, `block_kind` (`code-test | refine | artifact | infra`), `guidance`, `infra_attempts`, `failed_stage`; global `consecutive_blocked`, `inflight` (stage records: `item`, `branch`, `prev_branch`, `stage`, `started_at`, `heartbeat_at`, `relaunches`, `owner`), `pending_sync` (GitHub writes not yet applied); `children`; a `version: 1` file has no `inflight`), `.agentic-backlog/reports/<id>.md` (read only the latest sections you need), and `.agentic-backlog/salvage/` (patches saved from dead stages).
+   - Project config: `agentic-backlog.yaml` at the repository root (read it with `git show <default>:agentic-backlog.yaml`; note whether it exists and any keys not documented in the agentic-backlog skill's Project config section).
+   - GitHub source (`inflight` and `infra_attempts` are still in the local `state.json`): `gh issue list --label <label> --state all --json number,title,labels,state,url` and, for items needing detail, the hidden `<!-- agentic-backlog-state {...} -->` block in the latest loop comment (`gh issue view <n> --json comments`).
    - An item with no state entry and `status: ready` (or none) is **ready (not started)**; `hold` is **on hold**.
 2. **ODD maps** — find maps with Glob (`**/map.md`, `**/map.partial.md`), excluding dependency and build folders (`node_modules`, `vendor`, `.git`, `dist`, `build`, `target`, `.venv`). Keep only files whose first heading starts with `# Outcome Map —`. For each: north-star (§1.2), Outcome Backlog table (§4: `ID | Outcome | Acceptance | Depends on | Status | Risk`), the last rows of the Learnings Log (§5), and — if present — Open Questions for the Requester (§7) and Decision Log (§6, count `self-decided`). For each outcome card in the sibling `outcomes/` folder, note whether its Delivery Record (`## 7. Delivery Record`) is filled.
 3. **SDD specs** — find `**/spec.md` and `**/spec.partial.md` (same exclusions) that have the spec layout (a `## Appendix A. Decision Log` or the `/spec` section structure), and a sibling `plan/00-overview.md` if any. For each: title, Open Questions for the Requester (Appendix B), count of `self-decided` decisions (Appendix A), plan present, number of phases/steps.
@@ -49,17 +50,20 @@ Report — never fix — every mismatch you find, each with both sides cited:
 - `consecutive_blocked` ≥ the loop's `--max-blocked` default (3) — the circuit breaker has tripped or will on the next block.
 - A dirty working tree or a default branch behind its remote (the loop's preconditions would fail).
 - GitHub source: an issue with more than one `agent:*` status label.
+- An `inflight` entry whose branch no longer exists, or that names an item whose status is not `in-progress` (or `in-review` with stage `push-pr`, `fix-pass`, `gate-build`, `gate-qga` or `ci` — a CI fix or a re-gate before auto-merge). An item `in-progress` with no inflight entry is an orphan (the next tick blocks it). An entry that is present while no loop session runs means a stage died and the next tick will relaunch it — report it, with its `relaunches` count.
+- `agentic-backlog.yaml` with unknown keys (the loop ignores them, so a typo silently changes nothing).
 
 ## Report
 
 Write the report in the language the user wrote in (default English). Keep tables compact; link every path and PR. Sections, in this order:
 
 ### 1. Summary
-One line per area: backlog counts per status (`ready, on hold, triaged, in-progress, in-review, done, blocked, needs-input, split`), loop health (`consecutive_blocked`/3, working tree clean yes/no, default branch in sync yes/no/unknown), ODD (`<maps>` maps — `<delivered>/<total>` outcomes delivered), SDD (`<specs>` specs — implementation status counts by source).
+One line per area: backlog counts per status (`ready, on hold, triaged, in-progress, in-review, done, blocked, needs-input, split`), loop health (`consecutive_blocked`/3, in flight: `<item> <stage>` or none, working tree clean yes/no, default branch in sync yes/no/unknown, project config present yes/no), ODD (`<maps>` maps — `<delivered>/<total>` outcomes delivered), SDD (`<specs>` specs — implementation status counts by source).
 
 ### 2. Needs human attention
 The most important section — list every item, most urgent first. If none, say "Nothing needs a human right now."
-- **Blocked** items: id, title, `block_kind`, the blocking reason (from the latest report section), the branch/draft PR, and the exact unblock action (from the agentic-backlog rules: set state `status: ready` with optional `guidance`, or label `agent:unblocked`).
+- **Blocked** items: id, title, `block_kind`, the blocking reason (from the latest report section), the branch/draft PR, and the exact unblock action (from the agentic-backlog rules: set state `status: ready` with optional `guidance`, or label `agent:unblocked`). For `block_kind: infra`, show the last environment cause and `failed_stage`, and say the environment must be fixed before unblocking (the loop relaunches that stage; no code change is expected).
+- **Relaunched or dead stages**: `inflight` entries with `relaunches > 0` (and whether the owner process is still alive on this host, as the loop checks it), and salvage patches saved in the last 7 days (path + item + stage), so a human can inspect work that was redone.
 - **Needs-input** items: the concrete questions (from the Triage Result `Missing input` or the report), and the resume action (ODD with map vs triage `NEEDS_INPUT`).
 - **PRs awaiting a human**: open, non-draft `agent/*` PRs — CI status (green/red/pending/none) and review decision. Red CI first.
 - **Open Questions for the Requester** in maps and specs (count + the questions), and the number of `self-decided` decisions to review.
@@ -85,7 +89,7 @@ End your response with this block (always, even when sections are empty), so an 
 ## Workflow Status Result
 - **Status:** OK | PARTIAL | ERROR
 - **Backlog:** source <file:<path> | github:<label> | none> — ready <n>, on-hold <n>, triaged <n>, in-progress <n>, in-review <n>, done <n>, blocked <n>, needs-input <n>, split <n>
-- **Loop health:** consecutive blocked <n>/3 — working tree clean: yes | no — default branch in sync: yes | no | unknown
+- **Loop health:** consecutive blocked <n>/3 — in flight: <item stage (relaunches n) | none> — infra-blocked <n> — working tree clean: yes | no — default branch in sync: yes | no | unknown — project config: yes | no
 - **ODD:** <n> maps — outcomes delivered <n>/<total>, in-progress <n>, eligible next: <O-ids or "none">
 - **SDD:** <n> specs — implemented (loop) <n>, (git) <n>, inferred-partial <n>, not started <n>
 - **PRs:** open <n> (red CI <n>, green <n>, pending <n>), draft <n> — or "not checked: <reason>"
@@ -100,6 +104,7 @@ Status rules: `OK` — every source that exists was read; `PARTIAL` — some sou
 
 ## Rules
 
+- **Bilingual-safe Result block.** Field names and enumerated values (statuses, verdicts, sources) are always English, so parsers never break. Free-text values may follow the language of the invoking prompt.
 - **Read-only.** Never modify state, artifacts, branches, labels, issues or PRs; never fix an inconsistency — report it. The only write allowed is `--out`.
 - Never run delivery skills or agents; this skill only reads and reports.
 - Every claim cites its source (file path, state field, PR number, command). Mark inferred values as inferred.

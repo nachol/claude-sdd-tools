@@ -182,6 +182,7 @@ Status rules:
 
 ## Rules
 
+- **Bilingual-safe Result block.** Field names and enumerated values (statuses, verdicts, sources) are always English, so parsers never break. Free-text values may follow the language of the invoking prompt.
 - **Never wait for human input.** Every question is resolved through evidence or the Advisor Consultation Protocol.
 - Never skip the per-step pipeline (implement → test → complete task) nor the post-steps pipeline (review → docs → Completion).
 - **NEVER consider the task complete until review-agent, docs-agent, and the Completion section have ALL been executed** (unless aborted).

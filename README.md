@@ -286,7 +286,7 @@ review-agent → fix findings → docs-agent → Delivery Checklist → Final Su
 
 #### review-agent
 
-**What it does:** Performs a structured code review focused on correctness and security, modeled after real production bugs. Runs 6 parallel review passes and applies skeptical validation to eliminate false positives.
+**What it does:** Performs a structured code review focused on correctness and security, modeled after real production bugs. Runs 6 parallel review passes and applies skeptical validation to eliminate false positives. Each pass sub-agent receives only the files, its checklist and the declared contracts — never the reviewer's own suspicions or other passes' findings — so the passes reach their findings independently.
 
 **When to use it:** Automatically invoked by `/implement` after all steps are complete (with the plan folder as the declared contract in `agentic-implement`), and by `/odd-deliver` for each outcome, scoped to that outcome's diff and checked against the card's Contract. Can also be used independently after writing or modifying code.
 
@@ -631,6 +631,7 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 - Applies the criteria mechanically, so two runs on the same item reach the same verdict; when in doubt it lowers its confidence instead of bending the criteria
 - Every reason quotes the item or cites a file
 - The loop consults the advisor whenever confidence is not `high`
+- Isolated: it runs with only `Read`, `Grep` and `Glob`, and without the project's CLAUDE.md (`omitClaudeMd: true`), so it routes from the item and the code, not from project prose
 
 ### quality-gate-agent
 
@@ -653,12 +654,13 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 
 **Responsibilities:**
 
-- Read-only — never edits code, tests or documents
+- Read-only — never edits code, tests or documents. Its only commands are git reads and the card's demo commands: it **does not build or run tests**, because the gate already ran the full suite under lock before calling it. When you invoke it directly, run the build and tests yourself first
+- Isolated: it runs with `Read`, `Grep`, `Glob` and `Bash` only, and without the project's CLAUDE.md (`omitClaudeMd: true`), so nothing but the artifacts and the code can shape its verdict; project conventions reach it through the spec or the map's Framing section
 - A FAIL needs file:line evidence and, for behavior, a concrete triggering input; an unverifiable check is a FAIL, never a default PASS
 
 ### agentic-backlog
 
-**What it does:** Runs one **tick** of the loop: checks the preconditions, performs **at most one unit of work** (a whole SDD item, one ODD outcome, a map refine, a merge or a CI fix), persists state, returns to the default branch, schedules the next wakeup, and ends.
+**What it does:** Runs one **tick** of the loop. It resumes any stage a dead session left unfinished, checks the preconditions, performs **at most one unit of work** (a whole SDD item, one ODD outcome, a map refine, a merge or a CI fix), persists state, returns to the default branch, leaves exactly one pulse for the next tick, and ends.
 
 **When to use it:** Under `/loop` with no interval, so it paces itself; under `/goal` for a bounded batch (one tick per turn, ending on a Result `Status`); or once — interactively or with `claude -p` from a scheduler — to run a single tick. See [Use Cases → Automatic orchestration](#4-automatic-orchestration-with-loop-or-goal).
 
@@ -669,7 +671,7 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 /loop /agentic-backlog --source file:docs/backlog.md
 /loop /agentic-backlog --source github:agent-ready          # GitHub Issues with a label
 /loop /agentic-backlog --auto-merge --max-blocked 3
-/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, WAITING, STOPPED or ERROR, or stop after 30 turns
+/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns
 ```
 
 | Argument | Default | Meaning |
@@ -678,13 +680,24 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 | `--auto-merge` | off | Your explicit consent to merge a unit's PR when, and only when, its CI is green and its quality gate passed |
 | `--max-blocked N` | `3` | Circuit breaker: stop after N consecutive units end `blocked` |
 
+Per-project settings live in an optional, versioned [`agentic-backlog.yaml`](#project-config-agentic-backlogyaml), not in arguments.
+
+**Tick start — recovery first.** A tick first checks that no other live session owns the unit in flight (it records the owner's host and process); if one does, it stops without touching anything. Every stage (spec, map, deliver, implement, refine, fix pass, gate build, gate review, push/PR) is written to an `inflight` record in `state.json` **before** it starts, and every stage that changes files ends with a **local commit**. If a session dies mid-stage (container restart, crash, `Esc`), the next tick:
+1. finds the record;
+2. saves the half-written output as a salvage patch under `.agentic-backlog/salvage/`;
+3. restores the branch to its last stage commit;
+4. re-runs **only that stage**.
+
+A relaunch is not a failure: it does not consume the unit's retry or count for the circuit breaker. A delivery is redone from a clean tree, so its red phase is verified again, and a committed spec or map is never re-run. After three deaths of the same stage the unit is treated as an infrastructure failure.
+
 **Tick algorithm — the first applicable step is the tick's unit:**
 
-1. **Service open PRs.** Detects PRs a human merged (bookkeeping, not a unit). With `--auto-merge` and green CI, merges using an explicit method allowed by the repository (`--merge`, else `--squash`, else `--rebase`). After any merge the default branch is fast-forwarded before the map is read. A red CI triggers a fix on the item's branch, re-gated before it is pushed to the same PR. Without `--auto-merge`, a green PR waits for a human
+1. **Service open PRs.** Detects PRs a human merged (bookkeeping, not a unit). With `--auto-merge` and green CI, it first checks that the PR contains the current default branch; if not, it merges the default branch in, re-gates and pushes, and the merge waits for the new CI. Then it merges using an explicit method allowed by the repository (`--merge`, else `--squash`, else `--rebase`). After any merge the default branch is fast-forwarded before the map is read. A red CI caused by the project triggers a fix on the item's branch, re-gated before it is pushed to the same PR; a red CI caused by the runner is rerun instead (never with an empty commit). Without `--auto-merge`, a green PR waits for a human
 2. **Resume unblocked items** (Step 1b), according to the item's `block_kind`:
    - `code-test` → a fix pass
    - `refine` → a map refine, then the next outcome
    - `artifact` → re-runs the spec/map/card skill that blocked, with your `guidance` as extra input
+   - `infra` → relaunches the stage that kept failing, once you have fixed the environment
 
    It never re-triages
 3. **Continue an ODD item** whose previous outcome PR is merged (PRs are never stacked): applies a pending map refine first, then `agentic-odd-deliver <map> --next`. If no outcome is eligible, a map-only refine PR is opened, or the item goes to `needs-input`
@@ -693,7 +706,7 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
    - **ODD** → `agentic-odd-map --then none`, then `agentic-odd-deliver --next` invoked directly. Map plus walking skeleton are one unit, and there is one PR per outcome
    - **SPLIT** → child items `<parent>-1`, `<parent>-2`, …
    - **NEEDS_INPUT** → the questions are written to the report
-5. **Nothing eligible:** waits for open PRs, or stops when nothing is left
+5. **Nothing eligible:** `WAITING_EXTERNAL` while PRs await CI or a human, or `IDLE` (stop) when nothing is left
 
 **Branches:**
 
@@ -707,9 +720,18 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 
 **Quality gate (before any push or PR):**
 
+The unit is already committed locally (one commit per stage), so the gate always judges committed work.
+
 1. **Result block validation** — rejects `BLOCKED`/`PARTIAL`, failing tests, red acceptance or an unverified red phase (ODD), open review findings, and completion claims without evidence. Assumptions, deviations and self-decided escalations are copied to the PR body under *Needs human attention*
-2. **Fresh build + lint + full test suite** from the repository root, using the project's own commands. If they pass, the unit is **committed locally**
-3. **`quality-gate-agent`** on the committed diff, without the delivery skill's conclusions
+2. **Up to date, then fresh build + lint + full test suite.** If the default branch moved, it is **merged** (never rebased) into the unit branch first, so the gate judges the code as it will land; a conflict becomes a fix pass. Then a deterministic **verifier-integrity** check (below), `pre_gate`, and the project's own build, lint and full test commands (from `agentic-backlog.yaml` when set), under a `flock` lock shared by every session in the repository
+3. **`quality-gate-agent`** on the committed diff against the freshly fetched `origin/<default>`, without the delivery skill's conclusions. It reads; it does not build or run tests again
+
+**Verifier integrity** guards against a deliverable that made the tests easier instead of making the code right. It is plain `git` and text matching, with no model and no tokens, and it can only fail or flag a unit, never pass one:
+- a unit that changes `agentic-backlog.yaml` fails, because only humans change the loop's own gate;
+- gate commands that mask the exit status (`|| true`, `; true`, a trailing `&`) or narrow the test run (`-k`, `-t`, `--passWithNoTests`, a single test file; matched as whole tokens) **stop the loop** at tick start until the config is fixed, unless `commands.allow_narrowing: true` (every command runs under `bash -o pipefail`, so pipes are safe);
+- a run that executed zero tests fails;
+- a deleted test file the spec or card does not call for fails;
+- changes to verifier configuration (test runner, lint, coverage, build or CI config) and weakened existing tests (fewer assertions, new skip/focus markers) are passed to `quality-gate-agent` as facts, and each must be justified by the spec or card or the gate fails
 4. **PR CI** — after the branch is pushed and the PR opened, CI is the final gate, serviced in later ticks
 
 The PR body lists the item, method, criteria covered (each with its verifying test), the delivery summary, the gate results and anything that needs human attention.
@@ -718,22 +740,28 @@ The PR body lists the item, method, criteria covered (each with its verifying te
 
 - **One retry, as a fix pass:** `implement-agent` for code failures and `test-agent` for test failures, then a full re-gate. A retry never re-runs spec, plan or map creation. Blocks caused by the spec, plan, map or card itself are not retried
 - **Second failure → `blocked`:** the advisor is consulted first; then the work in progress is committed (`wip(<id>)`), pushed as a **draft PR** with the failure reports, and the block kind is recorded
-- **Circuit breaker:** after `--max-blocked` consecutive blocked units the loop stops. Any unit that reaches review resets the counter
+- **Infrastructure failures are a separate class (`infra`).** A full disk, a network or GitHub outage, a stale git lock, a killed process, or a CI runner failure is not the deliverable's fault. The loop cleans up (prunes worktrees, deletes git-ignored `cleanup.paths`, removes a stale `index.lock`) and retries the same stage from its last stage commit, without consuming the unit's retry. At the `infra.max_failures`-th environment failure (default 3) the unit is blocked with `block_kind: infra`. A failing test is never `infra`
+- **Circuit breaker:** after `--max-blocked` consecutive blocked units the loop stops. Any unit that reaches review resets the counter. A final `infra` block counts, so a broken environment stops the loop instead of blocking every remaining item one by one; `infra` retries do not count
+- **Low disk:** if free space is under `cleanup.min_free_gb` at tick start, even after cleanup, the tick ends `STOPPED` instead of starting a unit that would die midway
+- **GitHub fallbacks:** every GitHub operation has a REST (`gh api`) fallback, used once when the `gh` subcommand fails for a reason other than authentication
 
-**Pacing (`ScheduleWakeup`):**
+**Pacing.** Every tick that does not stop leaves **exactly one** pulse for the next tick. If it cannot arm one, the Result says `Next wakeup: FAILED — <reason>`; it never fails silently.
 
-| Situation | Next wakeup |
-|-----------|-------------|
-| A unit was processed | 60–120 s |
-| Nothing eligible, PRs await CI or a human merge | ≥ 1200 s |
-| Nothing eligible and nothing in review | stop |
-| Circuit breaker, failed precondition, unreachable source or unreadable state | stop |
+| Situation | Status | Under `/loop` (`ScheduleWakeup`) | Under `/goal` |
+|-----------|--------|----------------------------------|---------------|
+| A unit was processed | `UNIT_DONE` | 60–120 s | next turn |
+| Nothing eligible; PRs await CI or a human merge | `WAITING_EXTERNAL` | 270 s if a CI run started in the last 10 min, else ≥ 1200 s | waits in-turn on the CI (at most `ci.watch_timeout_s`, default 540 s), then services what changed or ends the turn |
+| Nothing eligible, nothing in review, nothing in flight | `IDLE` | stop | goal ends |
+| Circuit breaker, failed precondition, low disk | `STOPPED` | stop | goal ends |
+| Unreachable source or unreadable state | `ERROR` | stop | goal ends |
+
+`WAITING_BACKGROUND` is reserved for background stages that outlive a tick (parallel lanes, planned); it is not emitted yet, but goal conditions should not end on it.
 
 Every tick ends with an `## Agentic Backlog Tick Result` block. Fields:
 
-- `Status` — `UNIT_DONE`, `WAITING`, `IDLE`, `STOPPED` or `ERROR`
-- `Unit processed`, `Item`, `Method`, `Verdict` (with confidence)
-- `Gate result`, `Unit outcome`, `PR`
+- `Status` — `UNIT_DONE`, `WAITING_EXTERNAL`, `WAITING_BACKGROUND` (reserved), `IDLE`, `STOPPED` or `ERROR`
+- `Unit processed`, `Reconciled` (a relaunched stage and its salvage patch), `Item`, `Method`, `Verdict` (with confidence)
+- `Gate result`, `Unit outcome`, `Failure class`, `Fallbacks used`, `PR`
 - Backlog counts per status
 - `Consecutive blocked`, `Next wakeup`, `Stop reason`
 
@@ -743,13 +771,14 @@ Every tick ends with an `## Agentic Backlog Tick Result` block. Fields:
 - Never trusts a delivery skill's self-assessment
 - Never writes the human-authored backlog file
 - Never stashes, discards or commits changes it did not make; a dirty working tree stops the loop
-- Every tick starts and ends on the default branch
+- Every tick ends on the default branch; it only starts elsewhere to resume a dead stage
+- Never pushes an empty commit to retrigger CI
 
 ### Backlog sources and state
 
 **File source (default).** `backlog.md` is **human-authored only** — the loop never writes it. Each item is a level-2 section with a fenced `yaml` block (`id`, `title`, optional `links`, optional `status: ready | hold`), followed by the description; write the problem and at least one observable success criterion. Items are taken top to bottom. See [`templates/backlog.md`](templates/backlog.md).
 
-Loop state lives in `.agentic-backlog/state.json` and reports in `.agentic-backlog/reports/<id>.md`. The directory is excluded through `.git/info/exclude` (never `.gitignore`), so the loop never dirties a tracked file. If the state is lost, it is reconstructed from the `agent/<id>*` branches and their PRs.
+Loop state lives in `.agentic-backlog/state.json` (including the global `inflight` record and `consecutive_blocked`), reports in `.agentic-backlog/reports/<id>.md`, salvage patches of dead stages in `.agentic-backlog/salvage/`, and `flock` lock files in `<git common dir>/agentic-backlog/locks/` (shared with the repository's worktrees). The directory is excluded through `.git/info/exclude` (never `.gitignore`), so the loop never dirties a tracked file. If the state is lost, it is reconstructed from the `agent/<id>*` branches and their PRs.
 
 | `state.json` field (per item) | Meaning |
 |-------------------------------|---------|
@@ -758,7 +787,8 @@ Loop state lives in `.agentic-backlog/state.json` and reports in `.agentic-backl
 | `branch`, `pr`, `attempts`, `report` | Working branch, PR URL, retry count, report path |
 | `triage` | The Triage Result block |
 | `refine_pending` | ODD: refine recommendations to apply before the next outcome |
-| `block_kind` | Set when blocked: `code-test`, `refine` or `artifact` |
+| `block_kind` | Set when blocked: `code-test`, `refine`, `artifact` or `infra` |
+| `infra_attempts`, `failed_stage` | Environment-failure retries of the current unit; the stage to relaunch after an `infra` block |
 | `guidance` | **Written by you** when unblocking: free text passed to the resumed unit |
 
 **GitHub source.** Items are open issues with the source label, oldest first. Status is a single `agent:*` label:
@@ -778,15 +808,35 @@ Other state lives in a hidden JSON block in the latest loop comment; triage resu
 | Restart an item from scratch | Delete its `agent/<id>*` branches (local and remote) **and** its `state.json` entry | Delete the branches and remove the `agent:*` label |
 
 > ⚠️ **Git policy exception.** Every other skill in this plugin never commits. `agentic-backlog` is the only one that does:
-> - One branch per unit, and a local commit once the Result block and a fresh build/test run pass.
+> - One branch per unit, with a local commit at the end of every stage. When the default branch moves, it is merged into the unit branch (never rebased).
 > - The branch is pushed and the PR opened only after `quality-gate-agent` passes. The exceptions are the `wip` draft PR of a blocked unit and a map-only refine PR.
 > - It never pushes to the default branch, never force-pushes, and never rewrites pushed history.
 > - It **merges only when you pass `--auto-merge` and CI is green**. Without `--auto-merge`, every PR waits for a human.
-> - It never stashes, discards or commits changes it did not make.
+> - It never stashes, discards or commits changes it did not make. The one thing it restores is the half-written output of its **own** dead stage, on its own branch, and only after saving it as a salvage patch.
+
+### Project config (`agentic-backlog.yaml`)
+
+An optional, versioned file at the repository root. Change it with a normal PR; the loop reads it from the up-to-date default branch at every tick, never from the working tree. Every key is optional, and unknown keys are reported and ignored. Template: [`templates/agentic-backlog.yaml`](templates/agentic-backlog.yaml).
+
+| Key | Default | Purpose |
+|-----|---------|---------|
+| `commands.build` / `lint` / `test` | auto-detected | Gate step 2 commands |
+| `pre_gate` | none | Commands run before gate step 2 (e.g. `git lfs pull`) |
+| `locks.gate`, `locks.commands` | `true`, none | Serialize heavy commands with `flock -w` across every session in this repository and its worktrees |
+| `cleanup.paths`, `cleanup.min_free_gb` | none, `5` | Infra cleanup (git-ignored paths only) and the low-disk stop |
+| `infra.max_failures` | `3` | Environment failures per unit before it is blocked `infra` |
+| `locks.wait_s` | `1800` | How long a locked command waits for its lock (a timeout is `infra`) |
+| `commands.allow_narrowing` | `false` | Allow a deliberately narrowed test command (still reported every tick) |
+| `inflight.stale_after_s` | `7200` | Owner on another host only: heartbeat age after which a stage counts as dead |
+| `ci.watch_timeout_s` | `540` | Bounded wait per `/goal` turn for CI or a human merge (max 570) |
+
+Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `routing`.
 
 ### Requirements for the loop
 
-- A git repository with a resolvable default branch and a **clean working tree** (ignoring `.agentic-backlog/`).
+- A git repository with a resolvable default branch and a **clean working tree** (ignoring `.agentic-backlog/`). The only dirty tree it accepts is its own dead stage's output, on that stage's branch.
+- Optional: `flock` (util-linux) for cross-session locks; without it, commands run unlocked and the report says so.
+- **One machine per repository.** Any number of sessions on that machine are safe (only one owns a unit at a time), but the loop's in-flight state is local, so two machines must not consume the same backlog.
 - A remote and an **authenticated `gh`** to push, open PRs and merge. Without them, commits still happen on local branches and units stop at `in-review`. With the GitHub source, an unauthenticated `gh` ends the tick with `ERROR`.
 - **CI on pull requests** — it is the final gate and the condition for `--auto-merge`.
 - The [advisor](#requirements) configured, for low-confidence triage and before blocking a unit.
@@ -825,7 +875,7 @@ Each agentic skill ends its response with a **Result block** that the invoking a
 | `agentic-implement` | `## Agentic Implement Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | Steps, tests (`all passing`), review findings, delivery checklist, deviations, files changed |
 | `agentic-odd-map` | `## Agentic ODD Map Result` | `COMPLETE \| COMPLETE_WITH_ASSUMPTIONS \| BLOCKED` | Mode (new/refine), map path, outcome counts and next eligible outcome, decisions, open questions, chained delivery status |
 | `agentic-odd-deliver` | `## Agentic ODD Deliver Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | Every field mandatory and evidence-bearing: outcomes delivered/remaining, acceptance green (with command and counts), red phase verified, tests, review findings, deviations, backlog changes, escalations, known issues, `Map refine recommended`, files changed, suggested commit message |
-| `agentic-backlog` | `## Agentic Backlog Tick Result` | `UNIT_DONE \| WAITING \| IDLE \| STOPPED \| ERROR` | See [agentic-backlog](#agentic-backlog) |
+| `agentic-backlog` | `## Agentic Backlog Tick Result` | `UNIT_DONE \| WAITING_EXTERNAL \| WAITING_BACKGROUND \| IDLE \| STOPPED \| ERROR` | See [agentic-backlog](#agentic-backlog) |
 | `workflow-status` | `## Workflow Status Result` | `OK \| PARTIAL \| ERROR` | Counts per area, loop health, PRs/CI, needs-human-attention list, inconsistencies, next action |
 
 `agentic-backlog` has no interactive counterpart: it orchestrates the agentic skills above (see [Backlog Loop](#backlog-loop)).
@@ -980,7 +1030,7 @@ Every agentic skill ends with a machine-readable Result block, and every agent e
 **Independent verification of any branch** — `quality-gate-agent` is read-only and does not trust the author's conclusions:
 
 ```
-Commit the work locally, then use the quality-gate-agent agent with base main, head feature/invoices-export,
+Run the build and the full test suite, commit the work locally, then use the quality-gate-agent agent with base main, head feature/invoices-export,
 the spec at ./specs/invoices-export/spec.md and the plan folder ./specs/invoices-export/plan.
 ```
 
@@ -1022,7 +1072,7 @@ Use the dynamic form (no interval). A fixed interval (`/loop 30m ...`) also work
 
 ```
 # Drain the ready items in one sitting; end when only PRs awaiting review remain
-/goal Run /claude-sdd-tools:agentic-backlog once per turn until a tick's "Agentic Backlog Tick Result" shows Status IDLE, WAITING, STOPPED or ERROR, or stop after 30 turns
+/goal Run /claude-sdd-tools:agentic-backlog once per turn until a tick's "Agentic Backlog Tick Result" shows Status IDLE, STOPPED or ERROR, or stop after 30 turns
 
 # Deliver the rest of an ODD map outcome by outcome (you commit afterwards)
 /goal Run /claude-sdd-tools:agentic-odd-deliver ./odd/per-tenant-rate-limiting/map.md --next once per turn until its Result shows "Outcomes remaining: none" or Status BLOCKED or PARTIAL, or stop after 15 turns
@@ -1031,7 +1081,7 @@ Use the dynamic form (no interval). A fixed interval (`/loop 30m ...`) also work
 /goal Use the quality-gate-agent agent on base main and head HEAD with the spec at ./specs/invoices-export/spec.md; fix every FAIL with implement-agent or test-agent and commit the fixes locally; repeat until the Quality Gate Result shows "Overall: PASS", or stop after 6 turns
 
 # Headless: same as the first example, to completion in one invocation
-claude -p --advisor opus "/goal Run /claude-sdd-tools:agentic-backlog once per turn until a tick reports Status IDLE, WAITING, STOPPED or ERROR, or stop after 30 turns"
+claude -p --advisor opus "/goal Run /claude-sdd-tools:agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns"
 ```
 
 Write conditions the evaluator can check from the conversation alone — it does not run commands or read files, so name a field of a Result block the skill prints. Always include a turn bound. `/goal` (no arguments) shows progress; `/goal clear` stops it.
@@ -1041,7 +1091,7 @@ Write conditions the evaluator can check from the conversation alone — it does
 | | `/loop /claude-sdd-tools:agentic-backlog` | `/goal ...agentic-backlog...` |
 |---|---|---|
 | Ends when | The skill stops it (backlog empty, circuit breaker, precondition) or you press `Esc` | The condition is judged met/impossible, the turn bound is hit, or `/goal clear` |
-| Waiting on CI / human merges | Sleeps (≥ 20 min) and resumes on its own — fits `--auto-merge` | Cannot wait; end the goal on `WAITING` and start it again later |
+| Waiting on CI / human merges | Sleeps (4.5–20 min) and resumes on its own — fits `--auto-merge` | Each turn waits in-turn for CI (≤ 9 min by default), then continues; bound the run with a turn limit |
 | Best for | Continuous, long-running backlog consumption across many PRs | A bounded batch: "process what is ready now", "finish this map", "make this branch pass" |
 | Headless (`claude -p`) | Self-paced loops are waited for until they end | Runs to completion in one invocation |
 
@@ -1141,7 +1191,8 @@ claude-sdd-tools/
 ├── references/
 │   └── defensive-programming.md  # Shared defensive programming baseline
 ├── templates/
-│   └── backlog.md             # Example backlog file
+│   ├── backlog.md             # Example backlog file
+│   └── agentic-backlog.yaml   # Example project config for the backlog loop
 ├── LICENSE
 └── README.md
 ```

@@ -1,6 +1,8 @@
 ---
 name: triage-agent
 description: Routes ONE backlog item to the delivery method that fits it — SDD (spec-driven, whole contract closed upfront), ODD (outcome-driven, small vertical slices), SPLIT (the item bundles independent goals), or NEEDS_INPUT (not enough to define the problem). Read-only; it never specifies, plans, or implements. Invoked by the `agentic-backlog` skill for each new item; can also be invoked directly to decide how to approach an idea. Examples: <example>Context: The backlog loop picked a new ready item. assistant: 'I'll use the triage-agent agent to decide whether item BL-12 goes through SDD or ODD before branching.' <commentary>Every new item must be routed before any delivery skill runs; triage-agent returns a machine-readable verdict the loop persists.</commentary></example> <example>Context: User has an idea and is unsure which workflow to use. user: 'Should "add CSV export to the reports page" go through /spec or ODD?' assistant: 'I'll use the triage-agent agent to evaluate the idea against the SDD/ODD criteria.' <commentary>Choosing a method is triage-agent's only job; it reports the verdict with the criteria that fired.</commentary></example> <example>Context: An item mixes a schema migration and an unrelated UI tweak. assistant: 'I'll use the triage-agent agent; it should propose a SPLIT since the goals are independent.' <commentary>Items that bundle independent goals are split into child items instead of being forced into one method.</commentary></example>
+tools: Read, Grep, Glob
+omitClaudeMd: true
 model: opus
 color: yellow
 ---
@@ -55,7 +57,7 @@ Apply the criteria mechanically. Two runs on the same item must reach the same v
 - Never specify, plan, or implement. A split proposal names child items and their expected outcomes — nothing more.
 - Every reason quotes the item (or cites a file) — no unsupported claims.
 - Never ask questions and wait. If information is missing, that is either a labeled assumption (lower confidence) or a NEEDS_INPUT verdict with concrete questions.
-- Write in English.
+- Write in English. The Result block's field names and enumerated values (verdicts, confidence) are always English; free text may follow the invoking prompt's language.
 
 ## Output
 

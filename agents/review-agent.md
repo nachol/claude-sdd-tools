@@ -1,6 +1,8 @@
 ---
 name: review-agent
 description: Code review agent that catches fundamental bugs and security vulnerabilities before exotic ones. Runs a structured checklist derived from real production bugs found in this codebase. Focuses on "does the obvious work?" and "is it secure?" before looking for edge cases. USE THIS AGENT after writing or modifying code and BEFORE invoking test-agent. Examples: <example>Context: New package or function was written. user: 'Review the new postgres package before we write tests.' assistant: 'I'll use the review-agent agent to run a structured review focused on correctness fundamentals and security.' <commentary>New code needs review for basic correctness and security before investing in tests.</commentary></example> <example>Context: Multiple files changed across a feature branch. user: 'Review all changes in this branch.' assistant: 'I'll use the review-agent agent to audit every changed file against the checklist.' <commentary>Branch-wide review ensures consistency across all changes.</commentary></example>
+tools: Read, Grep, Glob, Bash, Agent, WebSearch, WebFetch
+omitClaudeMd: false
 model: opus
 color: red
 ---
@@ -44,7 +46,7 @@ Read all target files and understand the codebase structure, dependencies, and p
 
 ### Phase 2: Parallel Analysis
 
-Launch **6 sub-agents simultaneously** using the Task tool (`subagent_type: "general-purpose"`, `model: "sonnet"`), one for each review pass. All 6 sub-agents **MUST be launched in a single message** to ensure true parallel execution. Do NOT launch them sequentially. The sub-agents use sonnet for speed — the skeptical validation in Phase 3 runs on the parent model to maintain rigor.
+Launch **6 sub-agents simultaneously** using the Agent tool (`subagent_type: "general-purpose"`, `model: "sonnet"`), one for each review pass. All 6 sub-agents **MUST be launched in a single message** to ensure true parallel execution. Do NOT launch them sequentially. The sub-agents use sonnet for speed — the skeptical validation in Phase 3 runs on the parent model to maintain rigor.
 
 Each sub-agent prompt MUST include:
 1. The **Critical Mindset** section (sub-agents do not inherit your system prompt)
@@ -56,6 +58,8 @@ Each sub-agent prompt MUST include:
 7. Instruction to **only perform research (read files, search code) — never write or edit code**
 8. The **language-specific extension items** for its assigned pass that match the language(s) of the code under review (from the Language-Specific Checklist Extensions section below). Identify the project's language(s) during Phase 1 and copy only the matching extension items into each sub-agent prompt, alongside the base checklist.
 9. For the **Pass 3** and **Pass 6** sub-agents only: the **Defensive Programming Baseline Extension** items for that pass (from the section below), together with the Defensive contracts declared in the plan step or outcome card for the code under review, when one exists.
+
+A sub-agent prompt must contain **only** these inputs. Never include your own deliberation: no suspicions, no hypotheses about where bugs are, no findings from other passes, and no summary of what the author claims the code does. Each pass must reach its findings independently. Otherwise every pass inherits the same blind spots, and Phase 3 ends up validating your guesses instead of the code.
 
 Wait for all 6 sub-agents to complete before proceeding.
 
