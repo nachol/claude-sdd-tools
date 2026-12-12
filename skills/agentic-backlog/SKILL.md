@@ -132,6 +132,7 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `cleanup.min_free_gb` | `5` | Disk check at tick start |
 | `infra.max_failures` | `3` | The unit is blocked `infra` when `infra_attempts` reaches this number |
 | `commands.allow_narrowing` | `false` | Allow a narrowed test command (e.g. a deliberate `-k "not slow"`); a warning is still written to every report |
+| `commands.test_summary` | unset (summary rule off) | Gate step 2.4, for test runners whose exit status does not reflect failures. A Python `re` pattern with named groups `passed` and `failed` (`skipped` optional), single-quoted in YAML. When set, it applies to the test command's captured output, also when the test command is auto-detected; see [Quality gate](#quality-gate) step 2.4. It is not a command: the masking and narrowing check skips `commands.test_summary`. Validated at [tick start](#tick-start--reconciliation-and-preconditions) step 3 |
 | `ci.watch_timeout_s` | `540` | Bounded wait for CI or a human merge per `/goal` turn (max 570, the Bash tool limit minus a margin) |
 | `locks.wait_s` | `1800` | How long a locked command waits for the lock |
 | `inflight.stale_after_s` | `7200` | Only for an owner on another host: an `inflight` entry whose heartbeat is older than this is treated as dead |
@@ -279,6 +280,16 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    - GitHub source: retry `pending_sync` writes.
 
    Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines. If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
+
+   Then **validate the test summary pattern**. If the config on `origin/<default>` sets `commands.test_summary`, copy the pattern by hand from the YAML value into a quoted heredoc: a single-quoted scalar is copied without its quotes and `''` becomes `'`; no other YAML escape is interpreted. Run:
+
+   ```bash
+   timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_test_summary.py" validate <<'EOF'
+   <pattern exactly as in agentic-backlog.yaml>
+   EOF
+   ```
+
+   Exit 0 with the line `test summary: pattern ok` means the pattern is valid. Exit 3 prints one line `config: invalid commands.test_summary (<reason>)`: end the tick `STOPPED` with that line as the stop reason. Any other result (another exit status, 124 from `timeout`, no `python3`) ends the tick `STOPPED` with stop reason "config: commands.test_summary could not be validated (<exit or error>)". Like a masked gate command, this is a project problem: no unit runs until a human fixes the config. The masking and narrowing check skips `commands.test_summary`, because it is never run as a command.
 4. **Disk.** Run the disk check: if free space on the repository's filesystem (`df -Pk .`) is below `cleanup.min_free_gb`, run the [infra cleanup](#infra-failures). If free space is still below the threshold, end the tick `STOPPED` with stop reason "low disk: <free> GB free". This also runs before any relaunch, so a stage that died of a full disk is not relaunched onto one.
 5. **Reconcile a dead `inflight` entry.** Any entry that survived step 3 belongs to a **dead stage**: a previous session ended while running it.
    1. **Branch.**
@@ -425,7 +436,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
       - If the session dies mid-merge, reconciliation's salvage-and-restore aborts it implicitly, because `reset --hard` clears the merge state. The relaunched `gate-build` merges again and re-enters the conflict fix pass. The same holds for an `infra` retry.
    2. **Verifier integrity (deterministic).** This step catches a deliverable that made the tests easier instead of making the code right. It is plain `git` and text matching, with no model involved, and **it can only fail or flag a unit, never pass one.** Compute `git diff --no-renames --name-status origin/<default>...HEAD`, so a test file renamed away shows up as deleted, and check:
       - **Gate config is off-limits.** The diff changes `agentic-backlog.yaml` → FAIL. Only humans change the loop's own gate.
-      - **Gate commands must not be masked or narrowed.** This is checked at [tick start](#tick-start--reconciliation-and-preconditions) step 3, against the default branch. Matching is by **whole token**: a flag followed by a space, `=`, or the end of the string, never a substring.
+      - **Gate commands must not be masked or narrowed.** This is checked at [tick start](#tick-start--reconciliation-and-preconditions) step 3, against the default branch. Matching is by **whole token**: a flag followed by a space, `=`, or the end of the string, never a substring. The check skips `commands.test_summary`: it is a regex that is never run as a command, and it may contain `|`, `-k` or `&`.
         - **Masks**, checked in all gate commands: `|| true`, `|| :`, `|| exit 0`, `; true`, `; exit 0`, or a trailing `&`. Pipes are safe, because commands run under `pipefail` (see [Project config](#project-config)).
         - **Narrowing**, checked in the test command only:
           - the tokens `--passWithNoTests`, `-k`, `-t`, `--testNamePattern`, `--grep`, `-run`, `--lf`, `--last-failed`, `--onlyChanged`, `--only-changed`, `--findRelatedTests`;
@@ -451,7 +462,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
         - each skip, focus or disable marker the diff adds, matched as a call or annotation, not a substring: `it.skip(`/`describe.skip(`/`test.skip(`, `xit(`, `fit(`, `.only(`, `@Disabled`, `@pytest.mark.skip`, `pytest.skip(`, `t.Skip(`, `#[ignore]`.
 
         A deleted test file that the spec/plan or card does not name as removed → FAIL.
-      - **Nothing ran.** After step 2.4, FAIL when the **total** number of tests executed is zero. Read it from the runner's summary with whole-number matches: `\b0 passed\b` with no other passed count, `no tests ran`, `Tests:\s+0 total`, `running 0 tests` on every target, `ok .* \[no test files\]` on every package. A summary such as `120 passed` never matches.
+      - **Nothing ran.** Applies only when `commands.test_summary` is unset; when it is set, rule e of step 2.4 replaces this check. After step 2.4, FAIL when the **total** number of tests executed is zero. Read it from the runner's summary with whole-number matches: `\b0 passed\b` with no other passed count, `no tests ran`, `Tests:\s+0 total`, `running 0 tests` on every target, `ok .* \[no test files\]` on every package. A summary such as `120 passed` never matches.
 
       Pass every recorded fact to `quality-gate-agent` in step 3 under **Verifier-integrity facts**. It rules on each one:
       - a fact that does not loosen what passes PASSes with a stated reason (a new dependency, a new test target, a false match);
@@ -465,6 +476,32 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
       - otherwise detect them with the same rules as `implement-agent` step 4 (e.g., `go build ./... && go vet ./... && go test ./...`; `./gradlew build`; `npm run build && npm run lint && npm test`; `ruff check . && mypy . && pytest`), preferring commands the project defines (Makefile, package scripts, CI config).
 
       Run them under the `gate` lock unless `locks.gate: false`, plus any matching `locks.commands`. Run long commands with the Bash tool's timeout raised to its maximum (600000 ms); if a command needs longer, run it with `run_in_background` and wait for its completion notification within the same tick, refreshing `heartbeat_at` while waiting.
+
+      **Test summary (`commands.test_summary` set).** Some runners exit 0 even when tests fail. When the key is set, the test command (configured or auto-detected; an auto-detected `build && lint && test` chain is split, and only its test part runs here) runs alone and the helper judges its output:
+      1. Run `mkdir -p .agentic-backlog/gate`, then run the test command under the same locks as above, with the redirection outside the whole wrapper (`flock` included): `bash -o pipefail -c "$TEST_CMD" > .agentic-backlog/gate/<item>-test.log 2>&1`.
+      2. Classify infra first, then the exit status, then the summary. An environment cause (exit 75 from `flock`, `ENOSPC`, a signal) is `infra`, as in [Infra failures](#infra-failures).
+      3. Run the helper with the pattern on stdin, and record its stdout line verbatim in the report under gate step 2:
+
+         ```bash
+         timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_test_summary.py" check \
+             --log .agentic-backlog/gate/<item>-test.log --exit-code <test command exit status> <<'EOF'
+         <pattern exactly as in agentic-backlog.yaml>
+         EOF
+         ```
+
+      4. The helper applies these rules in order; the first rule that applies decides:
+         - a. The exit status is not 0 → FAIL `test summary: exit status <n>`. The summary can only add failures; it never rescues a non-zero exit.
+         - b. The log is normalized: it is decoded as UTF-8 with replacement, and ANSI CSI sequences and `\r` are removed. Then every match of the pattern is found (`re.finditer` with `re.MULTILINE`). No match → FAIL `test summary: no match`.
+         - c. In every match, in order, `passed` and `failed` must have participated and be ASCII digits (at most 18 of them). `skipped`, when it participated, must be ASCII digits (at most 18); when it did not, it counts as 0. The first violation → FAIL `test summary: bad count <group>=<value>`. `<value>` is `None` for a group that did not participate; otherwise it is the `repr()` of the captured text, cut to 40 characters.
+         - d. F is the sum of `failed` over **every** match, not only the last one: a runner such as cargo prints one summary per target. F > 0 → FAIL `test summary: <F> failed`.
+         - e. The sum of `passed` plus F is 0 → FAIL `test summary: nothing ran`.
+         - f. Otherwise PASS `test summary: <P> passed, 0 failed, <S> skipped (<k> matches)`.
+      5. Act on the result:
+         - The test command passes only when the helper exits 0 **and** prints exactly one line that starts with `test summary: ` and contains ` passed, 0 failed, `. The "Nothing ran" heuristics are then not applied.
+         - A gate FAIL is exit 1 with one line starting with `test summary: `. A summary FAIL is `code-test`: the fix pass receives the `check` line plus the last 50 lines of the captured log.
+         - Anything else is a helper failure: exit 2, 3 or 4; any other exit (an uncaught exception exits 1 without a `test summary: ` line); 124 from `timeout`; no `python3`. A helper failure is `infra`, with its cause recorded; it never passes a unit.
+
+      **Format requirement.** The runner must print both counts on every run, green runs included; a runner that omits a zero count is not supported. One pattern may span lines with the two characters `\n` inside the regex, never with a literal newline. **Known limitation:** a runner that dies after printing earlier green summary lines and still exits 0 passes. When `commands.test_summary` is unset, this step is unchanged: exit status plus the "Nothing ran" heuristics.
 
    Fail on any non-zero exit, and keep the failing output (trimmed) for the fix pass. First classify the failure ([Infra failures](#infra-failures)): an environment cause is `infra`, anything else is `code-test`.
 3. **`quality-gate-agent`.** Launch it with:
@@ -532,6 +569,7 @@ A failure is `infra` only when the failing output shows an environment cause:
 - a stale `.git/index.lock` with no running `git` process;
 - a stage killed by a signal or by the OOM killer;
 - a `flock` wait timeout;
+- a test-summary helper failure at [Quality gate](#quality-gate) step 2.4 (the helper exited outside its contract, timed out, or `python3` is missing);
 - a stage that died three times ([Reconciliation](#tick-start--reconciliation-and-preconditions));
 - a CI job that failed before any project step ran (runner setup, checkout, cancelled run).
 
