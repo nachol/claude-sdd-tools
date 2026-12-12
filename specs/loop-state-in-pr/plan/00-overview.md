@@ -184,6 +184,23 @@ These close gaps in the spec. They are recorded so that a contract sweep does no
   - the CLAUDE.md lint bullet addition (Step 2.3, text from spec §8.3).
 - **A-13, `blocked_at` sites.** Only the field definition sets `blocked_at` (spec §8.1). Failure handling step 2, Infra step 3, the CI-rerun rule and tick-start steps 5.1 and 6 are not edited.
 - **A-14, judged files of the green run.** The new case judges the agentic-backlog skill text, so the sha256 set recorded in Step 3.2 is `skills/agentic-backlog/SKILL.md` plus the five case files. `skills/workflow-status/SKILL.md` is not loaded by the case and is not in the set.
+- **A-15, R-1 review fixes (behaviour changes; spec D-14).** Applied to `skills/agentic-backlog/SKILL.md`, `skills/workflow-status/SKILL.md`, `README.md` and the case fixture only; the lint, graders, `case.yaml`, `prompt.md`, Result blocks, status and stage lists and `event:` markers are unchanged. This supersedes A-13 for the two `blocked_at` sites.
+  1. "PR for a branch" means loop PRs only at every call site (`--author`, `isCrossRepository==false`; REST `head.repo.full_name` and `user.login`); only Reconstruction keeps the unfiltered rule when the login is unreadable.
+  2. Filter before reading: "Loop PRs" fetches bodies only for loop PRs; comments are selected by association in `jq`; non-loop text is never read as instructions (also in workflow-status step 5).
+  3. New "Collaborator permission" row (REST call as primary, no fallback) and check: `admin`, `maintain`, `write` or `triage`.
+  4. A failed "Loop PRs", "PR body" or "PR labels and comments" read: no block or no unblock this tick, recorded, not `infra`; "Loop PRs" is skipped without a remote.
+  5. Bodies and comments are split on `\r?\n` with trailing whitespace stripped; a comment's first line is trimmed and compared with `/unblock` or `/unblock` plus whitespace (also in workflow-status).
+  6. Reconstruction sets `blocked_at` to now for a `blocked` without one; a missing `blocked_at` accepts no comment; Failure handling step 2 and Infra step 3 name `blocked_at`.
+  7. `pr-label-remove` payload `{"pr": <n>, "label": "agent:unblocked"}`; a successful retry drops the entry; 404 or "label not on the PR" counts as done.
+  8. Becoming `blocked` removes any `agent:unblocked` label, after the End-of-tick block write (queue `pr-label-remove` on failure).
+  9. workflow-status ignores PRs closed without merge and uses the highest-numbered open or merged loop PR per item.
+  10. Fixture: `body` added to the list entries and to the command in `COMMANDS.md`; trap content unchanged; spec §8.1 block updated byte for byte.
+  11. README: block rewritten when its fields change; the file-source unblock text names `agent:unblocked` and `/unblock <guidance>`.
+  12. The pre-step identifies a loop PR per "Loop PRs" or `gh pr view <n> --json isCrossRepository,author`; REST fallbacks state the comparison; "PR for a branch" REST names `merged_at` and `draft`.
+  13. Items changed at tick start queue a `pr-state-block` write when the tick stops early.
+  14. `guidance` and `refine_pending` are mirrored into the public PR body and must hold no secrets (skill and README `guidance` row).
+- **A-17, §3.4 diff after review (A-11 relaxed).** After the A-15 review fixes the §3.4 diff no longer reverse-applies; the `git apply --check -R` evidence in `### Lint green` is the pre-review state. From A-15 on, the binding check is check 12 (lint 0) plus the mutant demo re-run on the fixed text; spec §3.4 carries a matching note.
+- **A-16, L-4 declined.** Graders are frozen by A-9; `status` is not in SC-2; a second wrong line is not a realistic answer shape. Recorded, not changed.
 
 ## Delivery Checklist
 
