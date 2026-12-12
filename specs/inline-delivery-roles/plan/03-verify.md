@@ -46,6 +46,8 @@ Evidence layout appended to `red-green.md`:
 | SC-6 | ... | ... | ... |
 ```
 
+Defensive contract: n/a — evidence file; it exposes no symbol.
+
 **Implementation Notes:**
 - Run, in this order (stop at the first unexpected failure and handle it as below):
   1. `python3 -I scripts/lint_plugin.py` → exit 0.
@@ -58,6 +60,7 @@ Evidence layout appended to `red-green.md`:
   - `execution-inline` or `execution-delegated` fails → read the transcript (`--keep-temp`); strengthen the wording in `references/inline-roles.md` "Deciding the mode" or in the skill's Startup item 1 (for example an explicit "list your tools; search for Agent with ToolSearch if available" probe). Re-run the failing case with `--runs 3`. Never edit a grader pattern to accept other output.
   - `implement-agent-launched` fails → the skill decided `inline` (or `BLOCKED`) without attempting a launch while Agent was available: strengthen "When unsure, attempt delegation" wording; re-run.
   - `escalations-zero` or `deviations-none` fails → quote the escalation/deviation. If it cites the Agent tool or inline execution, strengthen the reference's Reporting section and the skill's status rules. If it is unrelated (for example tests not runnable without a shell), it is a fixture problem: apply the fixture fix described in Step 1.4, record it, and re-run once.
+  - A grader fails although the final message visibly contains the expected line (for example the regex engine rejects `(?!\s*\|)`, or the model writes `"none"` in quotes) → the pattern is the defect: fix it to match the same content with the same strictness, record the old and new pattern in `red-green.md`, and re-run the case (and re-check that the red evidence still holds for the fixed pattern by reading the red transcript).
   - An existing smoke case fails → re-run that case once to rule out flakiness (none of its files changed in this item). Record both results and report a persistent failure as a known issue; do not change existing cases in this item.
 - If the executing session cannot run `claude plugin eval` (no Bash or no CLI), record each run as "not run — <reason>", list SC-1…SC-3 and SC-5 as unproven in the Criteria table, and report them as known issues. Never write a result for a run that did not happen.
 

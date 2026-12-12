@@ -1,6 +1,6 @@
 # Phase 1 — Red: lint check and eval cases (Sequential)
 
-This phase writes the acceptance tests of the change — one lint check and three eval cases — and observes each of them **failing on the unmodified skills**. No file under `skills/` or `references/` may change in this phase. Every observation is appended to `specs/inline-delivery-roles/red-green.md`.
+This phase writes the acceptance tests of the change — one lint check and three eval cases — and observes each of them **failing on the unmodified skills**. No file under `skills/` or `references/` may change in this phase. The lint exits 1 at the end of this phase **by design**: each step passes when the lint prints exactly the 10 `inline contract:` problems of Step 1.1 and nothing else; never "fix" that by editing skills or the check. Every observation is appended to `specs/inline-delivery-roles/red-green.md`.
 
 Steps 1.2, 1.3 and 1.4 do not depend on each other or on 1.1; they are run in order to keep eval spend sequential and visible.
 
@@ -132,9 +132,9 @@ Exact problem messages (all prefixed `inline contract: `; the path is the file n
 - Create `specs/inline-delivery-roles/red-green.md` with a title, a one-paragraph purpose ("persisted red/green evidence for SC-1…SC-6"), a `## Red` section and a `## Green` section. Under `## Red` → `### Lint`, paste the command, the date, the 10 problem lines and the summary line.
 
 **Done-when:**
-- `python3 -I -m py_compile scripts/lint_plugin.py` exits 0.
+- `python3 -I -B -c "import ast; ast.parse(open('scripts/lint_plugin.py').read())"` exits 0.
 - `python3 -I scripts/lint_plugin.py` exits 1 and prints exactly 10 lines containing `inline contract:` and no other problem line; the summary line reads `lint_plugin: 10 problem(s); plugin version 1.4.0`.
-- `git diff scripts/lint_plugin.py | grep -c '^-[^-]'` prints `0`.
+- `git diff --numstat -- scripts/lint_plugin.py` shows `0` deleted lines.
 - `specs/inline-delivery-roles/red-green.md` exists and its `## Red` → `### Lint` section contains the 10 problem lines.
 
 ---
@@ -235,6 +235,8 @@ pattern: 'Execution:\**\s*inline\b'
 The Result block reports inline execution.
 ```
 
+Defensive contract: n/a — eval fixture and graders; they expose no symbol.
+
 **Implementation Notes:**
 - The heredoc inside `fixture.sh` contains a fenced ```` ```python ```` block; the outer heredoc delimiter is `'MD'` (quoted), so no shell expansion happens. Check that `bash -n fixture.sh` passes and that running it in an empty temp dir produces `plans/greet/00-overview.md`, `src/__init__.py` and one commit.
 - The prompt body is exactly the sentence above: no mention of `Execution`, inline mode or roles anywhere in the file (frontmatter included).
@@ -307,6 +309,8 @@ min: 1
 ---
 The skill launched the plugin's implement-agent.
 ```
+
+Defensive contract: n/a — eval fixture and graders; they expose no symbol.
 
 **Implementation Notes:**
 - Copy `fixture.sh` byte-for-byte from Step 1.2 (each case is self-contained).
@@ -390,6 +394,8 @@ flags: i
 ---
 No deviation was recorded (inline execution is not a deviation).
 ```
+
+Defensive contract: n/a — eval fixture and graders; they expose no symbol.
 
 **Implementation Notes:**
 - Never tag this case `smoke`: the smoke gate grants no Write.

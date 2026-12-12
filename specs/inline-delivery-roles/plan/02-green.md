@@ -1,6 +1,6 @@
 # Phase 2 — Green: reference, delivery skills, loop, README (Sequential)
 
-This phase writes the inline-roles contract. It starts only when Phase 1 is complete and every red observation is in `specs/inline-delivery-roles/red-green.md`. The lint problem count falls from 10 to 0 across Steps 2.1–2.4; no eval is run in this phase (Phase 3 runs them).
+This phase writes the inline-roles contract. It starts only when Phase 1 is complete and every red observation is in `specs/inline-delivery-roles/red-green.md`. The lint problem count falls from 10 to 0 across Steps 2.1–2.4 (9 → 6 → 3 → 0); until Step 2.4 the lint exits 1 **by design**, and each step passes when the lint prints exactly the problem set its Done-when names. No eval is run in this phase (Phase 3 runs them).
 
 Edits to existing files are anchored on quoted text. Do not renumber existing numbered lists, and do not change any existing Result field's name, order or enum values.
 
@@ -298,7 +298,7 @@ agentic-backlog gate step 1 — reading "Execution"
 - `grep -n 'absent means `delegated`' skills/agentic-backlog/SKILL.md` matches.
 - `grep -n '^- \*\*Stop reason:\*\*' skills/agentic-backlog/SKILL.md` shows a line containing `agent tool unavailable`.
 - `grep -n 'Delivery skills run in this thread' skills/agentic-backlog/SKILL.md` matches.
-- `git diff skills/agentic-backlog/SKILL.md | grep -cE '^-\s*[0-9]+\. '` prints `0` (no numbered item removed or renumbered).
+- The tick-start items keep their numbers: `grep -nE '^(1\. \*\*Repository|2\. \*\*Read state|3\. \*\*Live owner|4\. \*\*Disk|5\. \*\*Reconcile|6\. \*\*Orphaned|7\. \*\*Clean tree|8\. \*\*Default branch)' skills/agentic-backlog/SKILL.md` prints 8 lines.
 - `python3 -I scripts/lint_plugin.py` exits 0 and prints `lint_plugin: 0 problem(s); plugin version 1.4.0`.
 
 ---

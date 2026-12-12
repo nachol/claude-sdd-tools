@@ -49,24 +49,39 @@ Use this protocol wherever this skill says **"consult"**. It replaces every "ask
 
 When an escalation resolves as `self-decided`, prefer the most **conservative** option: the one that changes the least, does not deviate from the plan's contracts (types, signatures, public API), and keeps the working tree consistent. Skipping a step is preferable to inventing a design the plan did not specify.
 
+## Inline roles
+
+Some sessions cannot launch agents: the Agent tool is absent, or nested launches are refused. Then this skill performs the roles itself, in its own thread.
+
+Follow `${CLAUDE_PLUGIN_ROOT}/references/inline-roles.md`. It defines the inline trigger, how the mode is decided once per run, the per-role procedure, and the reporting.
+
+Roles performed inline when the mode is `inline`: implement-agent, test-agent, review-agent, docs-agent.
+
+Wherever this skill says "launch" or "delegate to" one of these agents, in `inline` mode write the role switch line and perform that role per the reference, with the same input the launch would have carried. Everything else — steps, Done-when checks, consultations, error handling, Completion — is unchanged.
+
+Inline execution alone is not a deviation: it never by itself produces `COMPLETE_WITH_DEVIATIONS`, an escalation, or a deviation entry.
+
 ## Execution Model
 
 ### Startup
 
-1. Read `00-overview.md` to understand the full plan structure, conventions, and dependency graph.
-2. If there are phase files, read all of them to build a complete picture.
-3. Check `TaskList` for existing tasks from a previous session — if found, resume from the first non-completed task instead of starting over.
-4. Run a **pre-flight check**:
+1. **Execution mode.** Decide it per [Inline roles](#inline-roles) before anything else: if the Agent tool is absent and cannot be loaded, the mode is `inline`: write the mode line now. Otherwise write no mode line yet; the mode is decided, and the line written, at the first agent launch.
+2. Read `00-overview.md` to understand the full plan structure, conventions, and dependency graph.
+3. If there are phase files, read all of them to build a complete picture.
+4. Check `TaskList` for existing tasks from a previous session — if found, resume from the first non-completed task instead of starting over.
+5. Run a **pre-flight check**:
    - Every step has Goal, File(s), Done-when.
    - The project builds/compiles in its current state (run the project's build or type-check command if one is identifiable).
    - Note (do not fix) any uncommitted changes that exist before you start, so they can be distinguished from your work in the final report.
-5. Print a brief status line: number of phases and steps in scope, execution order, and pre-flight result. **Do not ask to start — start.**
+6. Print a brief status line: number of phases and steps in scope, execution order, and pre-flight result. **Do not ask to start — start.**
 
 If the pre-flight finds a structural problem in the plan (e.g., missing Done-when, a step referencing a file of a later phase), consult once with all the problems in one brief, apply the resolution (fill the gap conservatively, or mark the step to be skipped), and continue.
 
 ### Per-Step Cycle
 
 For each step in the plan, execute the following pipeline **in strict order**:
+
+In `inline` mode, every agent named below is performed per [Inline roles](#inline-roles) instead of launched.
 
 ```
 ┌→ Create Task → implement-agent → test-agent → Complete Task → more steps? ─── no ──→ review-agent → docs-agent → Completion
@@ -161,6 +176,7 @@ End your final response with this block, so the invoking agent can parse it:
 ```markdown
 ## Agentic Implement Result
 - **Status:** COMPLETE | COMPLETE_WITH_DEVIATIONS | PARTIAL | BLOCKED
+- **Execution:** delegated | inline
 - **Plan:** <plan folder>
 - **Steps:** <done>/<total> done, <n> skipped (<ids>)
 - **Tests:** <created/updated count>, all passing: yes | no
@@ -179,13 +195,16 @@ Status rules:
 - `COMPLETE_WITH_DEVIATIONS` — every step done but at least one deviation or self-decided escalation.
 - `PARTIAL` — at least one step skipped, or open review findings / known issues remain.
 - `BLOCKED` — execution aborted.
+- `Execution` is decided per [Inline roles](#inline-roles) and printed in every status, including `BLOCKED`.
+
+Inline execution alone is not a deviation: it never by itself produces `COMPLETE_WITH_DEVIATIONS`, an escalation, or a deviation entry.
 
 ## Rules
 
 - **Bilingual-safe Result block.** Field names and enumerated values (statuses, verdicts, sources) are always English, so parsers never break. Free-text values may follow the language of the invoking prompt.
 - **Never wait for human input.** Every question is resolved through evidence or the Advisor Consultation Protocol.
 - Never skip the per-step pipeline (implement → test → complete task) nor the post-steps pipeline (review → docs → Completion).
-- **NEVER consider the task complete until review-agent, docs-agent, and the Completion section have ALL been executed** (unless aborted).
+- **NEVER consider the task complete until review-agent, docs-agent, and the Completion section have ALL been executed** (unless aborted). In `inline` mode the review and docs roles count as executed when they have been performed per [Inline roles](#inline-roles).
 - **NEVER create git commits, push, or change branches.** The invoking agent or the user manages git.
 - Never modify files outside the scope of the current step unless a review finding or test failure requires it.
 - Never guess at implementation details not covered by the plan. Ambiguity is escalated, not guessed.

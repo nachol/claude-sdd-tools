@@ -13,6 +13,8 @@ Checks, with the standard library only:
      same file (GitHub slug rules), and every relative file link exists.
   6. Result-block contract: each agentic skill has a "## Rules" section with the
      bilingual-safe rule, and its Result block heading is unique in the repo.
+  7. Inline-roles contract: the delivery skills, references/inline-roles.md and
+     the agentic-backlog loop carry the inline-execution contract (D-9).
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -192,12 +194,188 @@ def check_result_contract(root: Path) -> None:
                 seen.setdefault(heading, skill)
 
 
+# --- Inline-roles contract (spec: specs/inline-delivery-roles/spec.md, D-9) ---
+
+# Delivery skill folder name -> heading of its Result block (inside a fenced block).
+INLINE_SKILLS: dict[str, str] = {
+    "agentic-implement": "Agentic Implement Result",
+    "agentic-odd-deliver": "Agentic ODD Deliver Result",
+}
+INLINE_REF = "references/inline-roles.md"
+INLINE_REF_SECTIONS = ["Trigger", "Deciding the mode", "Roles", "Reporting"]
+INLINE_HEADING = "## Inline roles"
+EXECUTION_LINE = "- Execution: delegated | inline"          # normalized form
+STATUS_PREFIX = "- Status:"                                  # normalized form
+STOP_REASON_PREFIX = "- Stop reason:"                        # normalized form
+CANONICAL_SENTENCE = (
+    "Inline execution alone is not a deviation: it never by itself produces "
+    "COMPLETE_WITH_DEVIATIONS, an escalation, or a deviation entry."
+)
+AGENT_STOP_REASON = "agent tool unavailable — the loop cannot launch quality-gate-agent"
+AGENT_STOP_REASON_SHORT = "agent tool unavailable"
+ABSENT_DEFAULT = "absent means delegated"                    # compared lower-case
+INLINE_PREFIX = "inline contract: "
+
+
+def normalize(text: str) -> str:
+    """Normalize markdown for contract matching: drop backticks and '*',
+    turn '\\|' into '|', collapse every whitespace run to one space, strip.
+
+    Validates:  none — internal, input is file text read by the caller
+    Fails with: never fails
+    Invariants: pure; normalize(normalize(x)) == normalize(x)
+    """
+    text = text.replace("`", "").replace("*", "").replace("\\|", "|")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _section(text: str, heading: str) -> tuple[int, str] | None:
+    """Return (1-based line of `heading`, raw text up to the next level-1/2 heading
+    outside fences) for the first line whose stripped value equals `heading`
+    outside fenced blocks; None when absent.
+
+    Validates:  none — internal, inputs from check_inline_contract
+    Fails with: never fails
+    Invariants: pure
+    """
+    start = 0
+    body: list[str] = []
+    in_fence = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        fence = bool(FENCE.match(line))
+        if start:
+            m = HEADING.match(line)
+            if not in_fence and not fence and m and len(m.group(1)) <= 2:
+                break
+            body.append(line)
+        elif not in_fence and not fence and line.strip() == heading:
+            start = n
+        if fence:
+            in_fence = not in_fence
+    return (start, "\n".join(body)) if start else None
+
+
+def _check_delivery_skill(root: Path, skill: Path, result_heading: str) -> None:
+    """Inline contract of one delivery skill: '## Inline roles' section that
+    references references/inline-roles.md; Result block line
+    '- **Execution:** delegated | inline' directly after '- **Status:**';
+    the canonical not-a-deviation sentence anywhere in the file.
+
+    Validates:  none — internal, called only from check_inline_contract
+    Fails with: never raises; a missing file is reported as a problem
+    Invariants: only appends to `problems`
+    """
+    if not skill.exists():
+        report(skill, 1, INLINE_PREFIX + "file does not exist", root)
+        return
+    text = skill.read_text(encoding="utf-8")
+    section = _section(text, INLINE_HEADING)
+    if section is None:
+        report(skill, 1, INLINE_PREFIX + "no '## Inline roles' section", root)
+    elif INLINE_REF not in normalize(section[1]):
+        report(skill, section[0], INLINE_PREFIX + f"'## Inline roles' does not reference {INLINE_REF}", root)
+
+    lines = text.split("\n")
+    heading_at = next((i for i, ln in enumerate(lines) if ln.strip() == f"## {result_heading}"), None)
+    if heading_at is None:
+        report(skill, 1, INLINE_PREFIX + f"Result block '## {result_heading}' not found", root)
+    else:
+        exec_at = None
+        for i in range(heading_at + 1, len(lines)):
+            if FENCE.match(lines[i]):
+                break
+            if normalize(lines[i]) == EXECUTION_LINE:
+                exec_at = i
+                break
+        if exec_at is None:
+            report(skill, heading_at + 1, INLINE_PREFIX + "Result block has no '- **Execution:** delegated | inline' line", root)
+        elif not normalize(lines[exec_at - 1]).startswith(STATUS_PREFIX):
+            report(skill, exec_at + 1, INLINE_PREFIX + "'- **Execution:**' is not the line right after '- **Status:**'", root)
+
+    if CANONICAL_SENTENCE not in normalize(text):
+        report(skill, 1, INLINE_PREFIX + "missing the canonical not-a-deviation sentence", root)
+
+
+def _check_inline_reference(root: Path) -> None:
+    """references/inline-roles.md exists and its level-2 headings (outside
+    fences) are exactly INLINE_REF_SECTIONS, in order.
+
+    Validates:  none — internal
+    Fails with: never raises; missing file / wrong sections are reported
+    Invariants: only appends to `problems`
+    """
+    ref = root / INLINE_REF
+    if not ref.exists():
+        report(ref, 1, INLINE_PREFIX + f"{INLINE_REF} does not exist", root)
+        return
+    found: list[str] = []
+    in_fence = False
+    for line in ref.read_text(encoding="utf-8").split("\n"):
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        m = HEADING.match(line)
+        if not in_fence and m and len(m.group(1)) == 2:
+            found.append(m.group(2))
+    if found != INLINE_REF_SECTIONS:
+        report(
+            ref, 1,
+            INLINE_PREFIX + f"level-2 sections are {', '.join(found)}; expected {', '.join(INLINE_REF_SECTIONS)}",
+            root,
+        )
+
+
+def _check_backlog_inline(root: Path) -> None:
+    """skills/agentic-backlog/SKILL.md carries the loop side: AGENT_STOP_REASON
+    somewhere in the file; ABSENT_DEFAULT (case-insensitive) somewhere in the
+    file; the tick Result's '- **Stop reason:**' line lists AGENT_STOP_REASON_SHORT.
+
+    Validates:  none — internal
+    Fails with: never raises; a missing file is reported as a problem
+    Invariants: only appends to `problems`
+    """
+    backlog = root / "skills" / "agentic-backlog" / "SKILL.md"
+    if not backlog.exists():
+        report(backlog, 1, INLINE_PREFIX + "file does not exist", root)
+        return
+    text = backlog.read_text(encoding="utf-8")
+    flat = normalize(text)
+    if AGENT_STOP_REASON not in flat:
+        report(backlog, 1, INLINE_PREFIX + f"missing stop reason '{AGENT_STOP_REASON}'", root)
+    if ABSENT_DEFAULT not in flat.lower():
+        report(backlog, 1, INLINE_PREFIX + f"missing '{ABSENT_DEFAULT}' (default of the Execution field)", root)
+    stop_at, stop_line = 1, ""
+    for n, line in enumerate(text.split("\n"), start=1):
+        if normalize(line).startswith(STOP_REASON_PREFIX):
+            stop_at, stop_line = n, normalize(line)
+            break
+    if AGENT_STOP_REASON_SHORT not in stop_line:
+        report(backlog, stop_at, INLINE_PREFIX + f"tick Result 'Stop reason' line does not list '{AGENT_STOP_REASON_SHORT}'", root)
+
+
+def check_inline_contract(root: Path) -> None:
+    """Check 7 — inline-roles contract of the delivery skills and the loop.
+    Runs _check_delivery_skill for each INLINE_SKILLS entry,
+    _check_inline_reference, and _check_backlog_inline.
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one `report(...)` line
+    Invariants: additive — reads files only, appends to `problems`, never
+                alters the behaviour of checks 1–6
+    """
+    for name, result_heading in INLINE_SKILLS.items():
+        _check_delivery_skill(root, root / "skills" / name / "SKILL.md", result_heading)
+    _check_inline_reference(root)
+    _check_backlog_inline(root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
     check_frontmatter(root)
     check_refs_and_links(root)
     check_result_contract(root)
+    check_inline_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

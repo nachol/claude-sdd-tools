@@ -58,7 +58,9 @@ Phase 1 MUST be complete (every red observation recorded) before any file under 
   - Role switch line: `Inline role: <role> — following agents/<agent>.md`
 - **Eval case format.** `evals/<case>/prompt.md` (frontmatter `description`, `expected_outcome`, `tags`, `runs`, `max_turns`, `timeout_seconds`, `allowed_tools`, `disallowed_tools`; body = the prompt), `evals/<case>/graders/*.md` (frontmatter `type: regex` with `pattern`/`flags`, or `type: tool_used` with `tool`/`input_match`/`min`/`max`; body = one-line description), `evals/<case>/case.yaml` (`schema_version: "1.1"`, `name`, `context.scaffold_script: fixture.sh`), `evals/<case>/fixture.sh` (executable, `set -euo pipefail`, builds a git repo in the empty workspace). Use `evals/qga-catches-weakened-test/` as the format reference. Do not use the regex grader's `target` key (no case on this branch uses it).
 - **Eval rules.** Smoke cases: Bash-free, no Write/Edit in `allowed_tools`, `runs: 1`, ≤ ~$0.30 per run, deterministic graders only. No prompt text and no frontmatter `description`/`expected_outcome` may contain the words `Execution`, `inline` or `role`. No grader pattern keys on a bare digit: a digit is only matched right after its field label. The needs-write case is tagged `needs-write`, never `smoke`.
-- **Grader patterns** follow the existing style (`Overall:\**\s*FAIL\b`): field label, optional `*`, whitespace, value, word boundary. A grader that fails 3/3 stability is never loosened; the skill text is strengthened instead.
+- **Grader patterns** follow the existing style (`Overall:\**\s*FAIL\b`): field label, optional `*`, whitespace, value, word boundary. A grader that fails because the skill's output is wrong is never loosened; the skill text is strengthened instead. Exception: when the final message visibly contains the expected line and the grader still fails (engine rejects a construct, quoting such as `"none"`), the pattern is the defect — fix it, keep it equally strict, and record the fix in the evidence file.
+- `max_turns` / `timeout_seconds` in the new cases are estimates (no probe settings were persisted). If a run ends on the turn or time limit before the Result block, raise the limit, record it, and re-run; that is not a grader change.
+- **The lint is red by design from Step 1.1 to Step 2.3.** It reports 10 → 9 (after 2.1) → 6 (after 2.2) → 3 (after 2.3) → 0 (after 2.4) `inline contract:` problems. A step passes when the lint prints **exactly the problem set its Done-when names** — not when it exits 0. Nobody (implementer, test pass, review fixes) edits `skills/`, `references/` or the lint check to change that count outside the step that owns the change; doing so destroys the red-before-green evidence.
 - **Verification is the lint plus the eval runs named in a step's Done-when — nothing else.** No test files are created for this change. The per-step test pass (test-agent or its inline equivalent) runs only `python3 -I scripts/lint_plugin.py`; it MUST NOT run evals (they cost money) unless the step's Done-when names the run.
 - **Eval commands.**
   - One case: `claude plugin eval . --case <name> --ablation none --runs 1 --trust-plugin --no-publish --scaffold` (append `--keep-temp` to keep the trace; `--runs 3` for stability).
@@ -71,7 +73,7 @@ Phase 1 MUST be complete (every red observation recorded) before any file under 
 ## Delivery Checklist
 
 - [ ] All steps completed and verified against their Done-when criteria
-- [ ] No compiler/interpreter errors (`python3 -I -m py_compile scripts/lint_plugin.py` exits 0)
+- [ ] No compiler/interpreter errors (`python3 -I -B -c "import ast; ast.parse(open('scripts/lint_plugin.py').read())"` exits 0; `-B`/`ast` so no `__pycache__/` is written)
 - [ ] All exported symbols have doc comments (every new function and constant group in `scripts/lint_plugin.py` has a docstring or comment; the module docstring lists check 7)
 - [ ] No internal types leaked through public API (the Result blocks gain exactly one line each; no other Result field added, renamed or reordered)
 - [ ] Code follows project conventions defined above
@@ -80,6 +82,6 @@ Phase 1 MUST be complete (every red observation recorded) before any file under 
 - [ ] `grep -ci "inline" evals/agentic-implement-reports-inline/prompt.md evals/agentic-implement-reports-delegated/prompt.md evals/agentic-implement-inline-status/prompt.md` prints a count of `0` for every file, and the same for `execution` and `role`
 - [ ] `grep -n "needs-write" evals/agentic-implement-inline-status/prompt.md` matches and `grep -n "smoke" evals/agentic-implement-inline-status/prompt.md` does not
 - [ ] `git diff --stat -- agentic-backlog.yaml .claude-plugin/plugin.json agents/ skills/odd-deliver skills/spec-implement` is empty
-- [ ] `git diff scripts/lint_plugin.py` shows only added lines (no removed or modified line): new constants, new functions, one docstring list item, one call in `main()`
+- [ ] `git diff --numstat -- scripts/lint_plugin.py` shows `0` in the deleted column (only added lines: new constants, new functions, one docstring list item, one call in `main()`)
 - [ ] README: `grep -n "inline-roles.md" README.md` matches the structure tree and the agentic-skills table; `grep -n "agent tool unavailable — the loop cannot launch quality-gate-agent" README.md` matches; the Result-block table rows of `agentic-implement` and `agentic-odd-deliver` mention `Execution`
 - [ ] No other project is named in any changed or new file

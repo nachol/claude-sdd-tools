@@ -140,7 +140,7 @@ N/A — no configuration.
 **Backlog loop:**
 1. Tick start: after the live-owner check, if the loop's own session has no usable Agent tool → `STOPPED`, stop reason "agent tool unavailable — the loop cannot launch quality-gate-agent".
 2. Delivery skills are invoked with the Skill tool in the loop's own thread.
-3. Gate step 1 reads `Execution`; absent ≡ `delegated`. `inline` never fails step 1. When `inline`, the PR body's **Needs human attention** gets the line "Delivered with inline roles (no Agent tool in the delivery session); quality gate ran delegated."
+3. Gate step 1 reads `Execution`; absent ≡ `delegated`. `inline` never fails step 1. When `inline`, the PR body's **Needs human attention** gets the line "Delivered with inline roles (the delivery session could not launch agents); quality gate ran delegated."
 4. Gate step 3 always launches `quality-gate-agent` from the loop's thread.
 
 ### 4.2 Edge Cases
