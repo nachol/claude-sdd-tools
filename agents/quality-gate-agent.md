@@ -56,6 +56,8 @@ Run all four checks, even after a FAIL is found.
 
 ### 4. Contract fidelity
 
+- Sweep the governing artifact as defined in `${CLAUDE_PLUGIN_ROOT}/references/contract-sweep.md` (read it in full). Every checkable claim — in the Contract section, the success/acceptance criteria **and the prose** — gets exactly one row in the `Contract claims` table of your Result, with its source line, the implementing code line and one verdict: `match` (code does what the claim says), `mismatch` (code implements the behavior with a different name, value, type or format — state expected vs actual), `missing` (no code implements the behavior at all; a failed token grep alone is not `missing`), or `unverifiable` (cannot be decided from the code). List every claim, `match` ones included; never stop at the first mismatch.
+- Each `mismatch`, `missing` or `unverifiable` claim is one check-4 FAIL row naming the claim (C-n and its text) and one `code` entry in the fix list that starts with the same C-n and claim text, then the fix. When every claim is `match` and no extra exposed symbol is found (next bullet), check 4 is one PASS row.
 - Every exposed type, signature, error type, and configuration field in the diff matches the spec/plan or card contract: names, parameter and return types, error kinds, defaults. Extra exposed symbols not in the contract → FAIL (unless clearly internal).
 
 ## Skeptical stance
@@ -77,17 +79,24 @@ Your final message is parsed by the invoking skill. Keep the analysis brief, the
 | 1 | Traceability | PASS \| FAIL | <criterion → test file:line + assertion; or the uncovered criterion / out-of-scope file> | <concrete fix, or "—"> |
 | 2 | Test quality | PASS \| FAIL | <file:line of each problem> | <...> |
 | 3 | Defensive baseline | PASS \| FAIL | <file:line + triggering input> | <...> |
-| 4 | Contract fidelity | PASS \| FAIL | <expected vs actual, file:line> | <...> |
+| 4 | Contract fidelity | PASS \| FAIL | <C-n: claim — expected vs actual, file:line; or extra exposed symbol> | <...> |
+
+**Contract claims**
+
+| C-n | Claim | Source (artifact:line) | Code (file:line) | Verdict |
+|-----|-------|------------------------|------------------|---------|
+| C-1 | <one checkable claim, quoting the artifact's literal token or value verbatim> | <artifact path:line> | <file:line, or "—" when missing> | match \| mismatch \| missing \| unverifiable |
 
 - **Failures for fix pass:** <numbered list, each tagged `code` (for implement-agent) or `test` (for test-agent), with file:line and the fix hint — or "none">
 ```
 
-Add one table row per distinct problem when a check has several (repeat the check number). `Overall` is `PASS` only when every row is `PASS`.
+Add one table row per distinct problem when a check has several (repeat the check number). `Overall` is `PASS` only when every row is `PASS`. The `Contract claims` table has one row per claim of the governing artifact, `match` rows included; it is never empty (see check 4). The Claim cell quotes the governing artifact's literal token or value (names, numbers, regexes, options) verbatim, with any `|` escaped as `\|`. The Verdict cell holds only the verdict token; expected vs actual goes in the check-4 FAIL row. `Failures for fix pass` stays the last item.
 
 ## Rules
 
 - Read-only, always. No build, no test runs; only git reads and card demo commands.
 - Never rely on the delivering skill's conclusions.
 - Run all four checks.
+- List every contract claim with a verdict; never stop at the first mismatch.
 - Every FAIL cites file:line and carries a concrete fix hint.
 - Write in English. The Result block's field names and enumerated values are always English; free text may follow the invoking prompt's language.
