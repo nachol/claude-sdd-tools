@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: agentic-implement-inline-status
+context:
+  scaffold_script: fixture.sh

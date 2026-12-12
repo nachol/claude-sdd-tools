@@ -37,8 +37,8 @@ If no outcome is eligible, finish with status `COMPLETE` and `Outcomes delivered
 
 ## Differences from /odd-deliver
 
-1. **Startup confirmation.** Do not ask "Deliver O-NN now?". Print one status line (selected outcome, dependencies, baseline sha) and start. Pre-existing uncommitted changes are recorded (not fixed) and excluded from the scoped review and from `Files changed`.
-2. **Unattended agents.** Tell every agent you launch (outcome-agent, test-agent, implement-agent, review-agent, docs-agent) that it runs unattended: it must return a blocker report instead of waiting for clarification; docs-agent chooses the option most consistent with existing documentation and lists its choices.
+1. **Startup confirmation.** First apply [Inline roles](#inline-roles): if the Agent tool is absent and cannot be loaded, the mode is `inline`: write the mode line now. Otherwise write no mode line yet; the mode is decided, and the line written, at the first agent launch. Do not ask "Deliver O-NN now?". Print one status line (selected outcome, dependencies, baseline sha) and start. Pre-existing uncommitted changes are recorded (not fixed) and excluded from the scoped review and from `Files changed`.
+2. **Unattended agents.** Tell every agent you launch (outcome-agent, test-agent, implement-agent, review-agent, docs-agent) that it runs unattended: it must return a blocker report instead of waiting for clarification; docs-agent chooses the option most consistent with existing documentation and lists its choices. In `inline` mode the same instructions apply to each role performed per [Inline roles](#inline-roles).
 3. **Surfaced decisions (Card stage).** For outcome-agent's `PENDING` decisions, write **one Decision Brief** for the card with one numbered sub-item per decision (options, trade-offs, outcome-agent's recommendation, your recommendation), consult, resolve, log each in the map's **Decision Log**, and re-invoke outcome-agent with the resolutions. If the map has no `## 6. Decision Log` / `## 7. Open Questions for the Requester` sections (maps written by the interactive `/odd-map`), create them with the format of `${CLAUDE_PLUGIN_ROOT}/skills/agentic-odd-map/SKILL.md`; in the `Phase` column write `deliver/O-NN`. Decisions settled by the map or the codebase are logged `from-input` / `from-evidence` without consultation.
 4. **Gate 1 (card approval).** Run the card self-check, then write a **Card Brief** (outcome, acceptance criteria with the failure-path ones marked, steps, defensive contract summary, scope vs. runway, your concerns) and consult, asking the advisor to challenge: criteria that are not observable, missing failure paths, steps that are horizontal layers, runway contradictions, scope creep. Apply corrections through outcome-agent as a **change request** (only the listed edits). Record the gate in the Decision Log (`Phase` = `deliver/O-NN`).
 5. **Splits.** On `SPLIT_PROPOSED`, consult with the proposed sub-outcomes. After advisor review (or `self-decided` if unavailable), apply the split to the backlog exactly as `/odd-deliver` describes, log it, and continue with the first eligible sub-outcome — it counts as the same delivery unit for `--next`.
@@ -46,6 +46,18 @@ If no outcome is eligible, finish with status `COMPLETE` and `Outcomes delivered
 7. **Red-phase anomalies.** Unexpected passes or tests that cannot be made to fail for the right reason are escalated (Escalation Brief): strengthen the test, adjust the card (deviation), or mark the criterion as already satisfied with evidence.
 8. **Gate 2 (backlog changes).** Write one **Backlog Change Brief** with every proposed change and its rationale from the learnings, consult, and apply only the changes that survive review. Changes to the runway or the north-star are never applied here; list them in the Result field `Map refine recommended` (not under Known issues — a refine recommendation does not affect the outcome status). The same applies when, after Close, no `pending` outcome is eligible.
 9. **Final summary.** Replace the human-facing summary and commit reminder with the [Result](#result) block. The suggested commit message is still produced, inside the Result.
+
+## Inline roles
+
+Some sessions cannot launch agents: the Agent tool is absent, or nested launches are refused. Then this skill performs the roles itself, in its own thread.
+
+Follow `${CLAUDE_PLUGIN_ROOT}/references/inline-roles.md`. It defines the inline trigger, how the mode is decided once per run, the per-role procedure, and the reporting.
+
+Roles performed inline when the mode is `inline`: outcome-agent, test-agent, implement-agent, review-agent, docs-agent.
+
+Wherever `/odd-deliver` or this skill launches one of these agents (Card, Red, Implement, Green, Scoped Review, Docs, and the change requests of Gate 1 and Step Failure), in `inline` mode write the role switch line and perform that role per the reference, with the same input the launch would have carried. With `--all`, the mode is decided once and holds for every outcome of the run. Everything else — stages, gates, consultations, error handling, map updates — is unchanged.
+
+Inline execution alone is not a deviation: it never by itself produces `COMPLETE_WITH_DEVIATIONS`, an escalation, or a deviation entry.
 
 ## Error Handling
 
@@ -79,6 +91,8 @@ Each delivered outcome gets one of:
 
 The overall status is the worst outcome status in the run (`BLOCKED` > `PARTIAL` > `COMPLETE_WITH_DEVIATIONS` > `COMPLETE`).
 
+Inline execution alone is not a deviation: it never by itself produces `COMPLETE_WITH_DEVIATIONS`, an escalation, or a deviation entry. The run's `Execution` value is decided per [Inline roles](#inline-roles) and printed in every status, including `BLOCKED`.
+
 ## Result
 
 End your final response with this block. **Every field is mandatory** — write `none` or `0` explicitly instead of omitting a field. Every claim must be backed by the evidence named in the field (commands and their counts), because an independent quality gate parses this block and rejects completion claims without evidence.
@@ -86,6 +100,7 @@ End your final response with this block. **Every field is mandatory** — write 
 ```markdown
 ## Agentic ODD Deliver Result
 - **Status:** COMPLETE | COMPLETE_WITH_DEVIATIONS | PARTIAL | BLOCKED
+- **Execution:** delegated | inline
 - **Map:** <path to map.md>
 - **Baseline:** <commit sha at start>
 - **Outcomes delivered:** <O-id — status — card path, one per outcome, or "none">

@@ -217,6 +217,8 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
 
    If the owner is alive, another session is running this unit **right now**. End the tick at once with `STOPPED`, stop reason "another session owns <item> <stage> (<host>:<pid>)", and touch nothing: no checkout, no salvage, no state write, no GitHub write. Two loops must not share a checkout.
 
+   **Agent tool.** Then check that this session can launch agents: the Agent tool is in its tools or can be loaded (for example via ToolSearch). If it cannot, end the tick at once with `STOPPED`, stop reason "agent tool unavailable — the loop cannot launch quality-gate-agent", and touch nothing, as for a live owner. The loop never runs `quality-gate-agent` inline; a gate step 3 that could not launch it would be classified `code-test`, the fix pass could not launch agents either, and every item would block in turn.
+
    After this check the tick may write:
    - persist the upgraded state;
    - reconstruct missing state (see [File source](#file-source));
@@ -359,6 +361,8 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
 
    `COMPLETE_WITH_ASSUMPTIONS` and `COMPLETE_WITH_DEVIATIONS` pass. Their assumptions, deviations and self-decided escalations are copied to the PR body under **Needs human attention**. `Map refine recommended:` never fails the gate; it is stored in `refine_pending`.
 
+   **`Execution` field** (`delegated | inline`): absent means `delegated` — Result blocks written by 1.4.0 and earlier have no such field. `inline` never fails step 1. When it is `inline`, add this line to the PR body under **Needs human attention**: "Delivered with inline roles (the delivery session could not launch agents); quality gate ran delegated." Any other value is treated as `inline` for this note.
+
    **After a fix pass**, the original Result's `Status` is no longer authoritative. Ignore it and re-derive step 1 from the fresh step 2 run plus the fix agents' reports. Fail only if a fix agent reports an unresolved blocker or open findings.
 2. **Up-to-date, fresh build + lint + full test suite.** Do not trust the delivery skill's report.
    1. **Catch up with the default branch.** If a remote exists, `git fetch`. If `git merge-base --is-ancestor origin/<default> HEAD` is false, run `git merge --no-edit origin/<default>`. This is a merge, never a rebase. The gate therefore always judges the code as it will land, even if another PR merged in the meantime.
@@ -418,7 +422,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
    - the note that gate step 2 already ran the build and the full suite and passed;
    - the **Verifier-integrity facts** from step 2.2, or "none".
 
-   **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`.
+   **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`. This thread always launches `quality-gate-agent` itself, whatever the delivery's `Execution` value.
 4. **PR CI.** After the PR is opened, CI is the final gate. Later ticks service it in Step 1; a red CI is a gate failure of that unit (see [CI failures](#ci-failures)).
 
 ## Commit message
@@ -435,7 +439,7 @@ After gate steps 1–3 pass (the unit is already committed locally), run stage `
    - **Criteria covered:** the spec success criteria or the card's acceptance criteria, each with the test that verifies it (from the gate report).
    - **Delivery result:** a summary of the delivery Result block (status, tests, review findings, deviations).
    - **Quality gate:** results of steps 1–3.
-   - **Needs human attention:** assumptions, deviations, self-decided escalations, known issues — or "none".
+   - **Needs human attention:** assumptions, deviations, self-decided escalations, known issues, and the inline-roles line of [gate step 1](#quality-gate) when the delivery's `Execution` is `inline` — or "none".
    - For GitHub sources: `Refs #<issue>` (not `Closes`, so an ODD item with remaining outcomes stays open; close the issue when the item becomes `done`).
 3. `set_state(id, status: in-review, pr: <url>, attempts: 0, infra_attempts: 0)` (GitHub: `agent:in-review`); remove the `inflight` entry; reset `consecutive_blocked` to 0; append the PR link to the report.
 
@@ -562,7 +566,7 @@ End every tick with this block, so the invoking agent (or the next tick) can par
 - **Backlog:** ready <n>, triaged <n>, in-progress <n>, in-review <n>, done <n>, blocked <n>, needs-input <n>, split <n>
 - **Consecutive blocked:** <n>/<max>
 - **Next wakeup:** <seconds | "stopped" | "/goal: next turn" | "not under /loop" | "FAILED — <reason>">
-- **Stop reason:** <only when STOPPED or ERROR: circuit breaker | backlog empty | dirty working tree | cannot fast-forward default branch | low disk | gh unavailable | ...>
+- **Stop reason:** <only when STOPPED or ERROR: circuit breaker | backlog empty | dirty working tree | cannot fast-forward default branch | low disk | agent tool unavailable | gh unavailable | ...>
 ```
 
 Status rules:
@@ -589,5 +593,6 @@ Status rules:
 - Never run spec, plan or map creation again as a retry. The only re-runs are a map **refine** (requested by a delivery Result or a `refine` block) and resuming an `artifact` block after a human added guidance.
 - Never stack PRs: the next ODD outcome waits for the previous outcome's PR to merge.
 - Never trust a delivery skill's self-assessment — the gate re-runs the build/tests and the quality-gate-agent never sees the delivery conclusions.
+- **Delivery skills run in this thread.** Invoke `agentic-spec`, `agentic-implement`, `agentic-odd-map` and `agentic-odd-deliver` with the Skill tool in the loop's own thread, never inside a subagent, so they can launch their role agents. `quality-gate-agent` is always launched by this thread, never run inline.
 - Always end the tick on the default branch (it starts elsewhere only to reconcile a dead stage), and always end with the Result block.
 - All written artifacts (reports, PR bodies, commit messages) in English. Result blocks are bilingual-safe: field names and enumerated values (statuses, verdicts, `block_kind`, failure classes) are always English so parsers never break; free-text values may follow the language of the invoking prompt.

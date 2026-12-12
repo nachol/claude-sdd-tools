@@ -722,7 +722,7 @@ A relaunch is not a failure: it does not consume the unit's retry or count for t
 
 The unit is already committed locally (one commit per stage), so the gate always judges committed work.
 
-1. **Result block validation** — rejects `BLOCKED`/`PARTIAL`, failing tests, red acceptance or an unverified red phase (ODD), open review findings, and completion claims without evidence. Assumptions, deviations and self-decided escalations are copied to the PR body under *Needs human attention*
+1. **Result block validation** — rejects `BLOCKED`/`PARTIAL`, failing tests, red acceptance or an unverified red phase (ODD), open review findings, and completion claims without evidence. Assumptions, deviations and self-decided escalations are copied to the PR body under *Needs human attention*; a delivery that reports `Execution: inline` passes and is noted under *Needs human attention*, and a Result without `Execution` (1.4.0) is read as `delegated`
 2. **Up to date, then fresh build + lint + full test suite.** If the default branch moved, it is **merged** (never rebased) into the unit branch first, so the gate judges the code as it will land; a conflict becomes a fix pass. Then a deterministic **verifier-integrity** check (below), `pre_gate`, and the project's own build, lint and full test commands (from `agentic-backlog.yaml` when set), under a `flock` lock shared by every session in the repository
 3. **`quality-gate-agent`** on the committed diff against the freshly fetched `origin/<default>`, without the delivery skill's conclusions. It reads; it does not build or run tests again
 
@@ -839,6 +839,7 @@ Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `rou
 - **One machine per repository.** Any number of sessions on that machine are safe (only one owns a unit at a time), but the loop's in-flight state is local, so two machines must not consume the same backlog.
 - A remote and an **authenticated `gh`** to push, open PRs and merge. Without them, commits still happen on local branches and units stop at `in-review`. With the GitHub source, an unauthenticated `gh` ends the tick with `ERROR`.
 - **CI on pull requests** — it is the final gate and the condition for `--auto-merge`.
+- **The Agent tool in the loop's own session.** The loop invokes the delivery skills with the Skill tool in its own thread (never inside a subagent) and always launches `quality-gate-agent` itself. Without the Agent tool the tick ends `STOPPED` with stop reason `agent tool unavailable — the loop cannot launch quality-gate-agent`.
 - The [advisor](#requirements) configured, for low-confidence triage and before blocking a unit.
 
 ---
@@ -861,9 +862,9 @@ The skills **never block on the advisor**. If it is not configured or not reacha
 | Interactive | Agentic | What changes |
 |-------------|---------|--------------|
 | `spec` | `agentic-spec` | Phase questions and gates are resolved by batched Decision Briefs reviewed by the advisor (one per phase gate, one per key design decision, one final spec review). Unknowns only the requester could answer become labeled assumptions listed under *Open Questions for the Requester*. Output location and follow-up (`--out`, `--then none\|plan\|implement`) come from arguments instead of questions. The spec includes the Decision Log as an appendix. |
-| `implement` | `agentic-implement` | Starts without asking. Step failures, agent failures, and circular fixes are escalated to the advisor instead of the user, with a conservative default when the advisor is unavailable. Deviations from the plan are recorded. Never commits. |
+| `implement` | `agentic-implement` | Starts without asking. Step failures, agent failures, and circular fixes are escalated to the advisor instead of the user, with a conservative default when the advisor is unavailable. Deviations from the plan are recorded. Never commits. If the session cannot launch agents, it performs the roles itself following each agent's file ([inline roles](references/inline-roles.md)) and reports `Execution: inline`; inline execution alone is not a deviation. |
 | `odd-map` | `agentic-odd-map` | One Decision Brief for the framing gate, one per runway decision with real alternatives, one for the slicing gate (refine mode: one for the change set). Requester-only unknowns become conservative labeled assumptions under *Open Questions for the Requester*, and the map gains a *Decision Log*. `--out <dir>` (default `./odd/<slug>/`, never overwriting an existing map) and `--then none\|deliver-next\|deliver-all` (default `deliver-next`) chain into `agentic-odd-deliver`. On a block it writes `map.partial.md`. Never commits. |
-| `odd-deliver` | `agentic-odd-deliver` | Selector `O-id \| --next \| --all` (default `--next`). Card decisions, Gate 1 (Card Brief), splits, runway conflicts, red-phase anomalies and Gate 2 (Backlog Change Brief) go through the advisor. Runway or north-star changes are never applied — they are reported in `Map refine recommended`. Blockers and circular fixes follow `agentic-implement`. `--all` delivers outcomes in order, each fully closed, and stops at the first `BLOCKED` or `PARTIAL` outcome. Never commits. |
+| `odd-deliver` | `agentic-odd-deliver` | Selector `O-id \| --next \| --all` (default `--next`). Card decisions, Gate 1 (Card Brief), splits, runway conflicts, red-phase anomalies and Gate 2 (Backlog Change Brief) go through the advisor. Runway or north-star changes are never applied — they are reported in `Map refine recommended`. Blockers and circular fixes follow `agentic-implement`. `--all` delivers outcomes in order, each fully closed, and stops at the first `BLOCKED` or `PARTIAL` outcome. Never commits. If the session cannot launch agents, it performs the roles itself following each agent's file ([inline roles](references/inline-roles.md)) and reports `Execution: inline`; inline execution alone is not a deviation. |
 | `spec-input-check` | `agentic-spec-input-check` | Reads the checklist from `spec-input-check` (single source of truth), has the advisor review the verdict, writes the report next to the document, and returns a recommended next action (`run-agentic-spec` or `fix-document-first`). |
 
 Each agentic skill ends its response with a **Result block** that the invoking agent can parse:
@@ -872,9 +873,9 @@ Each agentic skill ends its response with a **Result block** that the invoking a
 |-------|--------------|----------|------------|
 | `agentic-spec-input-check` | `## Agentic Spec Input Check Result` | `OK \| ERROR` | Overall readiness, scores, critical items, recommended next action |
 | `agentic-spec` | `## Agentic Spec Result` | `COMPLETE \| COMPLETE_WITH_ASSUMPTIONS \| BLOCKED` | Spec and plan paths, decisions, open questions, implementation status |
-| `agentic-implement` | `## Agentic Implement Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | Steps, tests (`all passing`), review findings, delivery checklist, deviations, files changed |
+| `agentic-implement` | `## Agentic Implement Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | `Execution` (`delegated \| inline`), steps, tests (`all passing`), review findings, delivery checklist, deviations, files changed |
 | `agentic-odd-map` | `## Agentic ODD Map Result` | `COMPLETE \| COMPLETE_WITH_ASSUMPTIONS \| BLOCKED` | Mode (new/refine), map path, outcome counts and next eligible outcome, decisions, open questions, chained delivery status |
-| `agentic-odd-deliver` | `## Agentic ODD Deliver Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | Every field mandatory and evidence-bearing: outcomes delivered/remaining, acceptance green (with command and counts), red phase verified, tests, review findings, deviations, backlog changes, escalations, known issues, `Map refine recommended`, files changed, suggested commit message |
+| `agentic-odd-deliver` | `## Agentic ODD Deliver Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | Every field mandatory and evidence-bearing: `Execution` (`delegated \| inline`), outcomes delivered/remaining, acceptance green (with command and counts), red phase verified, tests, review findings, deviations, backlog changes, escalations, known issues, `Map refine recommended`, files changed, suggested commit message |
 | `agentic-backlog` | `## Agentic Backlog Tick Result` | `UNIT_DONE \| WAITING_EXTERNAL \| WAITING_BACKGROUND \| IDLE \| STOPPED \| ERROR` | See [agentic-backlog](#agentic-backlog) |
 | `workflow-status` | `## Workflow Status Result` | `OK \| PARTIAL \| ERROR` | Counts per area, loop health, PRs/CI, needs-human-attention list, inconsistencies, next action |
 
@@ -1027,6 +1028,8 @@ Every agentic skill ends with a machine-readable Result block, and every agent e
    or its tests/acceptance are not green.
 ```
 
+Invoke the delivery skills from a thread that can launch agents (the Skill tool in your own session, not inside a subagent); otherwise they perform their roles inline and report `Execution: inline`.
+
 **Independent verification of any branch** — `quality-gate-agent` is read-only and does not trust the author's conclusions:
 
 ```
@@ -1152,7 +1155,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 The plugin is tested like any other project: with a deterministic lint and an eval suite run against real Claude sessions.
 
-- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, and the Result-block contract of agentic skills.
+- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, and the inline-roles contract of the delivery skills and the loop.
 - **Evals:** `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold`. Cases live in [`evals/`](evals/) and use the [plugin eval format](https://code.claude.com/docs/en/plugin-evals). A case can build a fixture repository with a scaffold script and grade the result deterministically (regex, tool used). Smoke cases cost a few tens of cents each.
 
 The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
@@ -1199,7 +1202,8 @@ claude-sdd-tools/
 │   └── quality-gate-agent.md  # Independent quality verification agent
 ├── references/
 │   ├── defensive-programming.md  # Shared defensive programming baseline
-│   └── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent
+│   ├── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent
+│   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
 ├── templates/
 │   ├── backlog.md             # Example backlog file
 │   └── agentic-backlog.yaml   # Example project config for the backlog loop
