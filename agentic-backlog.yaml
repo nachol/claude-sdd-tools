@@ -1,0 +1,18 @@
+# Project config for running agentic-backlog on this plugin's own repository.
+# This repo is markdown (skills, agents, README): there is nothing to build.
+# Its "tests" are a deterministic lint and the plugin eval suite in evals/.
+version: 1
+
+commands:
+  lint: "python3 -I scripts/lint_plugin.py"
+  # Smoke evals: real Claude runs of the plugin's agents on fixtures (~$0.45 per run).
+  # No Bash is granted, so they also run where the Bash sandbox is unavailable.
+  test: "claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold --threshold 1"
+
+cleanup:
+  paths:
+    - "evals/results/"
+  min_free_gb: 2
+
+ci:
+  watch_timeout_s: 540
