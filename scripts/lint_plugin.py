@@ -22,6 +22,8 @@ Checks, with the standard library only:
   10. Test-summary contract: test_summary is documented in the skill, the template and
       README; the skill carries the helper's fixed strings and the SC-4 anchors;
       helper self-tests.
+  11. Plugin-version contract: both parsed Result blocks end with a Plugin version line equal
+      to plugin.json; a plugin-version*.md eval grader encodes it; mismatch message; README.
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -1436,6 +1438,137 @@ def check_test_summary_contract(root: Path) -> None:
         report(root / "scripts" / "lint_plugin.py", 1, TS_PREFIX + f"self-test {failure}", root)
 
 
+# --- Plugin-version contract (spec: specs/plugin-version-report/spec.md) ---
+
+PV_PREFIX = "plugin-version contract: "
+PV_FIELD = "- **Plugin version:** "  # exact line prefix inside each Result block
+PV_RESULT_BLOCKS: Dict[str, str] = {  # skill file -> Result heading, report order
+    "skills/agentic-backlog/SKILL.md": "## Agentic Backlog Tick Result",
+    "skills/workflow-status/SKILL.md": "## Workflow Status Result",
+}
+PV_MISMATCH = "plugin version mismatch: running <running>, project pins <ref>"
+PV_MISMATCH_SKILL = "skills/workflow-status/SKILL.md"
+PV_GRADER_GLOB = "evals/*/graders/plugin-version*.md"
+PV_README_HEADING = "Cloud sessions"  # on a README line starting with '#'
+PV_README_FIELD = "`Plugin version`"  # on the README line that contains PV_README_ANCHOR
+PV_README_ANCHOR = "Next wakeup"
+PV_FIELD_START = "- **"  # a field line of a Result block (A-2)
+
+
+def _pv_read(path: Path) -> Optional[str]:
+    """Return the UTF-8 text of path, or None when unreadable.
+
+    Validates:  none — internal, path built by check_plugin_version_contract
+    Fails with: never raises — OSError/UnicodeDecodeError → None
+    Invariants: read-only
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _pv_version(root: Path) -> Optional[str]:
+    """plugin.json 'version' as str, or None when the file is unreadable, not
+    JSON, not an object, or the version is empty (check 1 reports those).
+
+    Validates:  none — internal; root guaranteed by main()
+    Fails with: never raises — any read/parse error → None
+    Invariants: read-only; does not check semver (A-3)
+    """
+    text = _pv_read(root / ".claude-plugin" / "plugin.json")
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = data.get("version")
+    if not isinstance(value, str) or not value:
+        return None
+    return value
+
+
+def _pv_check_block(root: Path, rel: str, heading: str, version: Optional[str]) -> None:
+    """Check one Result block (A-2): the PV_FIELD line exists, equals version
+    (skipped when version is None), and is the last field line.
+
+    Validates:  none — internal, inputs are module constants and _pv_version()
+    Fails with: never raises; each violation → one report(...) with PV_PREFIX:
+                no line   → "Result block '<heading>' has no '- **Plugin version:** <version|<version>>' line"
+                            at the heading line (line 1 when the heading or file is missing)
+                mismatch  → "Plugin version '<value>' does not match plugin.json '<version>'" at that line
+                not last  → "'Plugin version' must be the last field of '<heading>'" at that line
+    Invariants: read-only; at most one 'no line' or up to (mismatch + not last) per block
+    """
+    path = root / rel
+    text = _pv_read(path)
+    lines = text.splitlines() if text is not None else []
+    heading_idx = next((i for i, line in enumerate(lines) if line.rstrip() == heading), None)
+    block: List[Tuple[int, str]] = []  # (1-based line number, line)
+    if heading_idx is not None:
+        for i in range(heading_idx + 1, len(lines)):
+            if lines[i].lstrip().startswith("```"):
+                break
+            block.append((i + 1, lines[i]))
+    field = next(((n, line) for n, line in block if line.startswith(PV_FIELD)), None)
+    if field is None:
+        shown = version if version is not None else "<version>"
+        at = heading_idx + 1 if heading_idx is not None else 1
+        report(path, at, PV_PREFIX + f"Result block '{heading}' has no '{PV_FIELD}{shown}' line", root)
+        return
+    number, line = field
+    value = line[len(PV_FIELD):].strip()
+    if version is not None and value != version:
+        report(path, number, PV_PREFIX + f"Plugin version '{value}' does not match plugin.json '{version}'", root)
+    last_field = [n for n, candidate in block if candidate.startswith(PV_FIELD_START)][-1]
+    if last_field != number:
+        report(path, number, PV_PREFIX + f"'Plugin version' must be the last field of '{heading}'", root)
+
+
+def check_plugin_version_contract(root: Path) -> None:
+    """Check 11 — plugin-version contract (spec §3.3): both Result blocks of
+    PV_RESULT_BLOCKS end with a Plugin version line equal to plugin.json; at
+    least one PV_GRADER_GLOB grader exists and each contains re.escape(version);
+    the workflow-status skill contains PV_MISMATCH; README has a Cloud sessions
+    heading and names `Plugin version` on its `Next wakeup` line.
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed PV_PREFIX (messages and locations: spec §3.3)
+    Invariants: additive — reads files under root only, writes nothing,
+                appends to `problems` only, never alters checks 1–10; when the
+                version is None the equality and grader-content checks are
+                skipped and the presence checks still run
+    """
+    version = _pv_version(root)
+    for rel, heading in PV_RESULT_BLOCKS.items():
+        _pv_check_block(root, rel, heading, version)
+    graders = [
+        p for p in sorted(root.glob(PV_GRADER_GLOB))
+        if "results" not in p.relative_to(root).parts[:2]
+    ]
+    if not graders:
+        report(root / "evals", 1, PV_PREFIX + "no eval grader named plugin-version*.md", root)
+    elif version is not None:
+        for grader in graders:
+            text = _pv_read(grader)
+            if text is None or re.escape(version) not in text:
+                report(grader, 1, PV_PREFIX + f"grader does not encode plugin version '{version}'", root)
+    skill = root / PV_MISMATCH_SKILL
+    skill_text = _pv_read(skill)
+    if skill_text is None or PV_MISMATCH not in skill_text:
+        report(skill, 1, PV_PREFIX + f"missing mismatch message '{PV_MISMATCH}'", root)
+    readme = root / "README.md"
+    readme_lines = (_pv_read(readme) or "").splitlines()
+    if not any(line.startswith("#") and PV_README_HEADING in line for line in readme_lines):
+        report(readme, 1, PV_PREFIX + "README has no 'Cloud sessions' section", root)
+    if not any(PV_README_ANCHOR in line and PV_README_FIELD in line for line in readme_lines):
+        report(readme, 1, PV_PREFIX + "README tick Result field list does not name 'Plugin version'", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -1446,6 +1579,7 @@ def main() -> int:
     check_docs_sweep_contract(root)
     check_event_log_contract(root)
     check_test_summary_contract(root)
+    check_plugin_version_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

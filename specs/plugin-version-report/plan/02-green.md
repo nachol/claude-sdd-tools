@@ -135,7 +135,7 @@ README "## Installation" — after the marketplace code block, add:
   - A new heading `### Cloud sessions`:
       declaring the plugin in `.claude/settings.json` is not enough in a fresh cloud container
       ("Unknown skill"); the environment's setup script must run
-      `claude plugin marketplace add "$PWD" && claude plugin install claude-sdd-tools@<marketplace>`;
+      `claude plugin marketplace add "$PWD" && claude plugin install <plugin>@<marketplace>` (A-12);
       a stale plugin cache can load an older version, which shows in the `Plugin version` field
       of the tick and workflow-status Results.
 

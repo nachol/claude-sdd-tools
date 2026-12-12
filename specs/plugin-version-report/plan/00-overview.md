@@ -104,7 +104,7 @@ Phase 1 MUST be complete, with both red observations recorded in `specs/plugin-v
   - Field line: `- **Plugin version:** 1.4.1`
   - Mismatch line (fixed English): `plugin version mismatch: running <running>, project pins <ref>`
   - Grader pattern (spec §8.1, single source; flags `i`): ``(?:^|\n)[^\n]*Plugin version[:*` \t]*1\.4\.1(?![0-9]|\.[0-9])``
-  - Cloud-sessions setup command: `claude plugin marketplace add "$PWD" && claude plugin install claude-sdd-tools@<marketplace>`
+  - Cloud-sessions setup command: `claude plugin marketplace add "$PWD" && claude plugin install <plugin>@<marketplace>` (changed from `claude-sdd-tools@<marketplace>` by A-12)
 - **Grader rules learned here:**
   - Graders are row-confined: `[^\n]`, `[ \t]`, `(?:^|\n)`; never `\s`, `.`-dotall or multiline anchors.
   - Red is judged on the real run. Every pattern is checked offline in Python `re` and Node `RegExp`, before the red run and again against the real red output.
@@ -161,6 +161,8 @@ These close gaps in the spec. They are recorded so that a contract sweep does no
 - **A-7, values in the mismatch line.** `<running>` is the literal of the skill's own `Plugin version` line. `<ref>` is printed as written, including any leading `v`. Every `enabledPlugins` key that starts with `claude-sdd-tools@` and is `true` is evaluated, and identical lines are printed once.
 - **A-8, grader in the bump.** The grader is created with `1\.4\.1` in Step 1.2, as the test of the target version. Step 2.1 owns all three version sites, but it *asserts* the grader escape and never rewrites the file. Spec §4.1's "changes these three in one step" is read as "brings them into agreement in one step".
 - **A-9, install-by-tag syntax.** README shows the tag pin in the settings form only: `extraKnownMarketplaces.<marketplace>.source = {"source": "github", "repo": "<owner>/claude-sdd-tools", "ref": "vX.Y.Z"}`. That is the only ref syntax the spec evidences (§2.3). No CLI `@ref` syntax is written.
+- **A-12, README install and mismatch reach (review fixes 5-1/5-2, E-1).** The README shows the tag pin in the plugin entry of the listing marketplace's `marketplace.json`, not in `extraKnownMarketplaces` (this repository has no marketplace manifest), and documents the precondition and failure mode of `claude plugin marketplace add "$PWD"`. Adding `.claude-plugin/marketplace.json` here was rejected: `claude plugin validate` reserves the name `claude-sdd-tools`. Consequently the workflow-status mismatch rule (A-5, A-7) cannot fire for any current install; it stays as specified and silent. No check-11 change; the lint and its sha256 are unchanged.
+- **A-13, Cloud sessions heading match (docs sweep).** Check 11 accepts any README line starting with `#` that contains `Cloud sessions`, slightly looser than spec §3.2 ("## or ###"). Accepted as is: the README has the `### Cloud sessions` heading, and tightening it would change the lint after its sha256 and mutants were recorded.
 - **A-10, deferred evals.** Steps 3.2 and 3.3 run after review-agent and the docs sweep (see Execution Order).
 - **A-11, verbatim-copy sentence.** Each skill gains one sentence right after the Result block's closing fence. It says the `Plugin version` value is copied verbatim from the template, is the version of the skill text that ran, and is never read from a file. This is outside the block, so no field changes.
 
