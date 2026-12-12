@@ -4,7 +4,7 @@
 Backlog for this plugin's own development, consumed by `agentic-backlog` (see templates/backlog.md
 for the format). Human-authored only. Tests for this repository are the lint and the eval suite
 described in CLAUDE.md; every item's acceptance is expressed as eval cases and/or lint checks.
-Source of these items: field feedback from the hb-reborn project on v1.3/v1.4 (patch release 1.4.1).
+Source of these items: field feedback from a test project that uses the plugin on v1.3/v1.4 (patch release 1.4.1).
 -->
 
 ## Exhaustive contract-fidelity check
@@ -17,7 +17,7 @@ links:
   - agents/docs-agent.md
 ```
 
-**Problem.** In hb-reborn, item HB-053 needed three gate rounds: each round found a *different* contract statement that did not match the code (exit codes, event types written to a log, a regex). Check 4 (Contract fidelity) of `quality-gate-agent` reports the first mismatches it notices instead of walking the whole contract, so drift is discovered one round at a time.
+**Problem.** In a test project, one item needed three gate rounds: each round found a *different* contract statement that did not match the code (exit codes, event types written to a log, a regex). Check 4 (Contract fidelity) of `quality-gate-agent` reports the first mismatches it notices instead of walking the whole contract, so drift is discovered one round at a time.
 
 **Change.**
 - `quality-gate-agent` check 4 enumerates **every** claim of the governing contract (exposed types, signatures, error kinds, exit codes, event/log types, formats, regexes, config fields and defaults) and reports them all in one pass, as a claim-by-claim list (claim → code location → match/mismatch). A FAIL lists every mismatch, not the first.
@@ -38,7 +38,7 @@ links:
   - skills/agentic-backlog/SKILL.md
 ```
 
-**Problem.** A subagent cannot launch subagents. When `agentic-implement` or `agentic-odd-deliver` runs inside a subagent (e.g. a background delivery), the implement/test/review/docs roles are performed in the same thread. hb-reborn recorded every such delivery as `COMPLETE_WITH_DEVIATIONS` (11 deviations in one item), so that status no longer distinguishes real deviations.
+**Problem.** A subagent cannot launch subagents. When `agentic-implement` or `agentic-odd-deliver` runs inside a subagent (e.g. a background delivery), the implement/test/review/docs roles are performed in the same thread. A test project recorded every such delivery as `COMPLETE_WITH_DEVIATIONS` (11 deviations in one item), so that status no longer distinguishes real deviations.
 
 **Change.**
 - Make **inline roles** a supported execution mode with its own procedure section in both delivery skills: detect that the Agent tool is unavailable, run each role in sequence in the same thread following that role's agent file as the procedure, and keep its rules (test-agent's FixTests constraints, review-agent's checklist and skeptical validation, docs-agent's scope).
@@ -59,7 +59,7 @@ links:
   - skills/workflow-status/SKILL.md
 ```
 
-**Problem.** hb-reborn's dashboard needs a machine-readable history of the loop. The orchestrator wrote events by hand and got the schema wrong twice (e.g. a "null → null" transition).
+**Problem.** A test project's dashboard needs a machine-readable history of the loop. The orchestrator wrote events by hand and got the schema wrong twice (e.g. a "null → null" transition).
 
 **Change.**
 - `agentic-backlog` appends one JSON object per line to `.agentic-backlog/events.jsonl` for every state transition, stage start/end, gate result, PR action, block/unblock, relaunch and infra retry, with a fixed schema: `ts` (ISO-8601 UTC), `item`, `type` (enumerated), `from`, `to` (statuses or stages; never both null), `ref` (branch, PR URL, commit or report path), `summary` (one line), `tick` (tick id).
@@ -80,7 +80,7 @@ links:
   - templates/agentic-backlog.yaml
 ```
 
-**Problem.** hb-reborn's Godot test suite exits 0 even when tests fail, so the gate's step 2 passes a red suite. The v1.4 "nothing ran" check only catches zero executed tests.
+**Problem.** A test project's Godot test suite exits 0 even when tests fail, so the gate's step 2 passes a red suite. The v1.4 "nothing ran" check only catches zero executed tests.
 
 **Change.**
 - New optional key `commands.test_summary` in `agentic-backlog.yaml`: a regex with named groups `passed` and `failed` (optionally `skipped`) applied to the test command's output. When set, gate step 2 fails if `failed` > 0, or if the regex does not match at all (unknown output must not pass), regardless of the exit code.
@@ -101,7 +101,7 @@ links:
   - .claude-plugin/plugin.json
 ```
 
-**Problem.** In hb-reborn, settings pinned the plugin to a branch while the plugin cache still loaded 1.3.0 paths; nobody noticed which version was actually running. The pinned branch was later deleted on merge.
+**Problem.** In a test project, settings pinned the plugin to a branch while the plugin cache still loaded 1.3.0 paths; nobody noticed which version was actually running. The pinned branch was later deleted on merge.
 
 **Change.**
 - `agentic-backlog`'s tick Result and `workflow-status`'s Result gain `Plugin version: <version from ${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json>`.
