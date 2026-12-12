@@ -24,6 +24,7 @@ Read the artifact formats from their source of truth when a detail matters: `${C
 1. **Backlog loop**
    - File source: the backlog file (`## <title>` sections with a fenced `yaml` block: `id`, `title`, `links`, `status: ready | hold`), `.agentic-backlog/state.json` (`items.<id>`: `status`, `method`, `artifacts`, `outcome`, `branch`, `pr`, `attempts`, `report`, `triage`, `refine_pending`, `block_kind` (`code-test | refine | artifact | infra`), `guidance`, `infra_attempts`, `failed_stage`; global `consecutive_blocked`, `inflight` (stage records: `item`, `branch`, `prev_branch`, `stage`, `started_at`, `heartbeat_at`, `relaunches`, `owner`), `pending_sync` (GitHub writes not yet applied); `children`; a `version: 1` file has no `inflight`), `.agentic-backlog/reports/<id>.md` (read only the latest sections you need), and `.agentic-backlog/salvage/` (patches saved from dead stages). The event log `.agentic-backlog/events.jsonl` (format: `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`) is read as described in [Reading the event log](#reading-the-event-log), for both sources: it is a local file.
    - Project config: `agentic-backlog.yaml` at the repository root (read it with `git show <default>:agentic-backlog.yaml`; note whether it exists and any keys not documented in the agentic-backlog skill's Project config section).
+   - Plugin version pin: Read `.claude/settings.json` at the repository root with the Read tool (not `git show`). If the file is missing or not JSON, add nothing. For each key of `enabledPlugins` that starts with `claude-sdd-tools@` and is `true`, take `<marketplace>` (the part after `@`) and look at `extraKnownMarketplaces.<marketplace>.source`. Only if it has `source: "github"` and a `repo` whose part after `/` is `claude-sdd-tools`, read its `ref`. If `ref` is tag-form (`^v?[0-9]+\.[0-9]+\.[0-9]+$`) and, without a leading `v`, differs from the running version (the `Plugin version` value of this skill's Result template), add this fixed English line to Needs human attention, once per distinct line: `plugin version mismatch: running <running>, project pins <ref>`. Add nothing for branch or sha refs, `directory` or `url` sources, other repositories, or no matching key. A pin inside a marketplace's own manifest is never read.
    - GitHub source (`inflight` and `infra_attempts` are still in the local `state.json`): `gh issue list --label <label> --state all --json number,title,labels,state,url` and, for items needing detail, the hidden `<!-- agentic-backlog-state {...} -->` block in the latest loop comment (`gh issue view <n> --json comments`).
    - An item with no state entry and `status: ready` (or none) is **ready (not started)**; `hold` is **on hold**.
 2. **ODD maps** — find maps with Glob (`**/map.md`, `**/map.partial.md`), excluding dependency and build folders (`node_modules`, `vendor`, `.git`, `dist`, `build`, `target`, `.venv`). Keep only files whose first heading starts with `# Outcome Map —`. For each: north-star (§1.2), Outcome Backlog table (§4: `ID | Outcome | Acceptance | Depends on | Status | Risk`), the last rows of the Learnings Log (§5), and — if present — Open Questions for the Requester (§7) and Decision Log (§6, count `self-decided`). For each outcome card in the sibling `outcomes/` folder, note whether its Delivery Record (`## 7. Delivery Record`) is filled.
@@ -85,6 +86,7 @@ The most important section — list every item, most urgent first. If none, say 
 - **Needs-input** items: the concrete questions (from the Triage Result `Missing input` or the report), and the resume action (ODD with map vs triage `NEEDS_INPUT`).
 - **PRs awaiting a human**: open, non-draft `agent/*` PRs — CI status (green/red/pending/none) and review decision. Red CI first.
 - **Open Questions for the Requester** in maps and specs (count + the questions), and the number of `self-decided` decisions to review.
+- **Plugin version mismatch**: the line from the Plugin version pin rule, verbatim; it also appears on the Result's `Needs human attention` line and counts in its `<n>`.
 - **Inconsistencies** from the checks above.
 
 ### 3. Backlog
@@ -121,7 +123,10 @@ End your response with this block (always, even when sections are empty), so an 
 - **Next action:** <the first recommended next action>
 - **Report file:** <path | "not written">
 - **Error:** <only when ERROR or PARTIAL: what could not be read>
+- **Plugin version:** 1.4.1
 ```
+
+`Plugin version` is copied verbatim from this template: it is the version of the skill text that ran. Never read it from a file.
 
 Status rules: `OK` — every source that exists was read; `PARTIAL` — some source could not be read (e.g., `gh` unavailable, unreadable state file) and the report says which; `ERROR` — not a git repository or nothing at all could be read.
 

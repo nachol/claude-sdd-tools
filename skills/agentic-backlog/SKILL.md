@@ -657,7 +657,10 @@ End every tick with this block, so the invoking agent (or the next tick) can par
 - **Consecutive blocked:** <n>/<max>
 - **Next wakeup:** <seconds | "stopped" | "/goal: next turn" | "not under /loop" | "FAILED — <reason>">
 - **Stop reason:** <only when STOPPED or ERROR: circuit breaker | backlog empty | dirty working tree | cannot fast-forward default branch | low disk | agent tool unavailable | gh unavailable | ...>
+- **Plugin version:** 1.4.1
 ```
+
+`Plugin version` is copied verbatim from this template: it is the version of the skill text that ran. Never read it from a file.
 
 Status rules:
 - `UNIT_DONE` — one unit of work was processed this tick (including a reconciled relaunch).

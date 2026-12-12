@@ -51,6 +51,26 @@ claude plugin marketplace add <your-marketplace-source>
 claude plugin install claude-sdd-tools@<your-marketplace>
 ```
 
+Pin a release tag `vX.Y.Z` rather than a branch, so a project always runs a known version; a pinned branch can also be deleted on merge. Releases are tagged on `main`. This repository has no marketplace manifest of its own, so the pin goes in the plugin entry of the marketplace that lists it (that marketplace's `.claude-plugin/marketplace.json`):
+
+```json
+{ "name": "<plugin>", "source": { "source": "github", "repo": "nachol/claude-sdd-tools", "ref": "vX.Y.Z" } }
+```
+
+`<plugin>` is the name that marketplace gives the plugin; you then install it as `<plugin>@<marketplace>`.
+
+### Cloud sessions
+
+Declaring the plugin in `.claude/settings.json` is not enough in a fresh cloud container: its skills fail with "Unknown skill". The environment's setup script must add the marketplace and install the plugin. When the project repository itself holds the marketplace manifest (`.claude-plugin/marketplace.json` at its root, listing this plugin), run from the repository root:
+
+```bash
+claude plugin marketplace add "$PWD" && claude plugin install <plugin>@<marketplace>
+```
+
+`<marketplace>` is the `name` in that manifest and `<plugin>` the name it lists. Without such a manifest, `marketplace add` fails, the setup script exits non-zero and the session may not start: point `marketplace add` at the repository or URL of the marketplace you use instead.
+
+A stale plugin cache can load an older version. It shows in the `Plugin version` field of the tick and workflow-status Results.
+
 ## Components
 
 ### Skills
@@ -768,7 +788,7 @@ Every tick ends with an `## Agentic Backlog Tick Result` block. Fields:
 - `Unit processed`, `Reconciled` (a relaunched stage and its salvage patch), `Item`, `Method`, `Verdict` (with confidence)
 - `Gate result`, `Unit outcome`, `Failure class`, `Fallbacks used`, `PR`
 - Backlog counts per status
-- `Consecutive blocked`, `Next wakeup`, `Stop reason`
+- `Consecutive blocked`, `Next wakeup`, `Stop reason`, `Plugin version`
 
 **Event log.** Every item-level change is appended to `.agentic-backlog/events.jsonl`, one JSON object per line with the fields `ts, item, type, from, to, ref, summary, tick` and one of 12 types, so dashboards can read the loop's history. The log is advisory: `state.json` stays authoritative. The only writer is `scripts/agentic_events.py`, which rejects malformed events (for example a transition from `null` to `null`). The schema is in [`references/event-log.md`](references/event-log.md). Each tick has an id (`tick` in `state.json`, `YYYYMMDDTHHMMSSZ-<pid>`) that every event of the tick carries. A logging failure never fails, blocks or retries a unit: it is noted in the item's report and shows as `event log` in `Fallbacks used`.
 
@@ -1148,7 +1168,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 | `--item <id>` | all items | Full detail of one backlog item (state, triage, report, branch, PR, CI, artifacts) |
 | `--out <file>` | none | Also write the report to a file (the only write it ever does) |
 
-**Report sections:** Summary · **Needs human attention** (blocked items with the exact unblock action, needs-input questions, PRs awaiting review or with red CI, Open Questions for the Requester, `self-decided` decisions to review, inconsistencies) · Backlog table · ODD maps (delivered/in-progress/pending, next eligible outcome, refine pending) · SDD specs · Recommended next actions · Recent activity (the last 10 events of the loop's event log).
+**Report sections:** Summary · **Needs human attention** (blocked items with the exact unblock action, needs-input questions, PRs awaiting review or with red CI, Open Questions for the Requester, `self-decided` decisions to review, a `plugin version mismatch` line when the project's `.claude/settings.json` pins this plugin's own GitHub repository to a release tag other than the running version, inconsistencies) · Backlog table · ODD maps (delivered/in-progress/pending, next eligible outcome, refine pending) · SDD specs · Recommended next actions · Recent activity (the last 10 events of the loop's event log).
 
 **Inconsistency checks:** state vs PR (e.g. `in-review` but merged), orphan `agent/*` branches, outcomes `in-progress` with nobody working on them or `delivered` without a Delivery Record, dependencies on dropped outcomes, maps with no eligible outcome, circuit breaker close to tripping, dirty tree or default branch behind its remote (the loop's preconditions would fail), more than one `agent:*` label on an issue, and an item whose latest status-carrying event in the event log disagrees with its state (file source).
 
@@ -1157,7 +1177,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 - Strictly read-only: never changes state, artifacts, branches, labels, issues or PRs, never fixes an inconsistency, never runs delivery skills. Uses only read-only `git`/`gh` commands and never fetches.
 - Every claim cites its source; values it cannot read directly are labeled. Outside the loop, SDD implementation progress is not persisted on disk, so it is reported as *loop*, *git* (a PR or branch references the spec) or *inferred* (share of the plan's files present) — never as "done" by inference.
 - Without an authenticated `gh`, PR and CI fields are marked "not checked" and the result is `PARTIAL`.
-- Ends with a `## Workflow Status Result` block for orchestrators.
+- Ends with a `## Workflow Status Result` block for orchestrators; its last field, `Plugin version`, is the version of the skill text that ran.
 
 ---
 
@@ -1165,7 +1185,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 The plugin is tested like any other project: with a deterministic lint and an eval suite run against real Claude sessions.
 
-- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows), and the event-log contract (the helper's `schema`, `references/event-log.md` and the agentic-backlog skill's status and stage lists agree; every `event:` marker names a known type and every type has one in the skill's `## Event log` section; the helper's validation is self-tested on every run), and the test-summary contract (`test_summary` is documented in the agentic-backlog skill, the config template and this README; the skill carries every fixed reason string of the summary helper and the statements the gate relies on; the helper's rules are self-tested on every run).
+- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows), and the event-log contract (the helper's `schema`, `references/event-log.md` and the agentic-backlog skill's status and stage lists agree; every `event:` marker names a known type and every type has one in the skill's `## Event log` section; the helper's validation is self-tested on every run), and the test-summary contract (`test_summary` is documented in the agentic-backlog skill, the config template and this README; the skill carries every fixed reason string of the summary helper and the statements the gate relies on; the helper's rules are self-tested on every run), and the plugin-version contract (both Result blocks end with a `Plugin version` line equal to `plugin.json`; a `plugin-version*.md` eval grader encodes it; the mismatch message is in workflow-status; this README has the Cloud sessions section and the field).
 - **Evals:** `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold`. Cases live in [`evals/`](evals/) and use the [plugin eval format](https://code.claude.com/docs/en/plugin-evals). A case can build a fixture repository with a scaffold script and grade the result deterministically (regex, tool used). Smoke cases cost a few tens of cents each.
 
 The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
