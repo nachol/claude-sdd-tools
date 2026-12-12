@@ -73,18 +73,19 @@ The tick algorithm talks to the backlog only through this contract, so it is sou
 | `append_report(id, text)` | Append to the item's report (triage, gate results, consultations, PR links) |
 | `create_children(parent_id, children)` | Record SPLIT children as new eligible items |
 
-Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-review | done | blocked | needs-input | split`), `method` (`SDD | ODD`), `artifacts` (spec + plan path, or map path), `outcome` (current ODD outcome ID), `branch`, `pr`, `attempts`, `report`, `triage` (the Triage Result block), `refine_pending` (ODD only: the refine recommendations to apply before the next outcome, or empty), `block_kind` (set when blocked: `code-test` | `refine` | `artifact` | `infra` — see [Failure handling](#failure-handling)), `guidance` (written by the human when unblocking: free text the loop passes to the resumed unit), `infra_attempts` (environment-failure retries of the current unit; never counted in `attempts`), `failed_stage` (set with `block_kind: infra`: the stage to relaunch when unblocked). Also keep, globally: `consecutive_blocked` (for the circuit breaker) and `inflight` (the write-ahead record of the stage being run — see [Inflight registry](#inflight-registry)).
+Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-review | done | blocked | needs-input | split`), `method` (`SDD | ODD`), `artifacts` (spec + plan path, or map path), `outcome` (current ODD outcome ID), `branch`, `pr`, `attempts`, `report`, `triage` (the Triage Result block), `refine_pending` (ODD only: the refine recommendations to apply before the next outcome, or empty), `block_kind` (set when blocked: `code-test` | `refine` | `artifact` | `infra` — see [Failure handling](#failure-handling)), `guidance` (written by the human when unblocking: free text the loop passes to the resumed unit), `infra_attempts` (environment-failure retries of the current unit; never counted in `attempts`), `failed_stage` (set with `block_kind: infra`: the stage to relaunch when unblocked). Also keep, globally: `consecutive_blocked` (for the circuit breaker), `inflight` (the write-ahead record of the stage being run — see [Inflight registry](#inflight-registry)), and `tick` (the current tick id — see [Event log](#event-log)).
 
 ### File source
 
 - **`backlog.md`** (or `--source file:<path>`) is **human-authored input only**. Each item is a level-2 section (`## <title>`) whose first fenced `yaml` block holds `id`, `title`, `links` (optional list) and `status: ready | hold` (optional; missing = `ready`). The prose under the block is the item description. See `${CLAUDE_PLUGIN_ROOT}/templates/backlog.md`. **The loop never writes this file**, so item branches never touch it and never conflict on it.
-- Loop-managed state lives in **`.agentic-backlog/state.json`**, reports in **`.agentic-backlog/reports/<id>.md`**. On the first tick, create the directory and add `.agentic-backlog/` to **`.git/info/exclude`** (local, untracked) if it is not already ignored — never to `.gitignore`, so the loop never dirties a tracked file outside a unit branch.
+- Loop-managed state lives in **`.agentic-backlog/state.json`**, reports in **`.agentic-backlog/reports/<id>.md`**. On the first tick, create the directory and add `.agentic-backlog/` to **`.git/info/exclude`** (local, untracked) if it is not already ignored — never to `.gitignore`, so the loop never dirties a tracked file outside a unit branch. The [event log](#event-log) is **`.agentic-backlog/events.jsonl`** (also for the GitHub source).
 - `state.json` shape:
 
   ```json
   {
     "version": 2,
     "consecutive_blocked": 0,
+    "tick": "20261212T170455Z-178828",
     "inflight": [],
     "pending_sync": [],
     "items": {
@@ -101,6 +102,7 @@ Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-revi
   ```
 
 - **Version 1 files** (written by 1.3.x) are upgraded on read: add `inflight: []`, `pending_sync: []`, and `infra_attempts: 0` and `failed_stage: null` per item; set `version: 2`. Items left `in-progress` by 1.3.x are handled as orphans at tick start.
+- **`tick`** (global) is the id of the running tick, written at tick start ([Event log](#event-log)). A file without it is read as "no tick id"; the version stays 2.
 - **Eligible (new):** `status: ready` (or missing) in the backlog file **and** no state entry, plus SPLIT children recorded in `children` without a state entry.
 - **Unblock:** a human unblocks a `blocked` item by setting its state `status` to `ready`, keeping `method`, `artifacts`, `outcome` and `branch`, and optionally writing `guidance` (free text: what to change, answers to the blocking questions). The loop then **resumes** it on its existing branch ([Step 1b](#step-1b--resume-unblocked-items)) — it never re-triages it or re-creates its spec, plan or map. Deleting the state entry does not restart an item: its `agent/<id>*` branches trigger [Reconstruction](#file-source) back to `blocked`. To restart an item from scratch, delete its `agent/<id>*` branches (local and remote) **and** its state entry.
 - **Resume from `needs-input`:** ODD item with a map (Step 2 found no eligible outcome) → the human fixes the map or writes `guidance` and sets state `status: ready`; the loop clears `branch` and sets `status: triaged`, so Step 2 picks it up (with `guidance` as refine input). Triage `NEEDS_INPUT` (no map, no branch) → the human updates the item in `backlog.md` and **deletes its state entry**; the item is re-triaged from scratch (intended — the input changed).
@@ -204,6 +206,55 @@ Every stage that changes files ends with a **local** commit on the unit branch. 
 - A delivery that returns `BLOCKED` or `PARTIAL` still commits what it produced (`wip(<id>):`), so a fix pass or a later resume starts from it.
 - **Stage completion test**, used by reconciliation: a stage that writes files is complete when HEAD differs from the entry's `start_sha` **and** HEAD's subject matches that stage's own pattern from the table above (`spec`: `docs(<id>): spec and plan`; `map`: `docs(<id>): outcome map`; `refine`: `docs(<id>): refine outcome map`; `implement`/`deliver`: `<type>(<id>):` or `wip(<id>):` where `<type>` is not `docs`; `fix-pass`: `fix(<id>):`). A stage that writes no files is complete when its result is recorded in state.
 
+## Event log
+
+Every item-level change is appended to **`.agentic-backlog/events.jsonl`**, an append-only history that
+dashboards read. It is advisory: `state.json` stays authoritative. The schema (fields, vocabularies, the
+type table, exit codes) is `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`. Never write the file yourself:
+append only through the helper, which validates every event and rejects malformed ones.
+
+```bash
+python3 -I -B ${CLAUDE_PLUGIN_ROOT}/scripts/agentic_events.py append \
+  --file "$(git rev-parse --show-toplevel)/.agentic-backlog/events.jsonl" \
+  --item <id> --type <type> --from <value|-> --to <value|-> --ref <value|-> \
+  --tick <tick from state.json> <<'EOF'
+<summary: one line, at most 200 characters, no tabs>
+EOF
+```
+
+- `-` means null. `--tick` is the `tick` written at tick-start step 3. Pass the summary only as the quoted
+  heredoc above (never `echo "…"`), so backticks, quotes and `$` are stored as written.
+- Append **after** the change is persisted in `state.json` (or the label is written), so the log never
+  records a change that did not happen.
+- Each status change emits **exactly one** status-carrying event, typed by its cause (below). Tick-level
+  facts (IDLE, STOPPED, the circuit breaker) are not logged.
+
+### Emission points
+
+1. `event: transition` — every item status change not covered by a more specific type:
+   - triage ([Step 3](#step-3--start-the-next-ready-item) item 1): `from` null → the status triage leaves: `triaged`, `needs-input` or `split`;
+   - the start of a unit (Step 2 item 1, Step 3 SDD/ODD item 1): `triaged` → `in-progress`;
+   - [Reconstruction](#file-source): `from` null → the reconstructed status;
+   - any other change, e.g. Step 2 item 3 `in-progress` → `needs-input`, or Step 1b `failed_stage: ci` `in-progress` → `in-review`.
+2. `event: stage-start` — when an `inflight` entry is written or moved to a new stage ([Inflight registry](#inflight-registry)); `from` = the previous stage or null, `to` = the new stage. A relaunch or an infra retry emits `relaunch` / `infra-retry` instead.
+3. `event: stage-end` — when a non-gate stage's outcome is persisted (`spec`, `map`, `refine`, `deliver`, `implement`, `fix-pass`, `push-pr`, `ci`); `from` = the stage, `to` null.
+4. `event: gate-pass` — [gate](#quality-gate) step 2 or 3 passed; `from` = `gate-build` / `gate-qga`. Gate step 1 passing and a green CI emit no event.
+5. `event: gate-fail` — gate step 2 or 3 failed (`from` = `gate-build` / `gate-qga`); gate step 1 failed (`from` = the delivery stage whose Result was judged: `implement`, `deliver` or `fix-pass`); a red PR CI (`from` = `ci`).
+6. `event: pr-open` — a PR is created ([Push and PR](#push-and-pr), the map-only refine PR of Step 2 item 3), or Step 1b item 4 marks the existing draft PR ready: `in-progress` → `in-review`, `ref` = the PR URL. The draft PR opened on a block is part of `block`.
+7. `event: pr-push` — a fix or a re-gate pushed to an existing open PR ([Step 1](#step-1--service-open-prs)): `in-review` → `in-review`.
+8. `event: pr-merge` — the loop merged, or detected a human merge (Step 1): `in-review` → the advanced status (`done` or `triaged`).
+9. `event: block` — the unit becomes `blocked` ([Failure handling](#failure-handling) step 2, [Infra failures](#infra-failures) step 3, a CI rerun not permitted, tick-start step 5.1 "branch lost", tick-start step 6 orphans): `from` = the previous status, `ref` = the draft PR URL when one is opened (no separate `pr-open`).
+10. `event: unblock` — the loop resumes an item a human set back to `ready` ([Step 1b](#step-1b--resume-unblocked-items)). `from` follows Step 1b's own rule: an existing `branch` means it was `blocked`; no `branch`, `method: ODD` and a map in `artifacts` means it was `needs-input`. `from` is never the `ready` the human wrote; `to` = the status the loop sets (`in-progress` or `triaged`).
+11. `event: relaunch` — reconciliation relaunches a dead stage (tick-start step 5.4), or Step 1b relaunches an unblocked item's `failed_stage`: `from` = `to` = the stage.
+12. `event: infra-retry` — an infra failure is retried ([Infra failures](#infra-failures) step 2, or a CI rerun): `from` = `to` = the stage.
+
+### Logging failures
+
+If `python3` is not found, or the helper exits non-zero (3 = rejected, 4 = I/O error), append one line
+`event log: <type> not written (<reason>)` to the item's report, add `event log` to the tick Result's
+`Fallbacks used`, and continue. A logging failure never fails, blocks or retries a unit, and is never a
+precondition: the tick goes on exactly as if the event had been written.
+
 ## Tick start — reconciliation and preconditions
 
 Run these steps in order. In this section, "steps" means the numbered tick-start steps below, not the [Tick algorithm](#tick-algorithm--one-unit-of-work-first-applicable) steps. When a step says **stop**, end the loop: under `/loop` that is `ScheduleWakeup` with `stop: true`. Report the reason, and never "fix" the user's working tree.
@@ -220,6 +271,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    **Agent tool.** Then check that this session can launch agents: the Agent tool is in its tools or can be loaded (for example via ToolSearch). If it cannot, end the tick at once with `STOPPED`, stop reason "agent tool unavailable — the loop cannot launch quality-gate-agent", and touch nothing, as for a live owner. The loop never runs `quality-gate-agent` inline; a gate step 3 that could not launch it would be classified `code-test`, the fix pass could not launch agents either, and every item would block in turn.
 
    After this check the tick may write:
+   - compute the tick id `YYYYMMDDTHHMMSSZ-<pid>` — this tick's UTC start time (`date -u +%Y%m%dT%H%M%SZ`, taken once when the tick starts) and the owner pid of the [Inflight registry](#inflight-registry) — and write it to `state.json` as `tick`. Every event of this tick reads it from there;
    - persist the upgraded state;
    - reconstruct missing state (see [File source](#file-source));
    - if a remote exists, run `git fetch`;
@@ -561,7 +613,7 @@ End every tick with this block, so the invoking agent (or the next tick) can par
 - **Gate result:** PASS | FAIL (<step that failed>) | n/a
 - **Unit outcome:** in-review | merged | retried | infra-retried | blocked | needs-input | split | n/a
 - **Failure class:** code-test | artifact | refine | infra | n/a (<cause, one line>)
-- **Fallbacks used:** <REST fallbacks used this tick, or "none">
+- **Fallbacks used:** <REST fallbacks used this tick, and "event log" when an event could not be written, or "none">
 - **PR:** <url | "none">
 - **Backlog:** ready <n>, triaged <n>, in-progress <n>, in-review <n>, done <n>, blocked <n>, needs-input <n>, split <n>
 - **Consecutive blocked:** <n>/<max>
@@ -583,6 +635,7 @@ Status rules:
 - **One unit of work per tick.** Never start a second unit in the same tick.
 - **Never push or open a PR before quality-gate steps 1–3 pass** (except the `wip` push of a blocked unit, which goes to a draft PR, and the map-only refine PR of Step 2 item 3, where steps 1–3 are not applicable). Every stage commits locally, so the gate always judges committed work.
 - **Record every stage in `inflight` before starting it**, and resume a dead stage by salvage-and-relaunch, never by continuing on a half-written tree.
+- **Write the event log only through `agentic_events.py`**, never by hand. A logging failure never fails, blocks or retries a unit ([Event log](#event-log)).
 - **Gate against the current default branch**: merge it into the unit branch before gate step 2, and again before an auto-merge if it moved. Never rebase.
 - **Never push an empty commit** to retrigger CI. Classify failures before retrying: `infra` is retried after cleanup until `infra.max_failures` is reached; everything else gets one fix pass.
 - **Never weaken the verifier.** Gate config is human-only; masked or narrowed gate commands stop the loop; verifier-config changes and weakened tests must be justified to `quality-gate-agent`.

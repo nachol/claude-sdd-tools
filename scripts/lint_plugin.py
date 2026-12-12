@@ -17,6 +17,8 @@ Checks, with the standard library only:
      the agentic-backlog loop carry the inline-execution contract (D-9).
   8. Docs contract-sweep contract: the four delivery skills pass docs-agent the
      governing artifact, request the contract sweep and handle code-side rows (O-02).
+  9. Event-log contract: the helper's schema, references/event-log.md and the
+     agentic-backlog skill agree; event markers; helper self-tests.
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -27,8 +29,11 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
 
 KNOWN_TOOLS = {
     "Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent", "Skill",
@@ -418,6 +423,741 @@ def check_docs_sweep_contract(root: Path) -> None:
                    "references/contract-sweep.md and code-side", root)
 
 
+# --- Event-log contract (spec: specs/structured-event-log/spec.md) ---
+
+EVENT_PREFIX = "event-log contract: "
+EVENT_HELPER = "scripts/agentic_events.py"
+EVENT_REF = "references/event-log.md"
+EVENT_SKILL = "skills/agentic-backlog/SKILL.md"
+EVENT_SECTION = "## Event log"
+EVENT_TABLE_HEADER = "| type | from | to | status_carrying |"      # normalized form
+EVENT_VOCAB_PREFIX: Dict[str, str] = {                               # normalized forms
+    "statuses": "- Statuses:",
+    "stages": "- Stages:",
+}
+# Marker on RAW text (normalize() strips backticks). '<' and '>' are excluded,
+# so the placeholder `event: <type>` is never a marker.
+EVENT_MARKER = re.compile(r"`event: ([^`<>\n]+)`")
+EVENT_STATUS_ANCHOR = "Loop-managed fields per item:"                # raw line anchor
+EVENT_STATUS_LIST = re.compile(r"status \(([^)]*)\)")                # on the normalized anchor line
+EVENT_STAGE_LINE = re.compile(r'"stage":\s*"([^"]+)"')               # on raw lines (inside a fence)
+EVENT_ROW_LITERAL = re.compile(r"`([a-z][a-z-]*)`")                  # fullmatch on one cell token
+EVENT_KEYS: Tuple[str, ...] = ("ts", "item", "type", "from", "to", "ref", "summary", "tick")
+EVENT_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", re.ASCII)   # fullmatch
+EVENT_HELPER_TIMEOUT_S = 30
+EVENT_TABLE_SEPARATOR = re.compile(r"^\|[-| :]+\|$")
+
+# A finding before it is reported: (file key, 1-based line, message without EVENT_PREFIX).
+# File key: "skill" | "reference" | "helper" | "lint".
+Finding = Tuple[str, int, str]
+# Value sets use None for JSON null.
+ValueSet = Set[Optional[str]]
+# Schema (helper side or reference side), comparable:
+#   {"types": {type: {"from": ValueSet, "to": ValueSet, "status_carrying": bool}},
+#    "statuses": [str, ...], "stages": [str, ...]}
+# The reference side also carries "invalid": the set of types whose row has a
+# defect (already reported), so their fields are not compared a second time.
+Schema = Dict[str, object]
+
+# Synthetic data for the logic self-tests: a fake two-type schema, never a copy
+# of the real one.
+EVENT_SELFTEST_SKILL = (
+    "Loop-managed fields per item: `status` (`ready | done`), `method` (`A | B`).\n"
+    "```json\n"
+    '  "stage": "build | ship",\n'
+    "```\n"
+    "## Event log\n"
+    "- `event: alpha` — when an item changes status.\n"
+    "- `event: beta` — when a stage ends.\n"
+    "## Next\n"
+    "Unrelated text.\n"
+)
+EVENT_SELFTEST_REF = (
+    "- **Statuses:** `ready`, `done`\n"
+    "- **Stages:** `build`, `ship`\n"
+    "\n"
+    "| type | from | to | status_carrying |\n"
+    "|------|------|----|-----------------|\n"
+    "| `alpha` | status, null | status | yes |\n"
+    "| `beta` | stage | null | no |\n"
+)
+EVENT_SELFTEST_SCHEMA: Schema = {
+    "types": {
+        "alpha": {"from": {"ready", "done", None}, "to": {"ready", "done"}, "status_carrying": True},
+        "beta": {"from": {"build", "ship"}, "to": {None}, "status_carrying": False},
+    },
+    "statuses": ["ready", "done"],
+    "stages": ["build", "ship"],
+}
+# id -> (mutation description, expected substring of one finding message)
+EVENT_SELFTEST_MUTANTS: Dict[str, Tuple[str, str]] = {
+    "La-unknown-marker": (
+        "a marker `event: gamma` after the section", "names an unknown type"),
+    "Lb-marker-outside-section": (
+        "the beta marker moved below '## Next'", "type 'beta' has no 'event: beta' marker"),
+    "Lc1-from-differs": (
+        "helper alpha.from reduced to {ready}", "'alpha' from differs"),
+    "Lc2-extra-type": (
+        "helper has an extra type gamma", "only in helper [gamma]"),
+    "Lc3-status-carrying": (
+        "helper beta.status_carrying flipped", "'beta' status_carrying differs"),
+    "Lc4-skill-statuses": (
+        "skill status list gains split", "statuses differ: skill"),
+    "Lc5-skill-stages": (
+        "skill stage line loses ship", "stages differ: skill"),
+    "Lc6-helper-statuses": (
+        "helper statuses reduced to [ready]", "statuses differ: helper"),
+    "Ld-bad-token": (
+        "reference alpha from cell holds the token 'nul'", "bad token 'nul'"),
+}
+
+
+def _fmt_values(values: ValueSet) -> str:
+    """Render a value set deterministically: strings sorted, then 'null' last,
+    as '[a, b, null]'.
+
+    Validates:  none — internal, inputs built by this module
+    Fails with: never fails
+    Invariants: pure
+    """
+    items = sorted(v for v in values if v is not None)
+    if None in values:
+        items.append("null")
+    return "[" + ", ".join(items) + "]"
+
+
+def _fmt_list(items: List[str]) -> str:
+    """Render an ordered list as '[a, b]' (order kept, unlike _fmt_values).
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    return "[" + ", ".join(items) + "]"
+
+
+def _first_line(text: str) -> str:
+    """First line of `text`, stripped ('' for empty text).
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    lines = text.strip().splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def _parse_event_reference(text: str) -> Tuple[Optional[Schema], Dict[str, int], List[Finding]]:
+    """Parse references/event-log.md: the two vocabulary lines and the type table
+    (cell grammar of spec §3.2). Returns (schema or None, line map, findings).
+    Line map keys: "table", "statuses", "stages", and one key per type (its row line).
+    Schema is None when the table or a vocabulary line is missing.
+
+    Validates:  none — internal, input is file text read by the caller
+    Fails with: never raises; every defect becomes a Finding with key "reference"
+    Invariants: pure
+    """
+    findings: List[Finding] = []
+    line_map: Dict[str, int] = {}
+    vocab: Dict[str, List[str]] = {}
+    # Lines outside fences; fenced lines become "" so they also end a table.
+    scan: List[Tuple[int, str]] = []
+    in_fence = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        if FENCE.match(line):
+            in_fence = not in_fence
+            scan.append((n, ""))
+        else:
+            scan.append((n, "" if in_fence else line))
+
+    header_at = -1
+    for index, (n, line) in enumerate(scan):
+        norm = normalize(line)
+        for key, prefix in EVENT_VOCAB_PREFIX.items():
+            if key not in vocab and norm.startswith(prefix):
+                vocab[key] = [v.strip() for v in norm[len(prefix):].split(",") if v.strip()]
+                line_map[key] = n
+        if header_at < 0 and norm == EVENT_TABLE_HEADER:
+            header_at = index
+            line_map["table"] = n
+
+    rows: List[Tuple[int, str]] = []
+    if header_at >= 0:
+        index = header_at + 1
+        if index < len(scan) and EVENT_TABLE_SEPARATOR.match(scan[index][1].strip()):
+            index += 1
+        while index < len(scan) and scan[index][1].lstrip().startswith("|"):
+            rows.append(scan[index])
+            index += 1
+
+    if header_at < 0:
+        findings.append(("reference", 1, f"no '{EVENT_TABLE_HEADER}' table"))
+    for key, prefix in EVENT_VOCAB_PREFIX.items():
+        if key not in vocab:
+            findings.append(("reference", 1, f"no '- **{key.capitalize()}:**' line"))
+
+    statuses = vocab.get("statuses")
+    stages = vocab.get("stages")
+    types: Dict[str, Dict[str, object]] = {}
+    invalid: Set[str] = set()
+
+    def expand(cell: str, typ: str, which: str, n: int) -> ValueSet:
+        values: ValueSet = set()
+        for token in (t.strip() for t in cell.split(",")):
+            literal = EVENT_ROW_LITERAL.fullmatch(token)
+            if token == "status":
+                values.update(statuses or [])
+            elif token == "stage":
+                values.update(stages or [])
+            elif token == "null":
+                values.add(None)
+            elif literal and (statuses is None or stages is None
+                              or literal.group(1) in statuses or literal.group(1) in stages):
+                # With a vocabulary missing (already reported) a literal cannot be judged.
+                values.add(literal.group(1))
+            else:
+                findings.append(("reference", n, f"row '{typ}': bad token '{token}' in {which}"))
+                invalid.add(typ)
+        return values
+
+    for n, line in rows:
+        parts = line.strip().split("|")
+        if parts and parts[0].strip() == "":
+            parts = parts[1:]
+        if parts and parts[-1].strip() == "":
+            parts = parts[:-1]
+        cells = [c.strip() for c in parts]
+        typ = cells[0].replace("`", "").strip() if cells else ""
+        if not typ:
+            findings.append(("reference", n, "row has no type name"))
+            continue
+        if typ in types:
+            findings.append(("reference", n, f"row '{typ}' appears twice"))
+            continue
+        line_map[typ] = n
+        if len(cells) != 4:
+            findings.append(("reference", n, f"row '{typ}': expected 4 cells, got {len(cells)}"))
+            types[typ] = {"from": set(), "to": set(), "status_carrying": False}
+            invalid.add(typ)
+            continue
+        carrying = cells[3]
+        if carrying not in ("yes", "no"):
+            findings.append(("reference", n, f"row '{typ}': status_carrying must be yes or no, got '{carrying}'"))
+            invalid.add(typ)
+        types[typ] = {
+            "from": expand(cells[1], typ, "from", n),
+            "to": expand(cells[2], typ, "to", n),
+            "status_carrying": carrying == "yes",
+        }
+
+    if header_at < 0 or statuses is None or stages is None:
+        return None, line_map, findings
+    schema: Schema = {"types": types, "statuses": statuses, "stages": stages, "invalid": invalid}
+    return schema, line_map, findings
+
+
+def _skill_vocab(text: str) -> Tuple[Optional[List[str]], int, Optional[List[str]], int]:
+    """Return (statuses, line, stages, line) read from the agentic-backlog skill:
+    statuses from the first line containing EVENT_STATUS_ANCHOR (normalized, then
+    EVENT_STATUS_LIST, split on '|'); stages from the first raw line matching
+    EVENT_STAGE_LINE (split on '|'). A list is None (line 1) when not found.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; values stripped, order preserved
+    """
+    statuses: Optional[List[str]] = None
+    stages: Optional[List[str]] = None
+    status_line = stage_line = 1
+    anchor_seen = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        if not anchor_seen and EVENT_STATUS_ANCHOR in line:
+            anchor_seen = True
+            m = EVENT_STATUS_LIST.search(normalize(line))
+            if m:
+                statuses = [v.strip() for v in m.group(1).split("|") if v.strip()]
+                status_line = n
+        if stages is None:
+            m = EVENT_STAGE_LINE.search(line)
+            if m:
+                stages = [v.strip() for v in m.group(1).split("|") if v.strip()]
+                stage_line = n
+    return statuses, status_line, stages, stage_line
+
+
+def _schema_from_helper_json(data: object) -> Optional[Schema]:
+    """Convert the helper's `schema` JSON ({"types": {t: {"from": [...], "to": [...],
+    "status_carrying": bool}}, "statuses": [...], "stages": [...]}) into a Schema
+    (lists → ValueSet). None when the shape differs (missing key, wrong type, a
+    value that is neither a string nor null).
+
+    Validates:  data → exactly the shape above; anything else → None
+    Fails with: never raises
+    Invariants: pure
+    """
+    if not isinstance(data, dict) or set(data) != {"types", "statuses", "stages"}:
+        return None
+    vocab: Dict[str, List[str]] = {}
+    for key in ("statuses", "stages"):
+        items = data[key]
+        if not isinstance(items, list) or not all(isinstance(v, str) for v in items):
+            return None
+        vocab[key] = list(items)
+    raw_types = data["types"]
+    if not isinstance(raw_types, dict):
+        return None
+    types: Dict[str, Dict[str, object]] = {}
+    for name, entry in raw_types.items():
+        if not isinstance(entry, dict) or set(entry) != {"from", "to", "status_carrying"}:
+            return None
+        if not isinstance(entry["status_carrying"], bool):
+            return None
+        sets: Dict[str, ValueSet] = {}
+        for key in ("from", "to"):
+            values = entry[key]
+            if not isinstance(values, list) or not all(v is None or isinstance(v, str) for v in values):
+                return None
+            sets[key] = set(values)
+        types[name] = {"from": sets["from"], "to": sets["to"], "status_carrying": entry["status_carrying"]}
+    return {"types": types, "statuses": vocab["statuses"], "stages": vocab["stages"]}
+
+
+def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
+                       helper_schema: Optional[Schema]) -> List[Finding]:
+    """Pure core of check 9; used by the real check and by the logic self-tests.
+    None for a text or the schema means "absent" (the caller reports that) and
+    skips every comparison that needs it.
+      (c1) helper_schema vs reference: type sets, per-type from/to sets and
+           status_carrying, statuses and stages lists (ordered).
+      (c2) reference vs skill: statuses and stages lists (ordered).
+      (a)  every EVENT_MARKER anywhere in skill_text names a known type.
+      (b)  every known type has a marker inside the '## Event log' section.
+    Known types = the reference's types when the reference parsed, else the
+    helper's types, else none ((a) and (b) are skipped).
+
+    Validates:  none — internal, inputs read or built by the caller
+    Fails with: never raises; returns Findings
+    Invariants: pure; deterministic order (reference, skill vocab, markers, coverage)
+    """
+    findings: List[Finding] = []
+    ref_schema: Optional[Schema] = None
+    line_map: Dict[str, int] = {}
+    if ref_text is not None:
+        ref_schema, line_map, ref_findings = _parse_event_reference(ref_text)
+        findings.extend(ref_findings)
+
+    if ref_schema is not None and helper_schema is not None:
+        helper_types = helper_schema["types"]
+        ref_types = ref_schema["types"]
+        invalid = ref_schema["invalid"]
+        only_helper = sorted(set(helper_types) - set(ref_types))
+        only_ref = sorted(set(ref_types) - set(helper_types))
+        if only_helper or only_ref:
+            findings.append(("reference", line_map.get("table", 1),
+                             f"types differ: only in helper {_fmt_list(only_helper)}; "
+                             f"only in reference {_fmt_list(only_ref)}"))
+        for name in sorted(set(helper_types) & set(ref_types)):
+            if name in invalid:
+                continue
+            for field in ("from", "to"):
+                if helper_types[name][field] != ref_types[name][field]:
+                    findings.append(("reference", line_map.get(name, 1),
+                                     f"'{name}' {field} differs: helper {_fmt_values(helper_types[name][field])}, "
+                                     f"reference {_fmt_values(ref_types[name][field])}"))
+            if helper_types[name]["status_carrying"] != ref_types[name]["status_carrying"]:
+                yes_no = {True: "yes", False: "no"}
+                findings.append(("reference", line_map.get(name, 1),
+                                 f"'{name}' status_carrying differs: "
+                                 f"helper {yes_no[helper_types[name]['status_carrying']]}, "
+                                 f"reference {yes_no[ref_types[name]['status_carrying']]}"))
+        for key in ("statuses", "stages"):
+            if helper_schema[key] != ref_schema[key]:
+                findings.append(("reference", line_map.get(key, 1),
+                                 f"{key} differ: helper {_fmt_list(helper_schema[key])}, "
+                                 f"reference {_fmt_list(ref_schema[key])}"))
+
+    if skill_text is not None:
+        statuses, status_line, stages, stage_line = _skill_vocab(skill_text)
+        for key, found, line in (("statuses", statuses, status_line), ("stages", stages, stage_line)):
+            if found is None:
+                if key == "statuses":
+                    message = f"status list not found on the '{EVENT_STATUS_ANCHOR}' line"
+                else:
+                    message = "stage list not found (no '\"stage\": \"...\"' line)"
+                findings.append(("skill", 1, message))
+            elif ref_schema is not None and found != ref_schema[key]:
+                findings.append(("skill", line,
+                                 f"{key} differ: skill {_fmt_list(found)}, reference {_fmt_list(ref_schema[key])}"))
+
+    known: Optional[Set[str]] = None
+    if ref_schema is not None:
+        known = set(ref_schema["types"])
+    elif helper_schema is not None:
+        known = set(helper_schema["types"])
+
+    if skill_text is not None:
+        if known is not None:
+            for n, line in enumerate(skill_text.split("\n"), start=1):
+                for m in EVENT_MARKER.finditer(line):
+                    if m.group(1).strip() not in known:
+                        findings.append(("skill", n, f"marker 'event: {m.group(1).strip()}' names an unknown type"))
+        section = _section(skill_text, EVENT_SECTION)
+        if section is None:
+            findings.append(("skill", 1, f"no '{EVENT_SECTION}' section"))
+        elif known is not None:
+            marked = {m.group(1).strip() for m in EVENT_MARKER.finditer(section[1])}
+            for name in sorted(known - marked):
+                findings.append(("skill", section[0],
+                                 f"type '{name}' has no 'event: {name}' marker in '{EVENT_SECTION}'"))
+    return findings
+
+
+def _run_helper(helper: Path, args: List[str], stdin: str, cwd: Path) -> Tuple[int, str, str]:
+    """Run `sys.executable -I -B <helper> <args>` with `stdin` (UTF-8) in `cwd`,
+    timeout EVENT_HELPER_TIMEOUT_S. Returns (exit code, stdout, stderr).
+    A timeout returns (-1, "", "timeout").
+
+    Validates:  none — internal, helper existence checked by the caller
+    Fails with: never raises (OSError from Popen → (-1, "", str(error)))
+    Invariants: never imports the helper; writes nothing outside `cwd`
+    """
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(helper), *args],
+            input=stdin.encode("utf-8"), capture_output=True, cwd=str(cwd),
+            timeout=EVENT_HELPER_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return -1, "", "timeout"
+    except OSError as error:
+        return -1, "", str(error)
+    return (done.returncode,
+            done.stdout.decode("utf-8", errors="replace"),
+            done.stderr.decode("utf-8", errors="replace"))
+
+
+def _helper_schema(helper: Path, tmp: Path) -> Tuple[Optional[Schema], Optional[str]]:
+    """Run `<helper> schema` and convert it. Returns (schema, None) on success,
+    (None, reason) otherwise; reason is 'exit <n>: <first stderr line>',
+    'invalid JSON' or 'unexpected shape'.
+
+    Validates:  none — internal
+    Fails with: never raises
+    Invariants: writes nothing outside `tmp`
+    """
+    code, out, err = _run_helper(helper, ["schema"], "", tmp)
+    if code != 0:
+        return None, f"exit {code}: {_first_line(err)}"
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None, "invalid JSON"
+    schema = _schema_from_helper_json(data)
+    if schema is None:
+        return None, "unexpected shape"
+    return schema, None
+
+
+def _selftest_compare(tmp: Path) -> List[str]:
+    """Logic self-tests: for the synthetic baseline and each mutant of
+    EVENT_SELFTEST_MUTANTS, write the skill and reference texts to
+    `tmp/<id>/SKILL.md` and `tmp/<id>/event-log.md`, read them back, and run
+    _event_log_compare on them with the (mutant) schema. Returns one failure
+    text per failed self-test ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none — internal
+    Fails with: never raises (an exception inside a case becomes a failure text)
+    Invariants: writes only under `tmp` (a TemporaryDirectory owned by the caller)
+    """
+    beta_line = "- `event: beta` — when a stage ends.\n"
+
+    def build(case_id: str) -> Tuple[str, str, Schema]:
+        skill, ref = EVENT_SELFTEST_SKILL, EVENT_SELFTEST_REF
+        types = {t: {"from": set(v["from"]), "to": set(v["to"]), "status_carrying": v["status_carrying"]}
+                 for t, v in EVENT_SELFTEST_SCHEMA["types"].items()}
+        schema: Schema = {"types": types,
+                          "statuses": list(EVENT_SELFTEST_SCHEMA["statuses"]),
+                          "stages": list(EVENT_SELFTEST_SCHEMA["stages"])}
+        if case_id == "La-unknown-marker":
+            skill += "See `event: gamma`.\n"
+        elif case_id == "Lb-marker-outside-section":
+            skill = skill.replace(beta_line, "").replace("Unrelated text.\n", "Unrelated text.\n" + beta_line)
+        elif case_id == "Lc1-from-differs":
+            types["alpha"]["from"] = {"ready"}
+        elif case_id == "Lc2-extra-type":
+            types["gamma"] = {"from": {None}, "to": {"ready"}, "status_carrying": True}
+        elif case_id == "Lc3-status-carrying":
+            types["beta"]["status_carrying"] = True
+        elif case_id == "Lc4-skill-statuses":
+            skill = skill.replace("(`ready | done`)", "(`ready | done | split`)")
+        elif case_id == "Lc5-skill-stages":
+            skill = skill.replace('"stage": "build | ship"', '"stage": "build"')
+        elif case_id == "Lc6-helper-statuses":
+            schema["statuses"] = ["ready"]
+        elif case_id == "Ld-bad-token":
+            ref = ref.replace("| `alpha` | status, null |", "| `alpha` | status, nul |")
+        return skill, ref, schema
+
+    failures: List[str] = []
+    for case_id in ["L0-baseline"] + list(EVENT_SELFTEST_MUTANTS):
+        try:
+            skill, ref, schema = build(case_id)
+            folder = tmp / case_id
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(skill, encoding="utf-8")
+            (folder / "event-log.md").write_text(ref, encoding="utf-8")
+            findings = _event_log_compare(
+                (folder / "SKILL.md").read_text(encoding="utf-8"),
+                (folder / "event-log.md").read_text(encoding="utf-8"),
+                schema,
+            )
+            messages = [message for _, _, message in findings]
+            if case_id == "L0-baseline":
+                if messages:
+                    failures.append(f"{case_id}: expected no finding, got '{messages[0]}'")
+                continue
+            description, expected = EVENT_SELFTEST_MUTANTS[case_id]
+            if not any(expected in message for message in messages):
+                failures.append(f"{case_id}: no finding contains '{expected}' ({description}); got {messages or 'none'}")
+        except Exception as error:  # a broken case must fail the self-test, not the lint
+            failures.append(f"{case_id}: {type(error).__name__}: {error}")
+    return failures
+
+
+def _selftest_helper(helper: Path) -> List[str]:
+    """Helper self-tests (SC-3, EC-1–EC-3): run the helper through subprocess in a
+    tempfile.TemporaryDirectory() for every case of the table below. Returns one
+    failure text per failed case ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none — internal, helper existence checked by the caller
+    Fails with: never raises (an exception inside a case becomes a failure text)
+    Invariants: every file it writes is under the temporary directory, which is
+                removed on return; the working tree is unchanged
+    """
+    tick = "20261212T170455Z-1"
+    failures: List[str] = []
+
+    def args_for(file: Path, item: str = "selftest-1", typ: str = "stage-start", frm: str = "-",
+                 to: str = "spec", ref: str = "-", with_tick: Optional[str] = tick) -> List[str]:
+        args = ["append", "--file", str(file), "--item", item, "--type", typ,
+                "--from", frm, "--to", to, "--ref", ref]
+        if with_tick is not None:
+            args += ["--tick", with_tick]
+        return args
+
+    def mismatch(code: int, err: str, want_code: int, reason: Optional[str] = None) -> Optional[str]:
+        if code != want_code:
+            return f"exit {code}, expected {want_code}; stderr: {_first_line(err)}"
+        if reason is not None and reason not in err:
+            return f"stderr lacks '{reason}'; stderr: {_first_line(err)}"
+        return None
+
+    def parse_lines(raw: bytes) -> Optional[List[Dict[str, object]]]:
+        """Parse a file of complete JSON lines into dicts with exactly EVENT_KEYS; None if not."""
+        text = raw.decode("utf-8", errors="replace")
+        if not text.endswith("\n"):
+            return None
+        out: List[Dict[str, object]] = []
+        for line in text[:-1].split("\n"):
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                return None
+            if not isinstance(obj, dict) or tuple(obj) != EVENT_KEYS:
+                return None
+            out.append(obj)
+        return out
+
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        log = root / "events.jsonl"
+
+        def h1() -> Optional[str]:
+            summary = 'spec started `x` "q" $HOME'
+            code, out, err = _run_helper(helper, args_for(log), summary + "\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            if out:
+                return f"stdout not empty: {out!r}"
+            rows = parse_lines(log.read_bytes()) if log.exists() else None
+            if rows is None or len(rows) != 1:
+                return "log does not hold exactly one complete line with the 8 keys"
+            row = rows[0]
+            if not isinstance(row["ts"], str) or not EVENT_TS.fullmatch(row["ts"]):
+                return f"bad ts {row['ts']!r}"
+            expected = {"item": "selftest-1", "type": "stage-start", "from": None, "to": "spec",
+                        "ref": None, "summary": summary, "tick": tick}
+            for key, value in expected.items():
+                if row[key] != value:
+                    return f"{key} is {row[key]!r}, expected {value!r}"
+            return None
+
+        def h2() -> Optional[str]:
+            code, _, err = _run_helper(
+                helper, args_for(log, typ="pr-open", frm="in-progress", to="in-review",
+                                 ref="https://example.invalid/pr/1"), "pull request opened\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(log.read_bytes())
+            return None if rows is not None and len(rows) == 2 else "log does not hold exactly 2 complete lines"
+
+        def rejection(overrides: Dict[str, str], stdin: str, reason: str):
+            def case() -> Optional[str]:
+                before = log.read_bytes()
+                code, _, err = _run_helper(helper, args_for(log, **overrides), stdin, root)
+                problem = mismatch(code, err, 3, reason)
+                if problem:
+                    return problem
+                return None if log.read_bytes() == before else "the log changed"
+            return case
+
+        def h9b() -> Optional[str]:
+            target = root / "max.jsonl"
+            code, _, err = _run_helper(helper, args_for(target), "x" * 200 + "\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(target.read_bytes())
+            if rows is None or len(rows) != 1 or len(str(rows[0]["summary"])) != 200:
+                return "log does not hold one line with a 200-character summary"
+            return None
+
+        def h12() -> Optional[str]:
+            target = root / "missing" / "events.jsonl"
+            code, _, err = _run_helper(helper, args_for(target), "x\n", root)
+            problem = mismatch(code, err, 4, None)
+            if problem:
+                return problem
+            if not err.startswith("io error: "):
+                return f"stderr does not start with 'io error: ': {_first_line(err)}"
+            return "the missing directory was created" if (root / "missing").exists() else None
+
+        def h13() -> Optional[str]:
+            target = root / "cut.jsonl"
+            prefix = b'{"ts": "2026'
+            target.write_bytes(prefix)
+            code, _, err = _run_helper(helper, args_for(target), "after a cut\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            content = target.read_bytes()
+            if not content.startswith(prefix + b"\n"):
+                return "the cut line was not terminated with a newline"
+            rows = parse_lines(content[len(prefix) + 1:])
+            return None if rows is not None and len(rows) == 1 else "the new line is not one complete JSON line"
+
+        def h14() -> Optional[str]:
+            code, _, err = _run_helper(helper, args_for(root / "usage.jsonl", with_tick=None), "x\n", root)
+            return mismatch(code, err, 2)
+
+        def h15() -> Optional[str]:
+            code, out, err = _run_helper(helper, ["schema"], "", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            try:
+                data = json.loads(out)
+            except ValueError:
+                return "stdout is not JSON"
+            ok = isinstance(data, dict) and set(data) == {"stages", "statuses", "types"}
+            return None if ok else "schema keys are not exactly stages, statuses, types"
+
+        control = "rejected: summary has a control character"
+        cases = [
+            ("H1-valid", h1),
+            ("H2-second-valid", h2),
+            ("H3-both-null", rejection({"typ": "transition", "frm": "-", "to": "-"}, "x\n",
+                                       "rejected: both from and to are null")),
+            ("H4-unknown-type", rejection({"typ": "bogus"}, "x\n", "rejected: unknown type bogus")),
+            ("H5-from", rejection({"typ": "gate-pass", "frm": "spec", "to": "-"}, "x\n",
+                                  "rejected: from spec not allowed for gate-pass")),
+            ("H6-to", rejection({"typ": "pr-open", "frm": "in-progress", "to": "done"}, "x\n",
+                                "rejected: to done not allowed for pr-open")),
+            ("H7-empty", rejection({}, "\n", "rejected: empty summary")),
+            ("H8-tab", rejection({}, "a\tb\n", control)),
+            ("H8b-newline", rejection({}, "line one\nline two\n", control)),
+            ("H9-long", rejection({}, "x" * 201 + "\n", "rejected: summary longer than 200")),
+            ("H9b-max", h9b),
+            ("H10-item", rejection({"item": "a/b"}, "x\n", "rejected: bad item a/b")),
+            ("H11-tick", rejection({"with_tick": "2026"}, "x\n", "rejected: bad tick 2026")),
+            ("H12-missing-dir", h12),
+            ("H13-repair", h13),
+            ("H14-usage", h14),
+            ("H15-schema", h15),
+        ]
+        for case_id, case in cases:
+            try:
+                detail = case()
+            except Exception as error:  # a broken case must fail the self-test, not the lint
+                detail = f"{type(error).__name__}: {error}"
+            if detail:
+                failures.append(f"{case_id}: {detail}")
+    return failures
+
+
+def check_event_log_contract(root: Path) -> None:
+    """Check 9 — event-log contract: helper `schema` = reference table and
+    vocabularies = the agentic-backlog skill's status and stage lists; every
+    `event: <type>` marker in the skill names a known type; every type has a
+    marker in the skill's '## Event log' section; inline logic self-tests and
+    helper self-tests pass.
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed EVENT_PREFIX
+    Invariants: additive — reads files under root, writes only inside a
+                TemporaryDirectory, never imports the helper, appends to
+                `problems` only, never alters the behaviour of checks 1–8
+    """
+    paths = {
+        "skill": root / EVENT_SKILL,
+        "reference": root / EVENT_REF,
+        "helper": root / EVENT_HELPER,
+        "lint": root / "scripts" / "lint_plugin.py",
+    }
+
+    def read(path: Path) -> Optional[str]:
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    skill_text = read(paths["skill"])
+    ref_text = read(paths["reference"])
+    if skill_text is None:
+        report(paths["skill"], 1, EVENT_PREFIX + "file does not exist", root)
+    if ref_text is None:
+        report(paths["reference"], 1, EVENT_PREFIX + f"{EVENT_REF} does not exist", root)
+    helper_exists = paths["helper"].is_file()
+    if not helper_exists:
+        report(paths["helper"], 1, EVENT_PREFIX + f"{EVENT_HELPER} does not exist", root)
+
+    helper_schema: Optional[Schema] = None
+    self_tests: List[str] = []
+    if helper_exists:
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                helper_schema, reason = _helper_schema(paths["helper"], Path(tmp))
+            if reason is not None:
+                report(paths["helper"], 1, EVENT_PREFIX + f"'schema' failed: {reason}", root)
+        except OSError as error:
+            self_tests.append(f"temporary directory unavailable: {error}")
+        self_tests.extend(_selftest_helper(paths["helper"]))
+
+    for key, line, message in _event_log_compare(skill_text, ref_text, helper_schema):
+        report(paths[key], line, EVENT_PREFIX + message, root)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            self_tests.extend(_selftest_compare(Path(tmp)))
+    except OSError as error:
+        self_tests.append(f"temporary directory unavailable: {error}")
+    for failure in self_tests:
+        report(paths["lint"], 1, EVENT_PREFIX + f"self-test {failure}", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -426,6 +1166,7 @@ def main() -> int:
     check_result_contract(root)
     check_inline_contract(root)
     check_docs_sweep_contract(root)
+    check_event_log_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

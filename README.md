@@ -769,6 +769,8 @@ Every tick ends with an `## Agentic Backlog Tick Result` block. Fields:
 - Backlog counts per status
 - `Consecutive blocked`, `Next wakeup`, `Stop reason`
 
+**Event log.** Every item-level change is appended to `.agentic-backlog/events.jsonl`, one JSON object per line with the fields `ts, item, type, from, to, ref, summary, tick` and one of 12 types, so dashboards can read the loop's history. The log is advisory: `state.json` stays authoritative. The only writer is `scripts/agentic_events.py`, which rejects malformed events (for example a transition from `null` to `null`). The schema is in [`references/event-log.md`](references/event-log.md). Each tick has an id (`tick` in `state.json`, `YYYYMMDDTHHMMSSZ-<pid>`) that every event of the tick carries. A logging failure never fails, blocks or retries a unit: it is noted in the item's report and shows as `event log` in `Fallbacks used`.
+
 **Responsibilities:**
 
 - One unit of work per tick; never waits for human input
@@ -840,6 +842,7 @@ Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `rou
 
 - A git repository with a resolvable default branch and a **clean working tree** (ignoring `.agentic-backlog/`). The only dirty tree it accepts is its own dead stage's output, on that stage's branch.
 - Optional: `flock` (util-linux) for cross-session locks; without it, commands run unlocked and the report says so.
+- Optional: `python3` ≥ 3.8 (standard library only) for the [event log](references/event-log.md). Without it no event is written, and each tick reports `event log` under `Fallbacks used`.
 - **One machine per repository.** Any number of sessions on that machine are safe (only one owns a unit at a time), but the loop's in-flight state is local, so two machines must not consume the same backlog.
 - A remote and an **authenticated `gh`** to push, open PRs and merge. Without them, commits still happen on local branches and units stop at `in-review`. With the GitHub source, an unauthenticated `gh` ends the tick with `ERROR`.
 - **CI on pull requests** — it is the final gate and the condition for `--auto-merge`.
@@ -1142,9 +1145,9 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 | `--item <id>` | all items | Full detail of one backlog item (state, triage, report, branch, PR, CI, artifacts) |
 | `--out <file>` | none | Also write the report to a file (the only write it ever does) |
 
-**Report sections:** Summary · **Needs human attention** (blocked items with the exact unblock action, needs-input questions, PRs awaiting review or with red CI, Open Questions for the Requester, `self-decided` decisions to review, inconsistencies) · Backlog table · ODD maps (delivered/in-progress/pending, next eligible outcome, refine pending) · SDD specs · Recommended next actions.
+**Report sections:** Summary · **Needs human attention** (blocked items with the exact unblock action, needs-input questions, PRs awaiting review or with red CI, Open Questions for the Requester, `self-decided` decisions to review, inconsistencies) · Backlog table · ODD maps (delivered/in-progress/pending, next eligible outcome, refine pending) · SDD specs · Recommended next actions · Recent activity (the last 10 events of the loop's event log).
 
-**Inconsistency checks:** state vs PR (e.g. `in-review` but merged), orphan `agent/*` branches, outcomes `in-progress` with nobody working on them or `delivered` without a Delivery Record, dependencies on dropped outcomes, maps with no eligible outcome, circuit breaker close to tripping, dirty tree or default branch behind its remote (the loop's preconditions would fail), more than one `agent:*` label on an issue.
+**Inconsistency checks:** state vs PR (e.g. `in-review` but merged), orphan `agent/*` branches, outcomes `in-progress` with nobody working on them or `delivered` without a Delivery Record, dependencies on dropped outcomes, maps with no eligible outcome, circuit breaker close to tripping, dirty tree or default branch behind its remote (the loop's preconditions would fail), more than one `agent:*` label on an issue, and an item whose latest status-carrying event in the event log disagrees with its state (file source).
 
 **Responsibilities:**
 
@@ -1159,7 +1162,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 The plugin is tested like any other project: with a deterministic lint and an eval suite run against real Claude sessions.
 
-- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows).
+- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows), and the event-log contract (the helper's `schema`, `references/event-log.md` and the agentic-backlog skill's status and stage lists agree; every `event:` marker names a known type and every type has one in the skill's `## Event log` section; the helper's validation is self-tested on every run).
 - **Evals:** `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold`. Cases live in [`evals/`](evals/) and use the [plugin eval format](https://code.claude.com/docs/en/plugin-evals). A case can build a fixture repository with a scaffold script and grade the result deterministically (regex, tool used). Smoke cases cost a few tens of cents each.
 
 The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
@@ -1207,11 +1210,13 @@ claude-sdd-tools/
 ├── references/
 │   ├── defensive-programming.md  # Shared defensive programming baseline
 │   ├── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent and docs-agent
+│   ├── event-log.md           # Event-log schema (agentic-backlog writes, workflow-status reads)
 │   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
 ├── templates/
 │   ├── backlog.md             # Example backlog file
 │   └── agentic-backlog.yaml   # Example project config for the backlog loop
 ├── scripts/
+│   ├── agentic_events.py      # Event-log writer and validator used by agentic-backlog
 │   └── lint_plugin.py         # Deterministic plugin lint
 ├── evals/                     # Plugin eval suite (claude plugin eval)
 ├── agentic-backlog.yaml       # This repo's own backlog-loop config

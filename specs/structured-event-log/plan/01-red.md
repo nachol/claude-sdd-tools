@@ -461,14 +461,16 @@ flags: i
 A table row shows the latest event: its type (gate-fail) and its summary.
 ```
 
+(Strengthened after the red run — escalation E-1: the unmodified skill already reads `events.jsonl` unprompted and reports the mismatch in its own words, so the grader keys on the fixed message.)
+
 `graders/log-state-disagreement.md`:
 ```markdown
 ---
 type: regex
-pattern: '(?:^|\n)(?=[^\n]*search-index)(?=[^\n]*(?:events?[ \t-]log|events\.jsonl))(?=[^\n]*\bdone\b)[^\n]*'
+pattern: '(?:^|\n)(?=[^\n]*search-index)(?=[^\n]*event log and state disagree)(?=[^\n]*log says[ \t]*`?done`?)(?=[^\n]*state says[ \t]*`?in-review`?)[^\n]*'
 flags: i
 ---
-One line names search-index, cites the event log and says done (the log/state disagreement).
+One line carries the fixed disagreement message for search-index: "event log and state disagree", the log says done, the state says in-review.
 ```
 
 Defensive contract: n/a — eval fixture and graders; they expose no symbol.
