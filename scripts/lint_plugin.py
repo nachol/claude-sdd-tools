@@ -19,6 +19,9 @@ Checks, with the standard library only:
      governing artifact, request the contract sweep and handle code-side rows (O-02).
   9. Event-log contract: the helper's schema, references/event-log.md and the
      agentic-backlog skill agree; event markers; helper self-tests.
+  10. Test-summary contract: test_summary is documented in the skill, the template and
+      README; the skill carries the helper's fixed strings and the SC-4 anchors;
+      helper self-tests.
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -1158,6 +1161,281 @@ def check_event_log_contract(root: Path) -> None:
         report(paths["lint"], 1, EVENT_PREFIX + f"self-test {failure}", root)
 
 
+# --- Test-summary contract (spec: specs/test-summary-gate/spec.md) ---
+
+TS_PREFIX = "test-summary contract: "
+TS_HELPER = "scripts/agentic_test_summary.py"
+TS_SKILL = "skills/agentic-backlog/SKILL.md"
+TS_KEY = "test_summary"
+# Files that must mention TS_KEY (raw substring), in report order.
+TS_KEY_FILES: Tuple[str, ...] = (
+    "skills/agentic-backlog/SKILL.md",
+    "templates/agentic-backlog.yaml",
+    "README.md",
+)
+# The one list of fixed strings (spec §3.3, §8.1). Templates with placeholders,
+# required verbatim in TS_SKILL; the self-tests fill them with concrete values.
+TEST_SUMMARY_REASONS: Tuple[str, ...] = (
+    "test summary: exit status <n>",
+    "test summary: no match",
+    "test summary: bad count <group>=<value>",
+    "test summary: <F> failed",
+    "test summary: nothing ran",
+    "test summary: <P> passed, 0 failed, <S> skipped (<k> matches)",
+    "test summary: pattern ok",
+    "config: invalid commands.test_summary (",
+)
+(TS_R_EXIT, TS_R_NOMATCH, TS_R_BADCOUNT, TS_R_FAILED,
+ TS_R_NOTHING, TS_R_PASS, TS_R_OK, TS_R_CONFIG) = range(8)
+# SC-4 anchors (spec §8.1), required verbatim in TS_SKILL, in report order.
+TS_ANCHORS: Tuple[str, ...] = (
+    'agentic_test_summary.py" validate',
+    "skips `commands.test_summary`",
+    ".agentic-backlog/gate/<item>-test.log",
+    "infra first, then the exit status, then the summary",
+    "helper failure is `infra`",
+    "summary FAIL is `code-test`",
+)
+TS_VALUE_MAX = 40          # rule c: repr(captured)[:40] (plan assumption A-1)
+TS_P = r"(?P<passed>[0-9]+) passed, (?P<failed>[0-9]+) failed"
+TS_PS = TS_P + r"(?:, (?P<skipped>[0-9]+) skipped)?"
+# Pattern with a backtick, an escaped dollar, an escaped backslash and the $ anchor.
+TS_SPECIAL = "^`(?P<passed>[0-9]+)` passed, (?P<failed>[0-9]+) failed \\$HOME\\\\$"
+# One log line: `7` passed, 0 failed $HOME\   (it ends with one backslash)
+TS_SPECIAL_LOG = b"`7` passed, 0 failed $HOME\\\n"
+
+# One helper self-test case:
+#   (id, helper args — the token "{log}" is replaced by str(<tmp>/<id>.log),
+#    stdin text (the pattern, as the loop's heredoc delivers it),
+#    log bytes written to <tmp>/<id>.log before the run (None: no file),
+#    expected exit code,
+#    expected stdout,
+#    stdout mode: "exact" (stdout == expected) | "prefix" (stdout starts with
+#                 expected, ends with ")\n" and contains exactly one "\n"),
+#    stderr rule: "" (stderr must be empty) | a prefix stderr must start with)
+TsCase = Tuple[str, Tuple[str, ...], str, Optional[bytes], int, str, str, str]
+
+
+def _ts_fill(template: str, values: Dict[str, str]) -> str:
+    """Replace each placeholder key of `values` (e.g. "<n>") in `template`.
+
+    Validates:  none — internal, templates and values are module constants
+    Fails with: never fails
+    Invariants: pure
+    """
+    for key, value in values.items():
+        template = template.replace(key, value)
+    return template
+
+
+def _ts_config(reason: str) -> str:
+    """The exact config-error stdout line without its newline:
+    TEST_SUMMARY_REASONS[TS_R_CONFIG] + reason + ")".
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    return TEST_SUMMARY_REASONS[TS_R_CONFIG] + reason + ")"
+
+
+def _ts_cases() -> List[TsCase]:
+    """The helper self-test table below, with every expected stdout built from
+    TEST_SUMMARY_REASONS through _ts_fill/_ts_config (never a second copy of a
+    fixed string).
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; ids are unique; order as in the table
+    """
+    reasons = TEST_SUMMARY_REASONS
+    check = ("check", "--log", "{log}", "--exit-code", "0")
+
+    def bad(group: str, value: str) -> str:
+        return _ts_fill(reasons[TS_R_BADCOUNT], {"<group>": group, "<value>": value}) + "\n"
+
+    def passed(p: str, s: str, k: str) -> str:
+        return _ts_fill(reasons[TS_R_PASS], {"<P>": p, "<S>": s, "<k>": k}) + "\n"
+
+    def failed(f: str) -> str:
+        return _ts_fill(reasons[TS_R_FAILED], {"<F>": f}) + "\n"
+
+    def cfg(reason: str) -> str:
+        return _ts_config(reason) + "\n"
+
+    def clip(text: str) -> str:
+        return repr(text)[:TS_VALUE_MAX]
+
+    return [
+        ("V-ok", ("validate",), TS_PS + "\n", None, 0, reasons[TS_R_OK] + "\n", "exact", ""),
+        ("V-empty", ("validate",), "\n", None, 3, cfg("empty pattern"), "exact", ""),
+        ("V-newline", ("validate",),
+         "(?P<passed>[0-9]+) passed,\n(?P<failed>[0-9]+) failed\n", None, 3,
+         cfg("contains a newline"), "exact", ""),
+        ("V-strip-one", ("validate",), TS_P + "\n\n", None, 3,
+         cfg("contains a newline"), "exact", ""),
+        ("V-compile", ("validate",),
+         "(?P<passed>[0-9]+ passed, (?P<failed>[0-9]+) failed\n", None, 3,
+         reasons[TS_R_CONFIG] + "does not compile: ", "prefix", ""),
+        ("V-compile-overflow", ("validate",),
+         "a{4294967296}(?P<passed>[0-9]+) passed, (?P<failed>[0-9]+) failed\n", None, 3,
+         reasons[TS_R_CONFIG] + "does not compile: ", "prefix", ""),
+        ("V-no-passed", ("validate",), "(?P<failed>[0-9]+) failed\n", None, 3,
+         cfg("missing group passed"), "exact", ""),
+        ("V-no-failed", ("validate",), "(?P<passed>[0-9]+) passed\n", None, 3,
+         cfg("missing group failed"), "exact", ""),
+        ("C-config-first", check, "\n", None, 3, cfg("empty pattern"), "exact", ""),
+        ("C-io", check, TS_P + "\n", None, 4, "", "exact", "io error: "),
+        ("C-usage", ("check", "--log", "{log}", "--exit-code", "abc"), TS_P + "\n", b"",
+         2, "", "exact", "usage: "),
+        ("R-a-exit", ("check", "--log", "{log}", "--exit-code", "1"), TS_P + "\n",
+         b"5 passed, 0 failed\n", 1,
+         _ts_fill(reasons[TS_R_EXIT], {"<n>": "1"}) + "\n", "exact", ""),
+        ("R-b-nomatch", check, TS_P + "\n", b"All 12 tests passed\n", 1,
+         reasons[TS_R_NOMATCH] + "\n", "exact", ""),
+        ("R-c-nondigit", check,
+         "(?P<passed>[0-9]+) passed, (?P<failed>[^ ]+) failed\n",
+         b"3 passed, x failed\n", 1, bad("failed", clip("x")), "exact", ""),
+        ("R-c-none", check,
+         "(?P<passed>[0-9]+) passed(?:, (?P<failed>[0-9]+) failed)?\n",
+         b"3 passed\n", 1, bad("failed", "None"), "exact", ""),
+        ("R-c-long", check, "(?P<passed>[0-9]+) passed, (?P<failed>[^;]+) failed\n",
+         b"1 passed, " + b"a" * 45 + b"\nb failed\n", 1,
+         bad("failed", clip("a" * 45 + "\nb")), "exact", ""),
+        ("R-c-huge", check, TS_P + "\n", b"1" * 5000 + b" passed, 0 failed\n", 1,
+         bad("passed", clip("1" * 5000)), "exact", ""),
+        ("R-c-skipped", check,
+         "(?P<passed>[0-9]+) passed, (?P<failed>[0-9]+) failed, (?P<skipped>[^ ]+) skipped\n",
+         b"3 passed, 0 failed, x skipped\n", 1, bad("skipped", clip("x")), "exact", ""),
+        ("R-d-failed", check, TS_P + "\n", b"5 passed, 2 failed\n", 1,
+         failed("2"), "exact", ""),
+        ("R-d-sum-last-clean", check, TS_P + "\n",
+         b"3 passed, 2 failed\n4 passed, 0 failed\n", 1, failed("2"), "exact", ""),
+        ("R-d-sum-all", check, TS_P + "\n",
+         b"1 passed, 2 failed\n1 passed, 3 failed\n", 1, failed("5"), "exact", ""),
+        ("R-e-nothing", check, TS_P + "\n", b"0 passed, 0 failed\n", 1,
+         reasons[TS_R_NOTHING] + "\n", "exact", ""),
+        ("R-f-pass-skipped", check, TS_PS + "\n",
+         b"5 passed, 0 failed, 1 skipped\n3 passed, 0 failed\n", 0,
+         passed("8", "1", "2"), "exact", ""),
+        ("R-f-no-skipped-group", check, TS_P + "\n", b"4 passed, 0 failed\n", 0,
+         passed("4", "0", "1"), "exact", ""),
+        ("N-ansi-crlf-utf8", check,
+         "^(?P<passed>[0-9]+) passed, (?P<failed>[0-9]+) failed$\n",
+         b"\xff\xfe noise\r\n\x1b[32m6 passed, 0 failed\x1b[0m\r\n", 0,
+         passed("6", "0", "1"), "exact", ""),
+        ("N-special-chars", check, TS_SPECIAL + "\n", TS_SPECIAL_LOG, 0,
+         passed("7", "0", "1"), "exact", ""),
+    ]
+
+
+def _ts_compare(helper: Path, case: TsCase, tmp: Path) -> Optional[str]:
+    """Run one self-test case and return the first mismatch as text, or None.
+
+    Validates:  none — internal
+    Fails with: never raises on a helper failure (a crash or timeout surfaces as
+                an exit-code mismatch)
+    Invariants: writes only <tmp>/<id>.log
+    """
+    case_id, args, stdin, log, code, out, mode, err_rule = case
+    log_path = tmp / f"{case_id}.log"
+    if log is not None:
+        log_path.write_bytes(log)
+    got_code, got_out, got_err = _run_helper(
+        helper, [a.replace("{log}", str(log_path)) for a in args], stdin, tmp)
+    if got_code != code:
+        return f"exit {got_code}, expected {code}; stdout: {_first_line(got_out)}"
+    if mode == "exact":
+        if got_out != out:
+            return f"stdout {got_out!r}, expected {out!r}"
+    elif not (got_out.startswith(out) and got_out.endswith(")\n") and got_out.count("\n") == 1):
+        return f"stdout {got_out!r}, expected one line starting {out!r} and ending ')'"
+    if not err_rule:
+        if got_err:
+            return f"stderr {_first_line(got_err)!r}, expected empty"
+    elif not got_err.startswith(err_rule):
+        return f"stderr {_first_line(got_err)!r}, expected prefix {err_rule!r}"
+    return None
+
+
+def _selftest_test_summary(helper: Path) -> List[str]:
+    """Run every _ts_cases() case through _run_helper (check 9's runner,
+    unchanged) inside one tempfile.TemporaryDirectory() T, then assert that T
+    holds exactly the log files this function wrote (the helper never writes).
+    Returns one failure text per failed case ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none — internal, helper existence checked by the caller
+    Fails with: never raises — an exception inside a case becomes
+                '<id>: exception <error>'; an OSError creating T becomes
+                'temporary directory unavailable: <error>'
+    Invariants: never imports the helper; every file it writes is under T,
+                which is removed on return; the working tree is unchanged
+    """
+    failures: List[str] = []
+    try:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            written: Set[str] = set()
+            for case in _ts_cases():
+                if case[3] is not None:
+                    written.add(f"{case[0]}.log")
+                try:
+                    detail = _ts_compare(helper, case, tmp)
+                except Exception as error:  # a self-test must never abort the lint
+                    detail = f"exception {error}"
+                if detail:
+                    failures.append(f"{case[0]}: {detail}")
+            unexpected = sorted({p.name for p in tmp.iterdir()} ^ written)
+            if unexpected:
+                failures.append(f"W-no-writes: unexpected files {unexpected}")
+    except OSError as error:
+        failures.append(f"temporary directory unavailable: {error}")
+    return failures
+
+
+def check_test_summary_contract(root: Path) -> None:
+    """Check 10 — test-summary contract: `test_summary` appears in the
+    agentic-backlog skill, the config template and README; the skill carries
+    every TEST_SUMMARY_REASONS template and every TS_ANCHORS anchor verbatim;
+    the helper exists and passes its self-tests.
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed TS_PREFIX
+    Invariants: additive — reads files under root, writes only inside a
+                TemporaryDirectory, never imports the helper, appends to
+                `problems` only, never alters the behaviour of checks 1–9
+    """
+    skill_text: Optional[str] = None
+    for rel in TS_KEY_FILES:
+        path = root / rel
+        try:
+            text: Optional[str] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = None
+        if text is None:
+            report(path, 1, TS_PREFIX + "file does not exist", root)
+            continue
+        if TS_KEY not in text:
+            report(path, 1, TS_PREFIX + f"no mention of '{TS_KEY}'", root)
+        if rel == TS_SKILL:
+            skill_text = text
+    skill_path = root / TS_SKILL
+    if skill_text is not None:
+        for template in TEST_SUMMARY_REASONS:
+            if template not in skill_text:
+                report(skill_path, 1, TS_PREFIX + f"missing fixed string '{template}'", root)
+        for anchor in TS_ANCHORS:
+            if anchor not in skill_text:
+                report(skill_path, 1, TS_PREFIX + f"missing anchor '{anchor}'", root)
+    helper = root / TS_HELPER
+    if not helper.is_file():
+        report(helper, 1, TS_PREFIX + f"{TS_HELPER} does not exist", root)
+        return
+    for failure in _selftest_test_summary(helper):
+        report(root / "scripts" / "lint_plugin.py", 1, TS_PREFIX + f"self-test {failure}", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -1167,6 +1445,7 @@ def main() -> int:
     check_inline_contract(root)
     check_docs_sweep_contract(root)
     check_event_log_contract(root)
+    check_test_summary_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

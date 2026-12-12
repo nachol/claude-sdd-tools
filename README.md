@@ -734,6 +734,7 @@ The unit is already committed locally (one commit per stage), so the gate always
 - a unit that changes `agentic-backlog.yaml` fails, because only humans change the loop's own gate;
 - gate commands that mask the exit status (`|| true`, `; true`, a trailing `&`) or narrow the test run (`-k`, `-t`, `--passWithNoTests`, a single test file; matched as whole tokens) **stop the loop** at tick start until the config is fixed, unless `commands.allow_narrowing: true` (every command runs under `bash -o pipefail`, so pipes are safe);
 - a run that executed zero tests fails;
+- with `commands.test_summary` set, a deterministic helper (`scripts/agentic_test_summary.py`) reads the captured test output: any failed count (summed over every summary line), output the pattern does not match, or zero tests fails, and a non-zero exit fails whatever the summary says. Known limitation: a runner that dies after printing earlier green summary lines and still exits 0 passes;
 - a deleted test file the spec or card does not call for fails;
 - changes to verifier configuration (test runner, lint, coverage, build or CI config) and weakened existing tests (fewer assertions, new skip/focus markers) are passed to `quality-gate-agent` as facts, and each must be justified by the spec or card or the gate fails
 4. **PR CI** — after the branch is pushed and the PR opened, CI is the final gate, serviced in later ticks
@@ -833,6 +834,7 @@ An optional, versioned file at the repository root. Change it with a normal PR; 
 | `infra.max_failures` | `3` | Environment failures per unit before it is blocked `infra` |
 | `locks.wait_s` | `1800` | How long a locked command waits for its lock (a timeout is `infra`) |
 | `commands.allow_narrowing` | `false` | Allow a deliberately narrowed test command (still reported every tick) |
+| `commands.test_summary` | unset | A Python `re` pattern (named groups `passed`, `failed`, optional `skipped`) read from the test output at gate step 2, for runners that exit 0 on failures: any failed count, unmatched output or zero tests fails, and a non-zero exit always fails. Validated at tick start; an invalid pattern stops the loop |
 | `inflight.stale_after_s` | `7200` | Owner on another host only: heartbeat age after which a stage counts as dead |
 | `ci.watch_timeout_s` | `540` | Bounded wait per `/goal` turn for CI or a human merge (max 570) |
 
@@ -843,6 +845,7 @@ Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `rou
 - A git repository with a resolvable default branch and a **clean working tree** (ignoring `.agentic-backlog/`). The only dirty tree it accepts is its own dead stage's output, on that stage's branch.
 - Optional: `flock` (util-linux) for cross-session locks; without it, commands run unlocked and the report says so.
 - Optional: `python3` ≥ 3.8 (standard library only) for the [event log](references/event-log.md). Without it no event is written, and each tick reports `event log` under `Fallbacks used`.
+- `python3` ≥ 3.8 is **required** when `commands.test_summary` is set: the gate's test-summary helper (`scripts/agentic_test_summary.py`) runs on it. Without it the tick stops when it validates the pattern.
 - **One machine per repository.** Any number of sessions on that machine are safe (only one owns a unit at a time), but the loop's in-flight state is local, so two machines must not consume the same backlog.
 - A remote and an **authenticated `gh`** to push, open PRs and merge. Without them, commits still happen on local branches and units stop at `in-review`. With the GitHub source, an unauthenticated `gh` ends the tick with `ERROR`.
 - **CI on pull requests** — it is the final gate and the condition for `--auto-merge`.
@@ -1162,7 +1165,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 The plugin is tested like any other project: with a deterministic lint and an eval suite run against real Claude sessions.
 
-- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows), and the event-log contract (the helper's `schema`, `references/event-log.md` and the agentic-backlog skill's status and stage lists agree; every `event:` marker names a known type and every type has one in the skill's `## Event log` section; the helper's validation is self-tested on every run).
+- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows), and the event-log contract (the helper's `schema`, `references/event-log.md` and the agentic-backlog skill's status and stage lists agree; every `event:` marker names a known type and every type has one in the skill's `## Event log` section; the helper's validation is self-tested on every run), and the test-summary contract (`test_summary` is documented in the agentic-backlog skill, the config template and this README; the skill carries every fixed reason string of the summary helper and the statements the gate relies on; the helper's rules are self-tested on every run).
 - **Evals:** `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold`. Cases live in [`evals/`](evals/) and use the [plugin eval format](https://code.claude.com/docs/en/plugin-evals). A case can build a fixture repository with a scaffold script and grade the result deterministically (regex, tool used). Smoke cases cost a few tens of cents each.
 
 The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
@@ -1217,6 +1220,7 @@ claude-sdd-tools/
 │   └── agentic-backlog.yaml   # Example project config for the backlog loop
 ├── scripts/
 │   ├── agentic_events.py      # Event-log writer and validator used by agentic-backlog
+│   ├── agentic_test_summary.py # Test-summary gate helper (validate / check) used by agentic-backlog
 │   └── lint_plugin.py         # Deterministic plugin lint
 ├── evals/                     # Plugin eval suite (claude plugin eval)
 ├── agentic-backlog.yaml       # This repo's own backlog-loop config

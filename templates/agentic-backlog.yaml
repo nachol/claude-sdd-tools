@@ -44,4 +44,14 @@ inflight:
 #   commands:
 #     allow_narrowing: true
 
+# Test runners that exit 0 even when tests fail: set a summary pattern, a Python `re` pattern
+# with named groups passed and failed (skipped optional). Gate step 2 then fails on any failed
+# count (summed over every summary line), on output the pattern does not match and on zero
+# tests; a non-zero exit always fails. The runner must print both counts on every run.
+# Keep the value single-quoted: a backslash is not an escape there, and '' is a literal '.
+# The loop copies the value by hand into a quoted heredoc; other YAML escapes are not
+# interpreted. An invalid pattern stops the loop at tick start. Example for cargo:
+#   commands:
+#     test_summary: 'test result: \w+\. (?P<passed>[0-9]+) passed; (?P<failed>[0-9]+) failed'
+
 # Reserved for later versions (ignored now): max_parallel, conflict_keys, gate_steps, routing
