@@ -1148,6 +1148,15 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 ---
 
+## Testing the Plugin
+
+The plugin is tested like any other project: with a deterministic lint and an eval suite run against real Claude sessions.
+
+- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, and the Result-block contract of agentic skills.
+- **Evals:** `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold`. Cases live in [`evals/`](evals/) and use the [plugin eval format](https://code.claude.com/docs/en/plugin-evals). A case can build a fixture repository with a scaffold script and grade the result deterministically (regex, tool used). Smoke cases cost a few tens of cents each.
+
+The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
+
 ## Plugin Structure
 
 ```
@@ -1193,6 +1202,12 @@ claude-sdd-tools/
 ├── templates/
 │   ├── backlog.md             # Example backlog file
 │   └── agentic-backlog.yaml   # Example project config for the backlog loop
+├── scripts/
+│   └── lint_plugin.py         # Deterministic plugin lint
+├── evals/                     # Plugin eval suite (claude plugin eval)
+├── agentic-backlog.yaml       # This repo's own backlog-loop config
+├── backlog.md                 # This repo's own backlog
+├── CLAUDE.md                  # Contributor notes (how to test)
 ├── LICENSE
 └── README.md
 ```
