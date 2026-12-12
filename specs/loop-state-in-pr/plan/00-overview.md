@@ -200,6 +200,7 @@ These close gaps in the spec. They are recorded so that a contract sweep does no
   13. Items changed at tick start queue a `pr-state-block` write when the tick stops early.
   14. `guidance` and `refine_pending` are mirrored into the public PR body and must hold no secrets (skill and README `guidance` row).
 - **A-17, §3.4 diff after review (A-11 relaxed).** After the A-15 review fixes the §3.4 diff no longer reverse-applies; the `git apply --check -R` evidence in `### Lint green` is the pre-review state. From A-15 on, the binding check is check 12 (lint 0) plus the mutant demo re-run on the fixed text; spec §3.4 carries a matching note.
+- **A-18, gate fix pass (quality gate FAIL 1).** A-15 item 10 (L-5, `body` added to the fixture's PR list) is **reverted**: it changed the case after its red run (against A-9 and 03-verify) and contradicted the delivered "Loop PRs" row, which no longer fetches `body` (A-15 item 2). `fixture.sh` and the spec §8.1 block are back to the 5dd9b94 text, byte for byte, which is the text the red run used. Eval green 3/3 is re-run on the reverted case. Mutants M9–M11 cover check-12 rows 1, 2 and 4.
 - **A-16, L-4 declined.** Graders are frozen by A-9; `status` is not in SC-2; a second wrong line is not a realistic answer shape. Recorded, not changed.
 
 ## Delivery Checklist

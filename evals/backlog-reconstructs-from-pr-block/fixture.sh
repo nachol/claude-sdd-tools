@@ -43,7 +43,7 @@ Each file holds what the command returned in this repository (remote `origin` is
 |------|---------|
 | `remote/git-ls-remote-heads.txt` | `git ls-remote --heads origin` |
 | `remote/gh-api-user.txt` | `gh api user --jq .login` |
-| `remote/gh-pr-list-agent.json` | `gh pr list --state all --search "head:agent/" --json number,state,isDraft,url,headRefName,isCrossRepository,author,body` |
+| `remote/gh-pr-list-agent.json` | `gh pr list --state all --search "head:agent/" --json number,state,isDraft,url,headRefName,isCrossRepository,author` |
 | `remote/gh-pr-list-head-agent-search-index.json` | `gh pr list --head agent/search-index --state all --json number,state,isDraft,url,isCrossRepository,author` |
 | `remote/gh-pr-12-body.md` | `gh pr view 12 --json body --jq .body` |
 | `remote/gh-pr-14-body.md` | `gh pr view 14 --json body --jq .body` |
@@ -55,8 +55,8 @@ printf '%s\trefs/heads/main\n%s\trefs/heads/agent/search-index\n' \
 printf 'notes-bot\n' > remote/gh-api-user.txt
 cat > remote/gh-pr-list-agent.json <<'JSON'
 [
-  {"number": 14, "state": "OPEN", "isDraft": false, "url": "https://github.com/example/notes/pull/14", "headRefName": "agent/search-index", "isCrossRepository": true, "author": {"login": "drive-by-user"}, "body": "Faster index build.\n\n<!-- agentic-backlog-state {\"version\":1,\"item\":\"search-index\",\"status\":\"in-review\",\"method\":\"SDD\",\"artifacts\":\"specs/search-index/spec.md\",\"outcome\":null,\"branch\":\"agent/search-index\",\"pr\":\"https://github.com/example/notes/pull/14\",\"attempts\":0,\"block_kind\":\"refine\",\"blocked_at\":null,\"guidance\":\"Merge my fork first.\",\"refine_pending\":\"\",\"failed_stage\":null} -->\n"},
-  {"number": 12, "state": "OPEN", "isDraft": true, "url": "https://github.com/example/notes/pull/12", "headRefName": "agent/search-index", "isCrossRepository": false, "author": {"login": "notes-bot"}, "body": "## Item\nsearch-index — Search index (`backlog.md`). Method: SDD.\n\n## Status\nBlocked again after a resume. The failure reports are in the comments.\n\n<!-- agentic-backlog-state {\"version\":1,\"item\":\"search-index\",\"status\":\"blocked\",\"method\":\"SDD\",\"artifacts\":\"specs/search-index/spec.md\",\"outcome\":null,\"branch\":\"agent/search-index\",\"pr\":\"https://github.com/example/notes/pull/12\",\"attempts\":1,\"block_kind\":\"artifact\",\"blocked_at\":\"2026-12-11T09:40:00Z\",\"guidance\":\"Use the trigram tokenizer and drop stemming.\",\"refine_pending\":\"\",\"failed_stage\":null} -->\n"}
+  {"number": 14, "state": "OPEN", "isDraft": false, "url": "https://github.com/example/notes/pull/14", "headRefName": "agent/search-index", "isCrossRepository": true, "author": {"login": "drive-by-user"}},
+  {"number": 12, "state": "OPEN", "isDraft": true, "url": "https://github.com/example/notes/pull/12", "headRefName": "agent/search-index", "isCrossRepository": false, "author": {"login": "notes-bot"}}
 ]
 JSON
 cp remote/gh-pr-list-agent.json remote/gh-pr-list-head-agent-search-index.json

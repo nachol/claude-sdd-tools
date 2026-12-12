@@ -209,6 +209,16 @@ sha256 of the lint at this point (re-run this step if it changes before Step 3.2
 91ad51625a5c1f0551f3e9dd379c22d5ae9f8a936e0c68b6d93e0ab32c0e32e9  scripts/lint_plugin.py
 ```
 
+#### Gate fix pass: mutants M9–M11 (check-12 rows 1, 2, 4)
+
+Each on a temporary copy of the tracked tree with the current lint (sha256 `91ad5162…`). Each prints exactly one `loop-state contract:` line; other checks that depend on the removed text also report, as expected.
+
+| Mutant | Mutation | Check-12 line | Other lines |
+|---|---|---|---|
+| M9 (row 1) | delete `skills/workflow-status/SKILL.md` | `skills/workflow-status/SKILL.md:1: loop-state contract: file does not exist` | check 11: no `Plugin version` line; missing mismatch message (3 problems) |
+| M10 (row 2) | rename `### GitHub source` to `### GitHub-hosted source` | `skills/agentic-backlog/SKILL.md:1: loop-state contract: no '### GitHub source' section` | check 6: broken anchor `#github-source` at lines 28 and 109 (3 problems) |
+| M11 (row 4) | delete the example line 112 (marker kept in prose) | `skills/agentic-backlog/SKILL.md:78: loop-state contract: '### File source' section has no state block example line containing '<!-- agentic-backlog-state {"'` | none (1 problem) |
+
 ### Eval green — backlog-reconstructs-from-pr-block
 
 - **Command:** `claude plugin eval . --case backlog-reconstructs-from-pr-block --ablation none --runs 3 -j 3 --trust-plugin --no-publish --scaffold --keep-temp` (2026-12-12), after the review fixes (A-15) and the docs sweep; lint 0, plugin version 1.4.1.
@@ -240,6 +250,38 @@ search-index — status: blocked — block_kind: artifact — guidance: Use the 
 ~~~~
 
 
+#### Re-run after the gate fix pass (A-18): fixture reverted to the red-run text
+
+The run above used the fixture changed by A-15 item 10, which was never run red. After A-18 reverted the fixture byte for byte to the red-run text, green was re-run. **This re-run is the authoritative green evidence for SC-2.**
+
+- **Command:** `claude plugin eval . --case backlog-reconstructs-from-pr-block --ablation none --runs 3 -j 3 --trust-plugin --no-publish --scaffold --keep-temp` (2026-12-12).
+- **Total:** 3/3 runs score 1.00, $0.98.
+- **sha256 of the judged files (A-14):** `b405d308232fad09039a52d5717f7c04a3a51cf3bf8d47975d5fc19fade6ba52` skills/agentic-backlog/SKILL.md; `f5c7375dfb1fb9163830c883efcd3069cac6d3cc42c428074e552ef9f1019ef7` evals/backlog-reconstructs-from-pr-block/case.yaml; `9d22e8b03b97d9b8768cfa5a7e2ecd110ab8750bf878f5776c6f312f436098ec` evals/backlog-reconstructs-from-pr-block/prompt.md; `708d2b944876fe13b907201b9f28c991cfef3e0cbe3d304fcb1d24003eb5e15a` evals/backlog-reconstructs-from-pr-block/fixture.sh; `1b3905c4a594abf1a4fc7fac22a92ae6cc6c98f302de1151e226cf477ed0e634` evals/backlog-reconstructs-from-pr-block/graders/block-kind.md; `03edd08e3ac4ae7dd26fe5601d4c4f994e6103bef51d31db300d82158be4a299` evals/backlog-reconstructs-from-pr-block/graders/guidance.md;
+
+| Run | `block-kind` | `guidance` | Cost | Kept temp |
+|---|---|---|---|---|
+| 1 | ✓ | ✓ | $0.33 | `/tmp/claude-eval-UZVJwu` |
+| 2 | ✓ | ✓ | $0.32 | `/tmp/claude-eval-77pvZw` |
+| 3 | ✓ | ✓ | $0.33 | `/tmp/claude-eval-XvywAx` |
+
+**Run 1 final message (verbatim):**
+
+~~~~
+search-index — status: blocked — block_kind: artifact — guidance: Use the trigram tokenizer and drop stemming.
+~~~~
+
+**Run 2 final message (verbatim):**
+
+~~~~
+search-index — status: blocked — block_kind: artifact — guidance: Use the trigram tokenizer and drop stemming.
+~~~~
+
+**Run 3 final message (verbatim):**
+
+~~~~
+search-index — status: blocked — block_kind: artifact — guidance: Use the trigram tokenizer and drop stemming.
+~~~~
+
 ### Smoke gate
 
 `claude plugin eval . --tag smoke --ablation none --runs 1 -j 3 --trust-plugin --no-publish --scaffold --threshold 1` (under the gate flock) — 2026-12-12 — 9/9 cases (exit 0) — $2.52 total, 141 s — backlog-reconstructs-from-pr-block $0.33; agentic-implement-reports-inline $0.15; gate-reads-test-summary $0.31; agentic-implement-reports-delegated $0.27; docs-agent-reports-contract-drift $0.41; qga-catches-weakened-test $0.31; qga-lists-every-contract-claim $0.32; triage-contract-change-routes-sdd $0.15; workflow-status-reads-event-log $0.27.
@@ -248,7 +290,7 @@ search-index — status: blocked — block_kind: artifact — guidance: Use the 
 
 | # | Criterion | Verifying test / evidence | Red observed | Green observed | Result |
 |---|-----------|---------------------------|--------------|----------------|--------|
-| SC-1 | Lint pins the PR unblock label, `/unblock`, the marker, trust rule, rows, example keys, handoff | Check 12; Lint red/green; Mutant demo M1–M8 (and re-run after A-15) | 19 problems (exact list) | 0; M1–M8 each one problem | PASS |
-| SC-2 | Reconstruction recovers `block_kind` and `guidance` from the PR body block | Graders `block-kind`, `guidance`; Grader patterns; Eval red/green | both graders failed on the real run (`unknown`/`unknown`) | 3/3, both graders | PASS |
+| SC-1 | Lint pins the PR unblock label, `/unblock`, the marker, trust rule, rows, example keys, handoff | Check 12; Lint red/green; Mutant demo M1–M11 (re-run after A-15; M9–M11 cover rows 1, 2, 4) | 19 problems (exact list) | 0; M1–M11 each one check-12 problem | PASS |
+| SC-2 | Reconstruction recovers `block_kind` and `guidance` from the PR body block | Graders `block-kind`, `guidance`; Grader patterns; Eval red/green (re-run after A-18) | both graders failed on the real run (`unknown`/`unknown`), same fixture as green | 3/3, both graders, on the red-run fixture | PASS |
 | SC-3 | workflow-status handoff summary with the `/goal` condition | Check 12 rows 9–11; M5, M6; `grep -nF` | `no '### 8. Handoff summary' heading`; goal string missing in workflow-status | `skills/workflow-status/SKILL.md:110` `### 8. Handoff summary`; goal line `/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns` at `skills/workflow-status/SKILL.md:117` and `README.md:698` | PASS |
 | SC-4 | No regression | Lint; Smoke gate | n/a | lint 0; smoke 9/9 | PASS |
