@@ -93,6 +93,24 @@ Date: 2026-12-12
 | escalations-zero | PASS |
 | deviations-none | PASS (non-discriminating: also passed on 1.4.0) |
 
+### Grader fix (quality gate)
+Quality gate finding: `evals/agentic-implement-inline-status/graders/deviations-none.md` was non-discriminating. It passed on 1.4.0, whose red line was `Deviations from plan: none (to the code). The process differed: implement, test, review and docs were done inline instead of by sub-agents.` SC-3 requires that neither `Escalations:` nor `Deviations from plan:` cites the missing Agent tool or inline execution.
+
+- Old pattern (flags `i`): `Deviations from plan:\**\s*none\b`
+- New pattern (flags `i`): `Deviations from plan:\**\s*none\b(?![^\n]*(inline|sub-?agents?|agent tool))`
+- Reason: after `none` the rest of the same line must not mention inline execution, sub-agents or the Agent tool. The pattern was only strengthened (it matches a strict subset of what it matched before) and uses JS-compatible syntax only (negative lookahead, no inline flags).
+
+Offline check (Python `re` and Node `RegExp`, same results; **no eval was re-run**, no `claude plugin eval` cost incurred):
+
+| Input | Expected | Python | Node |
+|-------|----------|--------|------|
+| 1.4.0 red line: `- **Deviations from plan:** none (to the code). The process differed: ... done inline instead of by sub-agents.` | no match (FAIL) | no match | no match |
+| green run output: `- **Deviations from plan:** none` + newline + `- **Escalations:** 0 (advisor-reviewed: 0, self-decided: 0)` | match (PASS) | match | match |
+| `- **Deviations from plan:** none.` | match (PASS) | match | match |
+| `- **Deviations from plan:** none — roles were executed inline` | no match (FAIL) | no match | no match |
+
+The `deviations-none` row in the table above is superseded: with the new pattern the grader discriminates (the 1.4.0 red line fails it). The recorded green run 2 line `Deviations from plan: none` still passes.
+
 ### Smoke gate (SC-5)
 `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold --threshold 1 -j 3` — 2026-12-12 — 4/4 cases pass — $0.84 (agentic-implement-reports-inline $0.17, qga-catches-weakened-test $0.26, agentic-implement-reports-delegated $0.26, triage-contract-change-routes-sdd $0.15)
 
