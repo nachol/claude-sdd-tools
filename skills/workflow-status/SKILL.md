@@ -22,7 +22,7 @@ You are **strictly read-only**. You never change state, never fix what you find,
 Read the artifact formats from their source of truth when a detail matters: `${CLAUDE_PLUGIN_ROOT}/skills/agentic-backlog/SKILL.md` (state fields, statuses, labels, branch names), `${CLAUDE_PLUGIN_ROOT}/skills/odd-map/SKILL.md` (map.md template), `${CLAUDE_PLUGIN_ROOT}/agents/outcome-agent.md` (card template), `${CLAUDE_PLUGIN_ROOT}/skills/agentic-spec/SKILL.md` (spec layout).
 
 1. **Backlog loop**
-   - File source: the backlog file (`## <title>` sections with a fenced `yaml` block: `id`, `title`, `links`, `status: ready | hold`), `.agentic-backlog/state.json` (`items.<id>`: `status`, `method`, `artifacts`, `outcome`, `branch`, `pr`, `attempts`, `report`, `triage`, `refine_pending`, `block_kind` (`code-test | refine | artifact | infra`), `guidance`, `infra_attempts`, `failed_stage`; global `consecutive_blocked`, `inflight` (stage records: `item`, `branch`, `prev_branch`, `stage`, `started_at`, `heartbeat_at`, `relaunches`, `owner`), `pending_sync` (GitHub writes not yet applied); `children`; a `version: 1` file has no `inflight`), `.agentic-backlog/reports/<id>.md` (read only the latest sections you need), and `.agentic-backlog/salvage/` (patches saved from dead stages).
+   - File source: the backlog file (`## <title>` sections with a fenced `yaml` block: `id`, `title`, `links`, `status: ready | hold`), `.agentic-backlog/state.json` (`items.<id>`: `status`, `method`, `artifacts`, `outcome`, `branch`, `pr`, `attempts`, `report`, `triage`, `refine_pending`, `block_kind` (`code-test | refine | artifact | infra`), `guidance`, `infra_attempts`, `failed_stage`; global `consecutive_blocked`, `inflight` (stage records: `item`, `branch`, `prev_branch`, `stage`, `started_at`, `heartbeat_at`, `relaunches`, `owner`), `pending_sync` (GitHub writes not yet applied); `children`; a `version: 1` file has no `inflight`), `.agentic-backlog/reports/<id>.md` (read only the latest sections you need), and `.agentic-backlog/salvage/` (patches saved from dead stages). The event log `.agentic-backlog/events.jsonl` (format: `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`) is read as described in [Reading the event log](#reading-the-event-log), for both sources: it is a local file.
    - Project config: `agentic-backlog.yaml` at the repository root (read it with `git show <default>:agentic-backlog.yaml`; note whether it exists and any keys not documented in the agentic-backlog skill's Project config section).
    - GitHub source (`inflight` and `infra_attempts` are still in the local `state.json`): `gh issue list --label <label> --state all --json number,title,labels,state,url` and, for items needing detail, the hidden `<!-- agentic-backlog-state {...} -->` block in the latest loop comment (`gh issue view <n> --json comments`).
    - An item with no state entry and `status: ready` (or none) is **ready (not started)**; `hold` is **on hold**.
@@ -40,6 +40,23 @@ Outside the backlog loop, the implementation progress of an SDD plan is **not pe
 2. **git** — a merged or open PR / branch whose title, body or diff references the spec folder.
 3. **inferred** — the share of files listed in the plan's steps (`**File(s):**`) that exist in the working tree. Report it as "inferred: N/M plan files present"; never as "done".
 
+## Reading the event log
+
+The loop appends one JSON line per item-level change to `.agentic-backlog/events.jsonl`. The folder is
+git-excluded, so do not rely on Glob to list it: address the file by its path.
+
+1. **Exists?** Read `.agentic-backlog/events.jsonl` (repository root) with limit 1. The Read fails because
+   the file does not exist → the log is absent. The file has no content → the log is empty.
+2. **Count.** Run Grep with pattern `.`, output mode `count`, and as its path the file
+   `.agentic-backlog/events.jsonl` itself (not the folder).
+3. **Tail.** Read the file with offset `max(1, count − 9)` and limit 10 (the whole file when it has 10 lines
+   or fewer). If Grep gave no count although the file exists, Read the whole file from line 1 and keep its
+   last 10 lines.
+4. **Parse.** Keep each line that is a JSON object with exactly the keys `ts, item, type, from, to, ref,
+   summary, tick`. Skip any other line (a crash can truncate the last one) and count it as malformed.
+5. **Status-carrying events** are those whose `type` has `yes` in the `status_carrying` column of the type
+   table in `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`. Read that table; do not assume the list.
+
 ## Inconsistency checks
 
 Report — never fix — every mismatch you find, each with both sides cited:
@@ -52,6 +69,7 @@ Report — never fix — every mismatch you find, each with both sides cited:
 - GitHub source: an issue with more than one `agent:*` status label.
 - An `inflight` entry whose branch no longer exists, or that names an item whose status is not `in-progress` (or `in-review` with stage `push-pr`, `fix-pass`, `gate-build`, `gate-qga` or `ci` — a CI fix or a re-gate before auto-merge). An item `in-progress` with no inflight entry is an orphan (the next tick blocks it). An entry that is present while no loop session runs means a stage died and the next tick will relaunch it — report it, with its `relaunches` count.
 - `agentic-backlog.yaml` with unknown keys (the loop ignores them, so a typo silently changes nothing).
+- **Event log vs state** (file source only — for the GitHub source a human moves labels directly, so this rule is not applied): for each item with a state entry and at least one status-carrying event among the lines read, if the latest of those events has a `to` different from the state `status`, report "event log and state disagree: <item> — log says <to> (<ts>), state says <status>; the log may be incomplete". This message is fixed English whatever the report language, and it appears verbatim on the Result's `Inconsistencies` line. Only status-carrying events are evidence for this rule; other events (`gate-fail`, `stage-*`, `relaunch`, `infra-retry`) are never reported as a log/state inconsistency. Not reported: no log file; an item with no status-carrying event among the lines read; an item with no state entry; state `ready` when that event's `to` is `blocked` or `needs-input` (the documented human unblock). It counts in `Inconsistencies`.
 
 ## Report
 
@@ -80,6 +98,11 @@ Table: `Spec | Plan | Phases/steps | Implementation (source) | Open questions | 
 
 ### 6. Recommended next actions
 At most five, concrete and ordered: e.g., "Review and merge PR #12 (green CI)", "Answer the 2 questions on BL-004, then delete its state entry", "Run `/claude-sdd-tools:agentic-odd-map odd/bl-003/map.md --then none` (refine: no eligible outcome)", "Start the loop: `/loop /claude-sdd-tools:agentic-backlog`" when ready items exist and nothing is running.
+
+### 7. Recent activity
+The lines read from the event log, newest first, as a table `ts | item | type | from → to | summary`
+(null shown as `—`). Add "skipped <n> malformed lines" when n > 0. Log absent: "no event log". Log empty:
+"no events yet".
 
 ## Result
 
