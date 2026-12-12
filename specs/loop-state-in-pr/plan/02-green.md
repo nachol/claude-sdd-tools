@@ -41,16 +41,16 @@ PR state block — `<!-- agentic-backlog-state <json> -->`, last line of a loop 
   Validates:  on read → exactly one line starting with the marker and ending with " -->"; the payload is a JSON
               object with version 1; branch == PR head; head is agent/<item> or agent/<item>-…; the PR is a
               loop PR (isCrossRepository false, author == `gh api user --jq .login`); never read from a comment
-  Fails with: any validation failure → "no block", reason recorded in the report, branch step runs (EC-11);
-              login unreadable → no loop PRs this tick, unfiltered "PR for a branch" (EC-23)
+  Fails with: any validation failure → "no block", reason recorded in the report, branch step runs (EC-11; review-only, D-16/A-19);
+              login unreadable → no loop PRs this tick, unfiltered "PR for a branch" (EC-23; review-only, D-16/A-19)
   Invariants: keys exactly LS_BLOCK_KEYS in order; one line; `<`/`>` in strings written as </> (EC-12);
               written only at End of tick, only when item.branch == PR head (EC-20, EC-26); state.json stays
               authoritative over the block (EC-5)
 
 /unblock comment and agent:unblocked label on a loop PR (file source, trust boundary)
   Validates:  item status blocked and pr an open loop PR; label present and no pending `pr-label-remove` for the
-              item (EC-15); or comment first line `/unblock` or starting `/unblock `, author_association in
-              {OWNER, MEMBER, COLLABORATOR}, createdAt > blocked_at (missing blocked_at accepts) (EC-1, EC-14)
+              item (EC-15; review-only, D-16/A-19); or comment first line `/unblock` or starting `/unblock `, author_association in
+              {OWNER, MEMBER, COLLABORATOR} + Collaborator permission (A-15), createdAt > blocked_at (missing blocked_at accepts no comment, A-15) (EC-1, EC-14; review-only, D-16/A-19)
   Fails with: untrusted or stale comment → ignored; read failure past REST fallback → not unblocked this tick,
               fallback recorded (spec §6.2); label removal failure → queued `pr-label-remove`
   Invariants: result is exactly state `status: ready` (+ guidance from the newest trusted comment; empty text

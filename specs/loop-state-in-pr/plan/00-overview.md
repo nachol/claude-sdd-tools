@@ -8,7 +8,7 @@ Spec: `specs/loop-state-in-pr/spec.md`. Read these sections before any step:
 - §4.1–§4.2 (flows, EC-1…EC-26);
 - §8.1 (red list, mutants, eval case, graders, offline table, red and green rules) and §8.3 (docs edits outside the diff).
 
-The deliverables are markdown, one new eval case and one additive lint check. Lint check 12 and the eval case `evals/backlog-reconstructs-from-pr-block/` are **spec deliverables** (§3.1), and they are also the acceptance tests. Both MUST be observed failing on the unmodified tree (red) before any skill, README or CLAUDE.md edit, and passing after (green).
+The deliverables are markdown, one new eval case and one additive lint check. Lint check 12 and the eval case `evals/backlog-reconstructs-from-pr-block/` are **spec deliverables** (§3.1), and they are also the acceptance tests. Their scope is limited by A-19: the eval covers the reconstruction trust filter only; the Step 1b PR-unblock pre-step (EC-1, EC-14, EC-15) and the EC-11 / EC-23 fallbacks are verified by review only. Both MUST be observed failing on the unmodified tree (red) before any skill, README or CLAUDE.md edit, and passing after (green).
 
 ## Execution Order
 
@@ -201,6 +201,7 @@ These close gaps in the spec. They are recorded so that a contract sweep does no
   14. `guidance` and `refine_pending` are mirrored into the public PR body and must hold no secrets (skill and README `guidance` row).
 - **A-17, §3.4 diff after review (A-11 relaxed).** After the A-15 review fixes the §3.4 diff no longer reverse-applies; the `git apply --check -R` evidence in `### Lint green` is the pre-review state. From A-15 on, the binding check is check 12 (lint 0) plus the mutant demo re-run on the fixed text; spec §3.4 carries a matching note.
 - **A-18, gate fix pass (quality gate FAIL 1).** A-15 item 10 (L-5, `body` added to the fixture's PR list) is **reverted**: it changed the case after its red run (against A-9 and 03-verify) and contradicted the delivered "Loop PRs" row, which no longer fetches `body` (A-15 item 2). `fixture.sh` and the spec §8.1 block are back to the 5dd9b94 text, byte for byte, which is the text the red run used. Eval green 3/3 is re-run on the reverted case. Mutants M9–M11 cover check-12 rows 1, 2 and 4.
+- **A-19, scope of automated verification (gate FAIL 2, escalation E-2, advisor-reviewed).** Automated tests cover: check 12 (fixed strings, 11 rows, mutants M1–M11) and the reconstruction trust filter (eval case, three traps: loop-login comment, stranger comment, fork PR). **Review-only, no automated test:** the Step 1b PR-unblock pre-step — untrusted `/unblock` ignored (EC-1), stale `createdAt` ≤ `blocked_at` ignored (EC-14), pending `pr-label-remove` suppresses the label (EC-15) — and the fallbacks invalid block → branch step (EC-11) and login unreadable → unfiltered branch rule (EC-23). Check 12 pins the strings of these rules, not their behaviour. **Residual risk:** the §1.1 hard constraint on who may steer the loop has no behavioural test for the `/unblock` route. Follow-up (a Bash-free smoke case for the pre-step) is listed for the human in the PR; `backlog.md` is not edited by the loop.
 - **A-16, L-4 declined.** Graders are frozen by A-9; `status` is not in SC-2; a second wrong line is not a realistic answer shape. Recorded, not changed.
 
 ## Delivery Checklist
