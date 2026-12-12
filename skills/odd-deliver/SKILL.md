@@ -114,6 +114,8 @@ Do not run the full test cycle per step here; acceptance tests are the target an
 
 Launch `docs-agent` once for this outcome's changes: doc comments on exposed symbols, README if any public API, configuration or behavior changed, CHANGELOG entries under the current version section.
 
+Pass `docs-agent` the governing artifact (the card path and the map path) and ask it to run the contract sweep of `${CLAUDE_PLUGIN_ROOT}/references/contract-sweep.md` against the docs before updating them: it reports every drift with file:line and fixes only doc-side drift. Treat each `code-side` row of its Docs Contract Sweep as a review finding and fix it as in stage 6; for each `unverifiable` row, ask the user; do not re-run docs-agent after these fixes, because stage 8 re-runs the acceptance tests and the full suite.
+
 ### 8. Close — Delivery Record, map update, Gate 2
 
 1. Re-run the acceptance tests and the full suite one last time. Both must be green; if not, go back to Green.

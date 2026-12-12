@@ -124,6 +124,7 @@ In `inline` mode, every agent named below is performed per [Inline roles](#inlin
         - Re-verify the Done-when criteria after fixes.
         - If a fix requires changing a plan contract (type, signature, public behavior), consult first, then record the change as a **deviation** in the final report.
     - Launch the `docs-agent` agent once to update all documentation affected by the implementation (doc comments on exported symbols, README if any public API or configuration changed, CHANGELOG entries under the current version section). Tell it it runs unattended: where it would ask a question, it must choose the option most consistent with the existing documentation and list the choice in its report.
+        - Pass `docs-agent` the governing artifact (the plan folder, plus `spec.md` from the plan folder's parent folder when it exists) and ask it to run the contract sweep of `${CLAUDE_PLUGIN_ROOT}/references/contract-sweep.md` against the docs before updating them: it reports every drift with file:line and fixes only doc-side drift. Treat each `code-side` row of its Docs Contract Sweep as a review finding and fix it as review-agent findings are fixed above; send each `unverifiable` row through [Agent Failure](#agent-failure) without its re-run option (fix it concretely or accept it as a known issue); do not re-run docs-agent after these fixes, but re-verify the Done-when criteria.
 - Proceed to the Completion section.
 
 ### Completion (MANDATORY — never skip)

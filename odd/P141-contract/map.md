@@ -81,7 +81,7 @@ One gate run reports every checkable claim of the governing artifact with a verd
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 | A gate run on a deliverable lists every contract claim of its governing artifact with a verdict and FAILs listing every mismatch (walking skeleton: shared reference + gate output format + new smoke eval) | New smoke eval (≥ 6 claims, 3 violated in low-salience categories, ≥ 1 outside the Contract section): one regex per claim row with its verdict passes, failing first on the unmodified agent; a claim with no implementing code gets `missing` | — | delivered | high |
-| O-02 | Before an outcome or plan closes, docs-agent runs the same sweep against the docs, reports doc-side drift with file:line and fixes it, and the delivery skills pass it the governing artifact | New read-only smoke eval: README contradicting the code on ≥ 2 claims → both reported as doc-side drift; code contradicting the spec → reported as code-side drift, docs not changed; lint confirms the four delivery skills pass the artifact path and ask for the sweep | O-01 | pending | medium |
+| O-02 | Before an outcome or plan closes, docs-agent runs the same sweep against the docs, reports doc-side drift with file:line and fixes it, and the delivery skills pass it the governing artifact | New read-only smoke eval: README contradicting the code on ≥ 2 claims → both reported as doc-side drift; code contradicting the spec → reported as code-side drift, docs not changed; lint confirms the four delivery skills pass the artifact path and ask for the sweep | O-01 | delivered | medium |
 
 Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | medium | low`. Dependencies are outcome IDs, comma-separated, or `—`.
 
@@ -100,6 +100,7 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
 | 2026-12-12 | O-01 | 1.4.0 already found every mismatch in one round on the fixture; the value is the exhaustive per-claim inventory. Bare-digit regex graders collide with claim ids; fix entries must quote their claim to be gradeable. Eval cost ~$0.33/run | none — O-02 unchanged (reuse the verbatim-quoting and claim-naming rules) |
+| 2026-12-12 | O-02 | Delivered as carded (2 steps). Patterns must be row-confined (`[ \t]`, `[^\n]`); a lint guard for a clause must test the clause alone; routing to a generic failure path inherits its options (re-run excluded). New case ~$0.33/run | none — no pending outcomes remain |
 
 ## 6. Decision Log
 
@@ -109,6 +110,7 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 | D-2 | 1 | Is the "no change to delivery skills" non-goal valid? | No — dropped; O-02 includes passing the governing artifact to docs-agent | from-evidence | grep: agentic-implement / agentic-odd-deliver / spec-implement / odd-deliver launch docs-agent without the spec or card path |
 | D-3 | 1 | Repository content naming | Refer to the reporting project generically | from-input | User instruction 2026-12-12 (public repository) |
 | D-4 | deliver/O-01 | Gate 1: approve the O-01 card? | Approved with change request: verdict cells may be bold/backticked; Claim cell quotes artifact literals verbatim; exit-status graders anchored on the literal 7; after Green the case must pass all graders in 3/3 runs (fix by tightening the agent, never by loosening graders); cost > ~$0.30 recorded as deviation | advisor-reviewed | Stability matters because the case joins the repo gate at threshold 1.0 with runs: 1 |
+| D-5 | deliver/O-02 | J-6 (code-side/unverifiable rows in delivery) and Gate 1: approve the O-02 card? | J-6: `code-side` rows → review finding fixed with the skill's existing rules; `unverifiable` rows → existing Agent Failure path (agentic) / ask the user (interactive); docs-agent is not re-run after the fix, Close's final test run re-verifies; lint check 8 also requires the token `code-side` on the canonical line. Gate 1: approved with change request — AC-2 reworded to what the grader proves; prompt leak check; every grader must fail on the unmodified agent's real output; offline Python+Node variant checks (row-confined, bold/backticked cells, `fixed:` and `not fixed:`) before Red; lint check 8 moves into Red (2 steps); minimal fixture; cost > ~$0.30 recorded as deviation | advisor-reviewed | Clause without a failing-first test would violate CLAUDE.md; `unverifiable` has no implement-agent fix; AC-2 must not claim what a read-only run cannot observe |
 
 ## 7. Open Questions for the Requester
 
