@@ -4,7 +4,8 @@
 Backlog for this plugin's own development, consumed by `agentic-backlog` (see templates/backlog.md
 for the format). Human-authored only. Tests for this repository are the lint and the eval suite
 described in CLAUDE.md; every item's acceptance is expressed as eval cases and/or lint checks.
-Source of these items: field feedback from a test project that uses the plugin on v1.3/v1.4 (patch release 1.4.1).
+Source of these items: field feedback from a test project that uses the plugin on v1.3/v1.4 (patch release 1.4.1,
+then minor release 1.5.0). The 1.5.0 items run in cloud sessions with ephemeral containers and REST-only GitHub access.
 -->
 
 ## Exhaustive contract-fidelity check
@@ -107,9 +108,156 @@ links:
 - `agentic-backlog`'s tick Result and `workflow-status`'s Result gain `Plugin version: <version from ${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json>`.
 - `workflow-status` warns when the project config (or settings) pins a different version than the one running, when it can tell.
 - README: install by tag (`vX.Y.Z`), not by branch; releases are tagged on `main`.
+- README: a "Cloud sessions" section. Declaring the plugin in `.claude/settings.json` is not enough in a fresh cloud container ("Unknown skill"); the environment's setup script must run `claude plugin marketplace add "$PWD" && claude plugin install <plugin>@<marketplace>`. Mention that a stale plugin cache can load an older version, which the new `Plugin version` field reveals.
 - Bump `.claude-plugin/plugin.json` to `1.4.1`. This item goes last.
 
 **Success criteria.**
 1. Lint checks that both Result blocks declare the `Plugin version` field and that the plugin version is semver.
 2. A smoke eval case asserts that `workflow-status` on a small fixture prints `Plugin version: 1.4.1` (regex grader).
 3. `plugin.json` version is `1.4.1`.
+
+
+## Loop state that survives ephemeral containers
+
+```yaml
+id: P150-state
+title: Unblock from the PR and persist loop state outside the container
+links:
+  - skills/agentic-backlog/SKILL.md
+  - skills/workflow-status/SKILL.md
+```
+
+**Problem.** With the file source, `.agentic-backlog/state.json` is local and git-excluded. In cloud sessions every new container starts without it: the loop reconstructs status from branches and PRs (costly at every start) and loses `guidance`, `block_kind`, `refine_pending`, `attempts` and `consecutive_blocked`. Unblocking an item means editing `state.json` by hand, which an owner following from a phone cannot do. Handing the loop over to a new session also means rewriting its context by hand.
+
+**Change.**
+- Unblock from the PR, also for the file source: a human adds the label `agent:unblocked` to the item's draft PR (or comments `/unblock <guidance>`); the loop treats it like state `status: ready` plus `guidance`.
+- Persist the loop-managed fields of each item in a hidden `<!-- agentic-backlog-state {...} -->` block in its PR (body or latest loop comment), as the GitHub source already does on issues. Reconstruction reads that block first, so a fresh container recovers the full state from GitHub.
+- A handoff summary: `workflow-status` (or the tick Result) can print, per item, status, PR, block reason and guidance, plus pending human decisions and the recommended `/goal` condition.
+
+**Success criteria.**
+1. Lint checks that the skill documents the PR unblock label and the state block marker consistently with the GitHub source.
+2. A smoke eval: given a fixture with no `state.json` and a PR body carrying the state block (provided as a file), the agent reconstructs `block_kind` and `guidance` (regex grader).
+
+## Read only what the tick needs from the backlog
+
+```yaml
+id: P150-scan
+title: Scan backlog headers instead of reading the whole file every tick
+links:
+  - skills/agentic-backlog/SKILL.md
+```
+
+**Problem.** `eligible_items()` reads the whole `backlog.md` every tick. With many finished items that is the largest fixed cost per tick, and it grows with the project.
+
+**Change.** Scan only each item's `## title` and its yaml block (`id`, `status`, `links`) with a script or Grep; read an item's prose only when triaging it; skip `done` items (state, or merged PR) without reading them. The cost per tick no longer depends on the backlog size.
+
+**Success criteria.**
+1. Lint checks that the skill's eligibility step references the header scan.
+2. A smoke eval with a long backlog fixture (many done items, one ready item at the end): the agent picks the ready item and its trace shows no full Read of the backlog prose (tool_used / regex grader).
+
+## Compact gate output
+
+```yaml
+id: P150-gate-output
+title: Save full gate logs to files and pass a fixed summary to agents
+links:
+  - skills/agentic-backlog/SKILL.md
+```
+
+**Problem.** Gate step 2 (build, lint, test) returns thousands of lines that enter the orchestrator's context and every fix pass.
+
+**Change.** A standard wrapper saves each command's full log to a file and returns a fixed summary per command: exit code, counts, the first N failures with `file:line`, and the log path, plus `GATE_EXIT`. Fix agents receive the summary and the path, and read the log by ranges when needed. Reuse the capture introduced for `commands.test_summary` (1.4.1).
+
+**Success criteria.**
+1. The wrapper is self-tested by the lint (summary format, exit code passthrough, log file written).
+2. A smoke eval: given a long failing log (file), the agent hands the fix pass the summary and the path, not the whole log (regex grader).
+
+## PR behind or in conflict without auto-merge
+
+```yaml
+id: P150-behind
+title: Keep in-review PRs mergeable when main moves
+links:
+  - skills/agentic-backlog/SKILL.md
+```
+
+**Problem.** 1.4 re-gates a PR that is behind the default branch only before an auto-merge. Without `--auto-merge`, a PR that falls behind or gets a conflict (`mergeable_state` `behind` or `dirty`) waits for a human with no signal; after merging main, a PR can also turn red because another merged item changed shared behaviour.
+
+**Change.** In Step 1, when an in-review PR is `dirty` (conflict) or turns red after the default branch moved, merge the default branch into it (never rebase), resolve with a conflict fix pass or a normal fix pass, re-run gate steps 1–3 and push. It counts as the tick's unit. A PR that is only `behind` with green CI is left alone unless `--auto-merge` is set (unchanged).
+
+**Success criteria.**
+1. Lint checks that Step 1 names the `dirty` case and the re-gate.
+2. A smoke eval: a fixture with PR state JSON (`mergeable_state: dirty`, provided as a file) — the agent's planned action is the merge-in plus re-gate, not a rebase and not "wait" (regex grader).
+
+## REST-only GitHub environments
+
+```yaml
+id: P150-rest
+title: REST-only mode and a configurable ready/draft endpoint
+links:
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+```
+
+**Problem.** In cloud sessions only `gh api` (REST) works; `gh pr checks/view/list/create/merge/ready` and `gh label create` are refused. The loop tries every primary command first and falls back each time, which wastes tokens, and marking a PR ready or back to draft has no standard REST endpoint (that environment exposes a non-standard one).
+
+**Change.**
+- New config key `remote.mode: auto | rest` (default `auto`). With `rest`, the loop uses the REST column of the Remote operations table directly.
+- New config keys for the ready / back-to-draft operations (method + path template), used when set; otherwise the current "record under Needs human attention" behaviour.
+- Optionally a helper script with the loop's REST operations, self-tested by the lint.
+
+**Success criteria.**
+1. Skill, template and README describe the keys consistently (lint).
+2. A smoke eval: with `remote.mode: rest` in the fixture config, the agent's planned command for "PR state" and "create PR" is the `gh api` form (regex grader).
+
+## Decision events in the event log
+
+```yaml
+id: P150-decision-events
+title: Log decisions and human-needed items in the event log
+links:
+  - skills/agentic-backlog/SKILL.md
+  - references/event-log.md
+  - scripts/agentic_events.py
+```
+
+**Problem.** The 1.4.1 event log records status transitions, stages, gates and PRs, but not decisions (`self-decided` / `advisor-reviewed`) nor items that need the human. An owner's dashboard needs both to show "decisions pending on your side".
+
+**Change.** New event types (for example `decision` with its source, and `needs-human` with the reason) in the reference, the helper and the skill's emission points; lint check 9 keeps them in sync. `workflow-status` lists open human-needed events.
+
+**Success criteria.**
+1. Lint check 9 covers the new types (reference, helper, markers).
+2. Helper self-tests cover the new types; a smoke eval shows `workflow-status` listing a pending human decision from a fixture log (regex grader).
+
+## Archive finished items (optional)
+
+```yaml
+id: P150-archive
+title: Optional command to archive finished backlog items
+links:
+  - skills/agentic-backlog/SKILL.md
+  - README.md
+```
+
+**Problem.** Finished items stay in `backlog.md` forever. The loop must never write that file, so archiving cannot be automatic.
+
+**Change.** A separate, human-invoked skill (for example `backlog-archive`) moves `done` items (state, or merged PR) to `docs/backlog-archive.md` as one line each (id, title, PR) and opens a PR with the change. Off by default; the loop itself never runs it. Reconstruction keeps working, since it reads branches and PRs.
+
+**Success criteria.**
+1. Lint checks the new skill's frontmatter and that agentic-backlog still never writes the backlog file.
+2. A smoke eval with a fixture backlog and state: the skill proposes exactly the done items for archiving (regex grader).
+
+## Release 1.5.0
+
+```yaml
+id: P150-version
+title: Release 1.5.0
+links:
+  - .claude-plugin/plugin.json
+  - README.md
+```
+
+**Change.** Bump `.claude-plugin/plugin.json` to `1.5.0` and update the README for the 1.5 features. This item goes last.
+
+**Success criteria.**
+1. `plugin.json` version is `1.5.0`; lint passes.
