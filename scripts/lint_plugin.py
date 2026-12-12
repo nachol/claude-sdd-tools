@@ -15,6 +15,8 @@ Checks, with the standard library only:
      bilingual-safe rule, and its Result block heading is unique in the repo.
   7. Inline-roles contract: the delivery skills, references/inline-roles.md and
      the agentic-backlog loop carry the inline-execution contract (D-9).
+  8. Docs contract-sweep contract: the four delivery skills pass docs-agent the
+     governing artifact, request the contract sweep and handle code-side rows (O-02).
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -369,6 +371,53 @@ def check_inline_contract(root: Path) -> None:
     _check_backlog_inline(root)
 
 
+# --- Docs contract-sweep contract (outcome map odd/P141-contract, O-02) ---
+
+# Delivery skill folders whose docs-agent launch must pass the governing artifact,
+# request the contract sweep and say how code-side rows are handled.
+DOCS_SWEEP_SKILLS: tuple[str, ...] = (
+    "odd-deliver", "agentic-odd-deliver", "spec-implement", "agentic-implement",
+)
+# Every token must appear on one normalized, lower-cased line.
+DOCS_SWEEP_TOKENS: tuple[str, ...] = (
+    "docs-agent", "governing artifact", "references/contract-sweep.md", "code-side",
+)
+DOCS_SWEEP_PREFIX = "docs-sweep contract: "
+
+
+def check_docs_sweep_contract(root: Path) -> None:
+    """Check 8 — each DOCS_SWEEP_SKILLS skill has one line that names
+    docs-agent, the governing artifact, references/contract-sweep.md and
+    code-side.
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; a missing skill file, or a skill with no line
+                carrying all DOCS_SWEEP_TOKENS, becomes one report(...) line
+    Invariants: additive — reads files only, appends to `problems`, never
+                alters the behaviour of checks 1–7
+    """
+    for name in DOCS_SWEEP_SKILLS:
+        path = root / "skills" / name / "SKILL.md"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            report(path, 1, DOCS_SWEEP_PREFIX + "file does not exist", root)
+            continue
+        first_docs_agent = 0
+        found = False
+        for n, line in enumerate(text.split("\n"), start=1):
+            norm = normalize(line).lower()
+            if not first_docs_agent and "docs-agent" in norm:
+                first_docs_agent = n
+            if all(tok in norm for tok in DOCS_SWEEP_TOKENS):
+                found = True
+                break
+        if not found:
+            report(path, first_docs_agent or 1,
+                   DOCS_SWEEP_PREFIX + "no line names docs-agent, the governing artifact, "
+                   "references/contract-sweep.md and code-side", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -376,6 +425,7 @@ def main() -> int:
     check_refs_and_links(root)
     check_result_contract(root)
     check_inline_contract(root)
+    check_docs_sweep_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

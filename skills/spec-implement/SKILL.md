@@ -81,6 +81,7 @@ For each step in the plan, execute the following pipeline **in strict order**:
         - Re-verify the Done-when criteria after fixes
         - If a fix introduces a change that conflicts with the plan, inform user on final summary
     - Execute the `docs-agent` agent once to update all documentation affected by the implementation:
+    - Pass `docs-agent` the governing artifact (the plan folder, plus `spec.md` from the plan folder's parent folder when it exists) and ask it to run the contract sweep of `${CLAUDE_PLUGIN_ROOT}/references/contract-sweep.md` against the docs before updating them: it reports every drift with file:line and fixes only doc-side drift. Treat each `code-side` row of its Docs Contract Sweep as a review finding and fix it as review-agent findings are fixed above; for each `unverifiable` row, ask the user; do not re-run docs-agent after these fixes, but re-verify the Done-when criteria.
     - Doc comments on exported symbols
     - README updates if any public API or configuration changed
     - CHANGELOG entries under the current version section

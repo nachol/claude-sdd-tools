@@ -92,46 +92,76 @@ When invoked after code changes (not for full documentation generation from scra
 
 Run `git diff` against the base branch to identify all modified, added, and removed code. Build a clear picture of the functional changes before touching any documentation.
 
-### 2. Update CHANGELOG
+### 2. Contract Sweep (only when a governing artifact is given)
+
+When the invocation passes a governing artifact (spec and plan folder, or outcome card and map), sweep it before editing any document. Without one, skip this step and omit the Docs Contract Sweep block.
+
+1. Extract every contract claim and give it a code verdict exactly as `${CLAUDE_PLUGIN_ROOT}/references/contract-sweep.md` defines (Sources, Claim categories, Procedure, Verdicts; read it in full). Its gate-specific sentences (check-4 rows) do not apply here.
+2. For each claim, find what the docs say about it (README, the docs folder, CHANGELOG, doc comments) and set its Drift:
+   - `code-side`: verdict `mismatch` or `missing`. The code contradicts the artifact. Report it and do not change any doc about this claim. Never write the code's divergent value into any doc.
+   - `doc-side`: verdict `match`, and a doc statement contradicts the code. Fix that doc to the artifact's value.
+   - `unverifiable`: verdict `unverifiable`. Report it; docs unchanged.
+   - `none`: the code matches, and the docs agree or do not mention the claim.
+3. Decide every row's Drift before any edit. Then fix the `doc-side` rows and set each row's Action. If an edit is impossible (no write access, edit refused), the Action is `not fixed` with the reason, and the report is still returned.
+4. Steps 3–9 never reintroduce a `code-side` value into the docs.
+
+### 3. Update CHANGELOG
 
 - Locate the CHANGELOG file in the project root
 - Add entries under the **current** version section (the topmost unreleased or in-progress version) — never create a new version section
 - Categorize entries correctly (Added, Changed, Fixed, Removed, etc.)
 - Write entries that describe the change from a user/consumer perspective, not implementation details
 
-### 3. Update README
+### 4. Update README
 
 - If any public API, endpoint, configuration option, environment variable, or behavioral contract was added, modified, or removed — update the corresponding README sections
 - If examples or code snippets reference changed signatures or parameters — fix them
 - Do not rewrite unaffected sections
 
-### 4. Update ARCHITECTURE.md
+### 5. Update ARCHITECTURE.md
 
 - If the changes introduce new components, modify component relationships, alter data flows, or change architectural patterns — update the affected sections
 - If a design decision or trade-off documented in ARCHITECTURE.md is no longer accurate — correct it
 - Do not rewrite unaffected sections
 
-### 5. Update OpenAPI Specification
+### 6. Update OpenAPI Specification
 
 - If any REST endpoint was added, modified, or removed — update the corresponding `<service-name>-openapi.yml`
 - This includes changes to request/response schemas, path parameters, query parameters, headers, status codes, and error responses
 - Ensure examples in the spec reflect the current contract
 
-### 6. Update PERSISTENCE.md
+### 7. Update PERSISTENCE.md
 
 - If the changes affect persisted entities, database schemas, indexes, Redis structures, TTLs, or relationships between document types — update the affected sections
 
-### 7. Update Exported Symbols Documentation
+### 8. Update Exported Symbols Documentation
 
 - For every public symbol (class, function, interface, type, constant) that was added or modified, ensure it has a meaningful documentation comment (KDoc for Kotlin, Javadoc for Java, godoc comments for Go, TSDoc/JSDoc for TypeScript/JavaScript, docstrings for Python, etc.)
 - Documentation comments must explain purpose, parameters, return values, and notable behavior — not just restate the name
 - Update existing documentation comments if the behavior or contract changed
 
-### 8. Report
+### 9. Report
 
-After completing the updates, list the files modified and a one-line summary of each change made.
+Report as defined in [Output](#output).
 
 ---
+
+## Output
+
+After a documentation update (step 9), end your report with the files modified and a one-line summary of each change. When step 2 ran, then add this block. Its columns and enum values are fixed and always English:
+
+```markdown
+## Docs Contract Sweep
+- **Governing artifact:** <paths>
+
+| D-n | Claim | Source (artifact:line) | Code (file:line) | Doc (file:line) | Drift | Action |
+|-----|-------|------------------------|------------------|-----------------|-------|--------|
+| D-1 | <one claim, quoting the artifact's literal token or value verbatim> | <artifact path:line> | <file:line, or "—" when missing> | <doc file:line, or "—" when no doc states it> | none \| doc-side \| code-side \| unverifiable | none \| reported \| fixed: "<doc text>" → "<artifact value>" \| not fixed: "<doc text>" → "<artifact value>" (<reason>) |
+
+- **Docs changed:** <files, or "none">
+```
+
+One row per claim, `none` rows included. The Claim cell quotes the artifact's literal token or value verbatim, with any `|` escaped as `\|`. The Drift cell holds only its token. A `none` row's Action is exactly `none`. `code-side` and `unverifiable` rows always have Action `reported`. A `doc-side` row's Action quotes the doc's current text. The table is never empty: an unreadable artifact is the single row `D-1 | could not sweep: <reason> | — | — | — | unverifiable | reported`, and an artifact with no checkable claims is the single row `D-1 | no checkable claims found | <artifact> | — | — | unverifiable | reported`.
 
 ## Important Constraints:
 
@@ -142,5 +172,6 @@ After completing the updates, list the files modified and a one-line summary of 
 - Follow the project's existing patterns and conventions when available
 - Prioritize clarity and practical utility over exhaustive detail
 - Any document other than README.md must be placed in the docs folder under the main project root folder
+- Never edit documentation to match code that contradicts the governing artifact: that is code-side drift, which you report and do not fix.
 
 When you encounter ambiguities or need clarification about specific documentation requirements, ask targeted questions to ensure the generated documentation meets the project's specific needs and context.

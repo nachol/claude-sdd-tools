@@ -247,7 +247,7 @@ review-agent → fix findings → docs-agent → Delivery Checklist → Final Su
 - Reads the full plan structure from `00-overview.md` and all phase files
 - Tracks progress via tasks — can resume from a previous session
 - For each step: delegates the implementation to `implement-agent`, verifies Done-when criteria, then invokes `test-agent`
-- After all steps: invokes `review-agent` on all produced code, fixes any findings, then invokes `docs-agent`
+- After all steps: invokes `review-agent` on all produced code, fixes any findings, then invokes `docs-agent` with the plan (and spec) as the governing artifact for the contract sweep, and fixes its `code-side` rows as review findings
 - Runs the Delivery Checklist from the plan overview
 - Presents a final summary with steps completed, findings fixed, tests created, and docs updated
 
@@ -365,7 +365,7 @@ Findings that fail this gate are removed entirely — not downgraded.
 
 **What it does:** Generates and updates project documentation — README, ARCHITECTURE, CONTRIBUTING, OpenAPI specs, PERSISTENCE docs, CHANGELOG entries, and code comments on exported symbols.
 
-**When to use it:** Automatically invoked by `/implement` after review-agent completes, and by `/odd-deliver` once per outcome. Can also be used independently for initial documentation generation or to sync docs after code changes.
+**When to use it:** Automatically invoked by `/implement` after review-agent completes, and by `/odd-deliver` once per outcome. Both pass it the governing artifact (the plan folder plus `spec.md` when it exists, or the outcome card and the map) and ask for the contract sweep. Can also be used independently for initial documentation generation or to sync docs after code changes.
 
 **Scope:**
 
@@ -382,13 +382,16 @@ Findings that fail this gate are removed entirely — not downgraded.
 **When updating after code changes (vs full generation):**
 
 1. Runs `git diff` against the base branch to identify exactly what changed
-2. Updates CHANGELOG under the current version section (never creates new version sections)
-3. Updates README if any public API, endpoint, configuration, or behavior changed
-4. Updates ARCHITECTURE.md if component relationships or design decisions changed
-5. Updates OpenAPI spec if REST endpoints changed
-6. Updates PERSISTENCE.md if persisted entities changed
-7. Ensures every added/modified public symbol has a meaningful doc comment
-8. Reports all files modified with a one-line summary per change
+2. **Contract sweep** (only when a governing artifact is given): sweeps every claim of the artifact ([`references/contract-sweep.md`](references/contract-sweep.md)), checks what the docs say about each one, and classifies it before editing anything — `none`, `doc-side` (the code matches the artifact but a doc contradicts it: the doc is fixed to the artifact's value), `code-side` (the code contradicts the artifact: reported, docs left unchanged) or `unverifiable` (reported)
+3. Updates CHANGELOG under the current version section (never creates new version sections)
+4. Updates README if any public API, endpoint, configuration, or behavior changed
+5. Updates ARCHITECTURE.md if component relationships or design decisions changed
+6. Updates OpenAPI spec if REST endpoints changed
+7. Updates PERSISTENCE.md if persisted entities changed
+8. Ensures every added/modified public symbol has a meaningful doc comment
+9. Reports all files modified with a one-line summary per change
+
+**Output:** the list of files modified and, when the sweep ran, a `## Docs Contract Sweep` block: the governing artifact, a table with one row per claim (`D-n`, claim, source line, code line, doc line, drift `none | doc-side | code-side | unverifiable`, action `none | reported | fixed: … | not fixed: …`; `none` rows included), and the docs changed. The delivering skill treats each `code-side` row as a review finding and fixes the code; `unverifiable` rows go to the user (interactive skills) or through Agent Failure (agentic skills).
 
 **Responsibilities:**
 
@@ -397,6 +400,7 @@ Findings that fail this gate are removed entirely — not downgraded.
 - Only creates files that add significant value
 - Non-README documents go in the `docs/` folder
 - Does not rewrite unaffected sections when updating
+- Never edits documentation to match code that contradicts the governing artifact
 
 ---
 
@@ -511,7 +515,7 @@ Card ─▶ Gate 1 ─▶ Red ─▶ Implement (per step) ─▶ Green ─▶ Sc
 3. **Implement** — `implement-agent` per card step, with the map's Conventions and the defensive baseline as mandatory conventions; Done-when verified after each step
 4. **Green** — `test-agent` (normal mode) adds unit/integration tests (covering each declared failure mode) and drives the full suite and the acceptance tests green
 5. **Scoped Review** — `review-agent` on the files changed since the outcome's baseline commit only, checking the code against the card's Contract and Defensive contract; every finding is fixed
-6. **Docs** — `docs-agent` once for this outcome
+6. **Docs** — `docs-agent` once for this outcome, given the card and the map for the contract sweep; its `code-side` rows are fixed as review findings
 7. **Close** — acceptance tests and full suite re-run, the card's **Delivery Record** written (red and green evidence per criterion, files, tests, findings, deviations, learnings), the outcome marked `delivered` and a Learnings Log row appended
 8. **Gate 2** — if the learnings affect the backlog, the concrete changes are proposed and you approve them. Runway or north-star changes are left to `/odd-map` refine
 
@@ -1155,7 +1159,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 The plugin is tested like any other project: with a deterministic lint and an eval suite run against real Claude sessions.
 
-- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, and the inline-roles contract of the delivery skills and the loop.
+- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows).
 - **Evals:** `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold`. Cases live in [`evals/`](evals/) and use the [plugin eval format](https://code.claude.com/docs/en/plugin-evals). A case can build a fixture repository with a scaffold script and grade the result deterministically (regex, tool used). Smoke cases cost a few tens of cents each.
 
 The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
@@ -1202,7 +1206,7 @@ claude-sdd-tools/
 │   └── quality-gate-agent.md  # Independent quality verification agent
 ├── references/
 │   ├── defensive-programming.md  # Shared defensive programming baseline
-│   ├── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent
+│   ├── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent and docs-agent
 │   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
 ├── templates/
 │   ├── backlog.md             # Example backlog file
