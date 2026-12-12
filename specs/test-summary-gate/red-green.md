@@ -185,7 +185,7 @@ Total cost $0.86 (about $0.29 per run, within the ~$0.30 budget). The answer lin
 | Helper failure class | `helper failure is 'infra'` | 502 | …n exits 1 without a `test summary: ` line); 124 from `timeout`; no `python3`. A helper failure is `infra`, with its cause recorded; it never passes a unit.… |
 | Summary FAIL class | `summary FAIL is 'code-test'` | 501 | - A gate FAIL is exit 1 with one line starting with `test summary: `. A summary FAIL is `code-test`: the fix pass receives the `check` line plus the last 50 lines of the captured log. |
 
-Review fixes after Step 3.1 (both fail-closed before; now classified as specified): a count longer than 18 digits is a rule-c bad count (`COUNT_MAX_DIGITS`, self-test `R-c-huge`), and `OverflowError`/`RecursionError` from `re.compile` are `does not compile:` config errors (self-test `V-compile-overflow`). Lint self-tests: 26 cases, all passing.
+Review fixes after Step 3.1 (both fail-closed before; recorded as plan assumptions A-9 and A-10 and in spec §4.1 C rule c and §3.6 by the fix pass after quality gate step 3): a count longer than 18 digits is a rule-c bad count (`COUNT_MAX_DIGITS`, self-test `R-c-huge`), and `OverflowError`/`RecursionError` from `re.compile` are `does not compile:` config errors (self-test `V-compile-overflow`). Lint self-tests: 26 cases, all passing.
 
 ### Criteria
 

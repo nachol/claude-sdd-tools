@@ -170,7 +170,7 @@ EOF
 |-------|-------|
 | The pattern is empty | `config: invalid commands.test_summary (empty pattern)` → tick `STOPPED` |
 | The pattern contains a literal newline | `config: invalid commands.test_summary (contains a newline)` → tick `STOPPED` |
-| The pattern does not compile (`re.error`) | `config: invalid commands.test_summary (does not compile: <msg>)` → tick `STOPPED` |
+| The pattern does not compile (`re.error`, or `OverflowError`/`RecursionError` raised by `re.compile`) | `config: invalid commands.test_summary (does not compile: <msg>)` → tick `STOPPED` |
 | Group `passed` is not defined | `config: invalid commands.test_summary (missing group passed)` → tick `STOPPED` |
 | Group `failed` is not defined | `config: invalid commands.test_summary (missing group failed)` → tick `STOPPED` |
 | The masking and narrowing check | MUST skip `commands.test_summary`, because it is never run as a command (a regex may contain `\|`, `-k` or `&`) |
@@ -198,7 +198,7 @@ N/A — the loop has no configuration log line. The gate report (the item's repo
 **C. `check` rules, in order. The first rule that applies decides.**
 - a. `--exit-code` ≠ 0 → FAIL `test summary: exit status <n>`.
 - b. Normalize the log: decode it as UTF-8 with `errors="replace"`, then remove ANSI CSI sequences and `\r`. Find all matches with `re.finditer(pattern, text, re.MULTILINE)`. No match → FAIL `test summary: no match`.
-- c. For each match, in order: `passed` and `failed` MUST have participated and MUST fullmatch `[0-9]+`. `skipped`, when the group exists and participated, MUST fullmatch `[0-9]+`; when it did not participate, it is 0. The first violation → FAIL `test summary: bad count <group>=<value>`.
+- c. For each match, in order: `passed` and `failed` MUST have participated and MUST fullmatch `[0-9]+` with at most 18 digits. `skipped`, when the group exists and participated, MUST fullmatch `[0-9]+` with at most 18 digits; when it did not participate, it is 0. The first violation → FAIL `test summary: bad count <group>=<value>`.
 - d. F = Σ failed. F > 0 → FAIL `test summary: <F> failed`.
 - e. Σ passed + F = 0 → FAIL `test summary: nothing ran`.
 - f. Otherwise PASS `test summary: <P> passed, 0 failed, <S> skipped (<k> matches)`.
@@ -319,6 +319,7 @@ N/A — stdlib only.
 | D-2 | 1 | Problem framing, SC, glossary, NFRs | Accepted with changes: match rule moved to Phase 2; deterministic applier criterion (SC-5); separate output capture | advisor-reviewed | Cargo multi-binary summaries; mixed `$CMD` output in past gates |
 | D-3 | 2 | Design | Helper (`validate`/`check`), stdin heredoc, rules a–f summed, config-error stop, lint check 10, one eval with 2 scenarios | advisor-reviewed | Strict exit/stdout contract; helper failure = infra; fail-closed format documented; prose rules for the eval |
 | D-4 | 2 | Proceed to specification? | Proceed; settled summary FAIL = code-test, validate non-0/3 = STOPPED, skipped optional = 0, eval reads the skill file, scenario A defeats last-match | advisor-reviewed | N/A areas: concurrency, NFRs, internal mapping |
+| D-6 | impl | Review findings 1-1 and 3-DP3 | Count cap of 18 digits in rule c (A-9); `OverflowError`/`RecursionError` from `re.compile` are `does not compile:` (A-10) | self-decided | Both fail-closed before; they turn a helper failure (`infra`) into the declared outcome. Recorded after quality gate step 3 flagged them as undeclared |
 | D-5 | 3 | Spec review | Applied: SC-4 anchors + inspection table; one templated string list (verbatim in skill, concrete in self-tests, prefix-only for compile errors); eval Read evidence + Skill fallback, allowed_tools Read/Glob/Grep; graders require scenario → FAIL → reason, no PASS; bad-count value repr-truncated, literal-newline pattern = config error, `timeout 120` on helper calls; Nothing-ran bullet edit named; hand-copy unquoting limit | advisor-reviewed | five blocking fixes |
 
 ## Appendix B. Open Questions for the Requester
