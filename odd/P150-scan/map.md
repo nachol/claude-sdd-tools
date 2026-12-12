@@ -80,7 +80,7 @@ A tick picks the first eligible backlog item with a header scan, and reads no pr
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | A tick picks the first eligible backlog item with a header scan, reads no prose of other items, and skips (and names) an item whose yaml block has no `id:` | Long fixture: the ready item is named, the no-`id` item is named as skipped, zero Reads of `/cwd/backlog.md`; lint pins the rule | — | pending | high |
+| O-01 | A tick picks the first eligible backlog item with a header scan, reads no prose of other items, and skips (and names) an item whose yaml block has no `id:` | Long fixture: the ready item is named, the no-`id` item is named as skipped, zero Reads of `/cwd/backlog.md`; lint pins the rule | — | in-progress | high |
 
 Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | medium | low`. Dependencies are outcome IDs, comma-separated, or `—`.
 
@@ -97,7 +97,9 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 
 ## 5. Learnings Log
 
-None yet.
+| Date | Outcome | Learning | Map change |
+|------|---------|----------|------------|
+| 2026-12-12 | O-01 | With the skill loaded, the model still reads the whole backlog file in about 60% of runs (green attempts 2/3, 2/6, 2/10 across three wordings and placements); skill text alone does not make the header scan reliable enough for a single-run smoke gate | Outcome BLOCKED; SC-2 as written (smoke eval) needs a human decision: keep the lint and make the eval non-gating, enforce the scan differently (e.g. a helper the eval can run), or drop the item |
 
 ## 6. Decision Log
 
@@ -107,6 +109,9 @@ None yet.
 | D-2 | 2 | "Script or Grep" (pre-made decision) | Grep / Read ranges in skill text; no script | from-evidence | No Bash in smoke cases (CLAUDE.md) |
 | D-3 | 2–3 | Runway R-1..R-3 and backlog | Accepted with corrections: Grep result authoritative (no confirming Read for a no-`id` header); grader path anchored to `/cwd/backlog\.md`; Grep availability verified in kept traces; red-outcome table recorded in 3.1; one outcome O-01 with the no-`id` failure path; rule placed away from `SKILL.md:106`–`107` | advisor-reviewed | Advisor: `max: 0` must agree with the failure path; `templates/backlog.md` would match an unanchored pattern |
 | D-4 | 3 | Slicing granularity | One outcome (S item) | from-input | Routing note 1 in the item input |
+| D-5 | deliver/O-01 | Gate 1: approve card O-01 | Approved after one change request: docs (README, CLAUDE.md) in scope and check named by contract, not number; skipped-item line placed in the tick response text before the Result block; hold item added to the fixture (hold now tested); mutants run by cd into the temp copy | advisor-reviewed | Advisor: invalid-item rule verified against backlog.md and templates/backlog.md (every `## ` header has an `id:`); timeout_seconds is a valid key |
+| D-6 | deliver/O-01 | E-1: green 2/3 | Make the Step 3 line self-contained and imperative (deviation), green bar raised to 6/6 | advisor-reviewed | No measurable effect (2/6) |
+| D-7 | deliver/O-01 | E-2/E-3: green 2/6, Read always after the skill loaded | One last candidate, a prohibition in the source-operations row and in Rules, tried in the working tree with 10 runs; stop if not 10/10 | advisor-reviewed | 2/10 → reverted; outcome BLOCKED |
 
 ## 7. Open Questions for the Requester
 

@@ -78,6 +78,8 @@ Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-revi
 ### File source
 
 - **`backlog.md`** (or `--source file:<path>`) is **human-authored input only**. Each item is a level-2 section (`## <title>`) whose first fenced `yaml` block holds `id`, `title`, `links` (optional list) and `status: ready | hold` (optional; missing = `ready`). The prose under the block is the item description. See `${CLAUDE_PLUGIN_ROOT}/templates/backlog.md`. **The loop never writes this file**, so item branches never touch it and never conflict on it.
+- **Header scan.** `eligible_items()` finds items with one Grep on the backlog file, never a Read: pattern `^(## |id:|status:)`, `output_mode: content`, `-n: true`, `head_limit: 0` (the complete result; the default truncates). Lines before the first `## ` header are ignored; each `## ` header pairs with the `id:` and `status:` lines that follow it up to the next `## ` header, and this Grep result is authoritative for eligibility.
+- **Invalid item.** A `## ` header with no `id:` line before the next `## ` header is skipped without any Read and named in the tick's response text, before the Result block, as `invalid backlog item skipped: <header title> (line <n>): no id` (an item without an id has no report file, and the Result fields are pinned); it is never eligible.
 - Loop-managed state lives in **`.agentic-backlog/state.json`**, reports in **`.agentic-backlog/reports/<id>.md`**. On the first tick, create the directory and add `.agentic-backlog/` to **`.git/info/exclude`** (local, untracked) if it is not already ignored — never to `.gitignore`, so the loop never dirties a tracked file outside a unit branch. The [event log](#event-log) is **`.agentic-backlog/events.jsonl`** (also for the GitHub source).
 - `state.json` shape:
 
@@ -388,6 +390,8 @@ Go to [End of tick](#end-of-tick).
 ### Step 3 — Start the next ready item
 
 Take the first item of `eligible_items()`. If there is none, go to Step 4.
+
+File source: do not Read the backlog file to select. Run one Grep on it (pattern `^(## |id:|status:)`, `output_mode: content`, `-n: true`, `head_limit: 0`) and decide eligibility from that result and `state.json` only, as in [File source](#file-source); an invalid item is skipped and named in the tick report, and only the selected item's prose is read (Read with `offset`/`limit`, its header line up to the next `## ` header), when triaging it.
 
 1. **Triage.** Launch `triage-agent` with the item (title, description, links) and the repository path. Parse its `## Triage Result` block. If confidence is not `high`, write a Decision Brief with the verdict and reasons and consult the advisor; adopt its correction unless you have concrete evidence against it. Persist the final Triage Result (`set_state(..., triage, status: triaged)`) and append it to the report.
 2. **Route by verdict:**
