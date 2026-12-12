@@ -80,7 +80,7 @@ One gate run reports every checkable claim of the governing artifact with a verd
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | A gate run on a deliverable lists every contract claim of its governing artifact with a verdict and FAILs listing every mismatch (walking skeleton: shared reference + gate output format + new smoke eval) | New smoke eval (≥ 6 claims, 3 violated in low-salience categories, ≥ 1 outside the Contract section): one regex per claim row with its verdict passes, failing first on the unmodified agent; a claim with no implementing code gets `missing` | — | pending | high |
+| O-01 | A gate run on a deliverable lists every contract claim of its governing artifact with a verdict and FAILs listing every mismatch (walking skeleton: shared reference + gate output format + new smoke eval) | New smoke eval (≥ 6 claims, 3 violated in low-salience categories, ≥ 1 outside the Contract section): one regex per claim row with its verdict passes, failing first on the unmodified agent; a claim with no implementing code gets `missing` | — | delivered | high |
 | O-02 | Before an outcome or plan closes, docs-agent runs the same sweep against the docs, reports doc-side drift with file:line and fixes it, and the delivery skills pass it the governing artifact | New read-only smoke eval: README contradicting the code on ≥ 2 claims → both reported as doc-side drift; code contradicting the spec → reported as code-side drift, docs not changed; lint confirms the four delivery skills pass the artifact path and ask for the sweep | O-01 | pending | medium |
 
 Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | medium | low`. Dependencies are outcome IDs, comma-separated, or `—`.
@@ -97,7 +97,9 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 
 ## 5. Learnings Log
 
-None yet.
+| Date | Outcome | Learning | Map change |
+|------|---------|----------|------------|
+| 2026-12-12 | O-01 | 1.4.0 already found every mismatch in one round on the fixture; the value is the exhaustive per-claim inventory. Bare-digit regex graders collide with claim ids; fix entries must quote their claim to be gradeable. Eval cost ~$0.33/run | none — O-02 unchanged (reuse the verbatim-quoting and claim-naming rules) |
 
 ## 6. Decision Log
 
@@ -106,6 +108,7 @@ None yet.
 | D-1 | 1–3 | Framing, runway and slicing (one batched consultation for a size-M item) | As written in sections 1–4 | advisor-reviewed | Advisor amendments adopted: claims defined beyond the Contract section; verdicts add `unverifiable`; extra-symbol rule kept; format inline in each agent; claims table before the fix list; red phase graded per claim row incl. `match` rows; docs-agent invocation checked |
 | D-2 | 1 | Is the "no change to delivery skills" non-goal valid? | No — dropped; O-02 includes passing the governing artifact to docs-agent | from-evidence | grep: agentic-implement / agentic-odd-deliver / spec-implement / odd-deliver launch docs-agent without the spec or card path |
 | D-3 | 1 | Repository content naming | Refer to the reporting project generically | from-input | User instruction 2026-12-12 (public repository) |
+| D-4 | deliver/O-01 | Gate 1: approve the O-01 card? | Approved with change request: verdict cells may be bold/backticked; Claim cell quotes artifact literals verbatim; exit-status graders anchored on the literal 7; after Green the case must pass all graders in 3/3 runs (fix by tightening the agent, never by loosening graders); cost > ~$0.30 recorded as deviation | advisor-reviewed | Stability matters because the case joins the repo gate at threshold 1.0 with runs: 1 |
 
 ## 7. Open Questions for the Requester
 
