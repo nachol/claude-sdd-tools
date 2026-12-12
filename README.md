@@ -648,9 +648,9 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 | 1 | Traceability | Every success/acceptance criterion maps to a test that actually exercises it (file, name, assertion cited); demo criteria are run read-only and their output compared; every changed file is justified by the scope (lockfiles, generated code, docs and the unit's own governing artifacts excepted) |
 | 2 | Test quality | Tests go through public entry points; no empty or tautological assertions; mocks only at external boundaries; failure paths covered; no skipped or disabled tests introduced |
 | 3 | Defensive baseline | The declared Defensive contract is implemented at the changed code; baseline rules are honored at the changed boundaries |
-| 4 | Contract fidelity | Exposed types, signatures, errors and config match the spec/card contract; no extra exposed symbols |
+| 4 | Contract fidelity | Every checkable claim of the governing artifact — Contract section, success/acceptance criteria and prose — is swept ([`references/contract-sweep.md`](references/contract-sweep.md)) and given a verdict against the code, `match` claims included; exposed types, signatures, errors and config match the spec/card contract; no extra exposed symbols |
 
-**Output:** a `## Quality Gate Result` block with `Overall: PASS | FAIL`, a table with one row per check or problem (evidence and fix hint), and a list of **failures for the fix pass**, each tagged `code` (for implement-agent) or `test` (for test-agent).
+**Output:** a `## Quality Gate Result` block with `Overall: PASS | FAIL`, a table with one row per check or problem (evidence and fix hint), a **Contract claims** table with one row per claim (`C-n`, claim, source line, code line, verdict `match | mismatch | missing | unverifiable`; every non-`match` claim is a check-4 FAIL), and a list of **failures for the fix pass**, each tagged `code` (for implement-agent) or `test` (for test-agent).
 
 **Responsibilities:**
 
@@ -1202,6 +1202,7 @@ claude-sdd-tools/
 │   └── quality-gate-agent.md  # Independent quality verification agent
 ├── references/
 │   ├── defensive-programming.md  # Shared defensive programming baseline
+│   ├── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent
 │   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
 ├── templates/
 │   ├── backlog.md             # Example backlog file
