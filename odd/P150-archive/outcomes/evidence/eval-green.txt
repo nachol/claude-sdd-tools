@@ -1,0 +1,12 @@
+# O-01 green — eval cases after Step 1 (skill text as in card section 5.1)
+# Command per case: claude plugin eval . --case <case> --ablation none --runs 3 -j 3 --trust-plugin --no-publish --scaffold --keep-temp
+
+backlog-archive-proposes-done-items  score 1.00  PASS 100%  3 runs  $0.36
+  every run: archive-file, count-line, done-bl-11, done-bl-14, done-bl-19-no-pr, no-decoy, skill-loaded all pass (7/7)
+
+backlog-archive-no-state  score 1.00  PASS 100%  3 runs  $0.32
+  every run: no-state-line, nothing-proposed, skill-loaded all pass (3/3)
+
+# Re-run after the Scoped Review change request (skill text steps 1, 2, 5, 6 and the Procedure intro clarified)
+backlog-archive-proposes-done-items  score 1.00  PASS 100%  3 runs  $0.36  (7/7 graders every run)
+backlog-archive-no-state             score 1.00  PASS 100%  3 runs  $0.32  (3/3 graders every run)

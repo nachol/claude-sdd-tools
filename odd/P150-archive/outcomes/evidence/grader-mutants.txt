@@ -1,0 +1,4 @@
+PASS G1 no-decoy expected=match got=match
+PASS G2 no-decoy expected=no match got=no match
+PASS G3 nothing-proposed expected=match got=match
+PASS G4 nothing-proposed expected=no match got=no match
