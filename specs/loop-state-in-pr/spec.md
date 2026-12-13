@@ -196,8 +196,8 @@ Runtime errors in the skills (behaviour, not lint):
 
 | Situation | Behaviour |
 |---|---|
-| A block write fails past its REST fallback | Queued in `pending_sync` (`pr-state-block`) and retried at tick start. Not a unit failure, not `infra` |
-| A label removal fails past its fallback | Queued (`pr-label-remove`). The label is ignored while the entry is pending |
+| A block write fails past its REST fallback | Queued in `pending_sync` (`pr-state-block`) and retried at tick start. Not a unit failure, not `infra`. Verification: review only (D-17). |
+| A label removal fails past its fallback | Queued (`pr-label-remove`). The label is ignored while the entry is pending. Verification: review only (D-17). |
 | A block read finds an invalid block | It counts as no block, the reason goes into the report, and the branch step runs |
 | `gh api user` fails | No PR is a loop PR this tick. Reconstruction reads no block and its branch step uses "PR for a branch" unfiltered (the pre-change rule). The pre-step reads nothing. The failure is recorded as a fallback |
 
@@ -464,7 +464,7 @@ N/A.
 | EC-10 | The branch was deleted after merge (auto-delete) | Found through "Loop PRs" and the block. The item is not re-triaged |
 | EC-11 | Two marker lines in the body, invalid JSON, `version` ≠ 1, or `branch` ≠ PR head | No block, with the reason in the report. The branch step runs Verification: review only (D-16). |
 | EC-12 | `guidance` contains `-->` or `<script>` | Written as `\u003e`/`\u003c` escapes. JSON parsing restores the text |
-| EC-13 | The block write fails (5xx, GraphQL error, body over GitHub's 65,536-character limit) | Queued in `pending_sync` (`pr-state-block`) and retried every tick. A container that dies first loses the queue; the block then lags by those writes (limitation) |
+| EC-13 | The block write fails (5xx, GraphQL error, body over GitHub's 65,536-character limit) | Queued in `pending_sync` (`pr-state-block`) and retried every tick. A container that dies first loses the queue; the block then lags by those writes (limitation). Verification: review only (D-17). |
 | EC-14 | `/unblock` comment `createdAt` ≤ `blocked_at` (an old unblock from a previous block), or within clock skew | Ignored. Skew is a stated limitation Verification: review only (D-16). |
 | EC-15 | The label is present but its removal is pending in `pending_sync` | The label is ignored until the removal syncs, so a re-blocked item is not unblocked again Verification: review only (D-16). |
 | EC-16 | `/unblock` with empty text, and the label | `status: ready`; the existing `guidance` is kept |
@@ -475,7 +475,7 @@ N/A.
 | EC-21 | No remote, or `gh` not authenticated | Unchanged: GitHub operations are not attempted (file source) or end in `ERROR` (GitHub source). Reconstruction uses local branches only |
 | EC-22 | GitHub source | Unchanged. Its unrestricted comment authors are a known gap (decision 13) |
 | EC-23 | `gh api user` fails (for example an installation token) | No loop PRs this tick. Reconstruction reads no block and uses the branch step with "PR for a branch" unfiltered (the pre-change rule). The PR-unblock pre-step reads nothing. The failure is recorded as a fallback Verification: review only (D-16). |
-| EC-24 | The repository has no `agent:unblocked` label | Created (idempotent) when a block with `status: blocked` is written. If creation fails, the failure is recorded in the report; a human can still create the label or use `/unblock` |
+| EC-24 | The repository has no `agent:unblocked` label | Created (idempotent) when a block with `status: blocked` is written. If creation fails, the failure is recorded in the report; a human can still create the label or use `/unblock`. Verification: review only (D-17). |
 | EC-25 | A queued `pr-state-block` entry fails again after a newer write succeeded | Impossible by rule: the success drops the queued entries, and a retry always rebuilds from the current state |
 | EC-26 | The item's `branch` differs from its `pr` head (ODD item started its next outcome; `needs-input` with `branch: null`) | No block write. The previous PR keeps its last block |
 
@@ -509,7 +509,7 @@ A container that dies after `state.json` is written but before the block write l
 
 ### 6.2 Error Wrapping Logic
 
-Primary command, then one REST retry (existing rule). For the write operations ("Edit PR body", "Labels on a PR"), a failure past the fallback goes to `pending_sync`, and the unit carries on. For the read operations, a failure past the fallback means the item gets no block (Reconstruction) or is not unblocked (pre-step) this tick, and the fallback is recorded. Neither is an `infra` failure of a unit, because no unit runs yet. Authentication failure stays `ERROR` for the GitHub source and "no push/PR" for the file source, as today.
+Primary command, then one REST retry (existing rule). For the write operations ("Edit PR body", "Labels on a PR"), a failure past the fallback goes to `pending_sync`, and the unit carries on. For the read operations, a failure past the fallback means the item gets no block (Reconstruction) or is not unblocked (pre-step) this tick, and the fallback is recorded (verification: review only, D-17). Neither is an `infra` failure of a unit, because no unit runs yet. Authentication failure stays `ERROR` for the GitHub source and "no push/PR" for the file source, as today.
 
 ## 7. Explored and Discarded
 
@@ -834,6 +834,7 @@ N/A. `gh` and `git` are already required, and no new tool is introduced.
 | D-14 | 3 | R-1 review fixes | Behaviour changes: (1) "PR for a branch" means loop PRs only at every call site (`--author`, `isCrossRepository==false`; REST `head.repo.full_name == {o}/{r}`, `user.login`); only Reconstruction keeps the unfiltered rule when the login is unreadable. (2) Filter before reading: "Loop PRs" fetches bodies only for loop PRs, comments are selected by association in `jq`; text from non-loop PRs or untrusted comments is never read as instructions. (3) New "Collaborator permission" row and check (`admin`, `maintain`, `write`, `triage`). (4) A failed "Loop PRs", "PR body" or "PR labels and comments" read gives no block or no unblock this tick and is not `infra`. (5) Lines split on `\r?\n`, trailing whitespace stripped; `/unblock` first line trimmed. (6) Reconstruction sets `blocked_at` to now for a `blocked` without one; a missing `blocked_at` accepts no comment; Failure handling step 2 and Infra step 3 name `blocked_at`. (7) `pr-label-remove` payload `{"pr": <n>, "label": "agent:unblocked"}`, a 404 counts as done. (8) `agent:unblocked` is removed when an item becomes `blocked`, after the End-of-tick block write. (9) workflow-status ignores PRs closed without merge and uses the highest-numbered open or merged loop PR. (10) fixture: `body` added to the loop-PR list entries (the §8.1 fixture block is updated). (11) README: block rewritten when its fields change; file-source unblock text names the label and `/unblock <guidance>`. (12) The pre-step identifies a loop PR per "Loop PRs" or `gh pr view`. (13) Items changed at tick start queue `pr-state-block` when the tick stops early. (14) `guidance` and `refine_pending` are public in the PR body: no secrets. Graders, `case.yaml`, `prompt.md`, the lint, Result blocks and the status and stage lists are unchanged. Recorded as plan A-15; L-4 declined, plan A-16 | advisor-reviewed | — |
 | D-15 | gate | Quality gate FAIL: fixture changed after red; check-12 rows 1, 2, 4 untested | D-14 item 10 (L-5 fixture `body`) reverted: the §8.1 fixture is the red-run text again (consistent with the delivered "Loop PRs" row, which no longer fetches `body`); green re-run 3/3; mutants M9–M11 added | from-evidence | Plan A-18 |
 | D-16 | gate | Re-gate FAIL: declared runtime failure modes have no automated test | Scoped out of automated verification for this item: the Step 1b pre-step (EC-1, EC-14, EC-15) and the EC-11 / EC-23 fallbacks are review-only. Covered by tests: check 12 (strings, not behaviour) and the reconstruction trust filter (eval, three traps). Residual risk: the §1.1 steering constraint has no behavioural test for `/unblock`. Follow-up smoke case left to the human | advisor-reviewed (E-2) | Plan A-19 |
+| D-17 | gate | Re-gate FAIL 3: remaining declared runtime failure modes have no automated test | Human decision, 2026-12-13: accept review-only verification for §3.3 runtime rows 1–2 (block write failure; label removal failure), EC-13, EC-24 and the §6.2 read failure (a read failing past its REST fallback gives no block or no unblock this tick), with the same treatment as D-16. No new eval cases. Covered by automated tests: check 12 (fixed strings, 11 rows, mutants M1–M11) and the reconstruction trust filter (eval, three traps). Residual risk: a regression in the `pending_sync` queueing of a failed block write or label removal, in the `agent:unblocked` label creation, or in the read-failure fallback would not be caught by any test; check 12 pins the strings of these rules, not their behaviour | human decision (2026-12-13) | Plan A-20 |
 
 ## Appendix B. Open Questions for the Requester
 

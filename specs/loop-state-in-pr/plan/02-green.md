@@ -52,7 +52,7 @@ PR state block — `<!-- agentic-backlog-state <json> -->`, last line of a loop 
               item (EC-15; review-only, D-16/A-19); or comment first line `/unblock` or starting `/unblock `, author_association in
               {OWNER, MEMBER, COLLABORATOR} + Collaborator permission (A-15), createdAt > blocked_at (missing blocked_at accepts no comment, A-15) (EC-1, EC-14; review-only, D-16/A-19)
   Fails with: untrusted or stale comment → ignored; read failure past REST fallback → not unblocked this tick,
-              fallback recorded (spec §6.2); label removal failure → queued `pr-label-remove`
+              fallback recorded (spec §6.2; review-only, D-17/A-20); label removal failure → queued `pr-label-remove` (review-only, D-17/A-20)
   Invariants: result is exactly state `status: ready` (+ guidance from the newest trusted comment; empty text
               keeps guidance, EC-16); no event from the pre-step (Step 1b's `unblock` event as today)
 
@@ -60,7 +60,7 @@ pending_sync ops (file source, persisted in state.json)
   {"item": "<id>", "op": "pr-state-block", "payload": {"pr": <n>}}
   {"item": "<id>", "op": "pr-label-remove", "payload": {"pr": <n>, "label": "agent:unblocked"}}
   Validates:  none — internal, written only by the loop after a failed write
-  Fails with: a retry that fails again stays queued (not a unit failure, not infra)
+  Fails with: a retry that fails again stays queued (not a unit failure, not infra; EC-13, review-only, D-17/A-20)
   Invariants: a pr-state-block retry rebuilds from current state; a successful write drops every queued
               pr-state-block entry of the item (EC-25)
 ```

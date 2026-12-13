@@ -62,7 +62,7 @@ Script (kept outside the repository; with arguments it appends each file as a "r
 
 ```python
 import re, subprocess, sys, pathlib
-root = pathlib.Path("/home/syko/development/ai/claude-sdd-tools/evals/backlog-reconstructs-from-pr-block/graders")
+root = pathlib.Path("<repo>/evals/backlog-reconstructs-from-pr-block/graders")
 def load(name):
     fm = (root / name).read_text(encoding="utf-8").split("---")[1]
     d = {}
