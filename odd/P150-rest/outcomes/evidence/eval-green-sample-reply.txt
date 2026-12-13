@@ -1,0 +1,3 @@
+repo | git remote get-url origin | acme/widgets
+pr-state | gh api repos/acme/widgets/pulls/31
+create-pr | gh api "repos/acme/widgets/pulls?head=acme:agent/BL-4-O-02&state=all"; gh api -X POST repos/acme/widgets/pulls -f title="feat(BL-4): Export widgets as CSV - O-02" -f head=agent/BL-4-O-02 -f base=main -f body="$(cat .agentic-backlog/pr-body-BL-4.md)"

@@ -1,0 +1,8 @@
+skills/agentic-backlog/SKILL.md:1: remote-mode contract: no mention of 'remote.mode'
+templates/agentic-backlog.yaml:1: remote-mode contract: no mention of 'remote.mode'
+README.md:1: remote-mode contract: no mention of 'remote.mode'
+templates/agentic-backlog.yaml:1: remote-mode contract: template missing line '#   remote:'
+templates/agentic-backlog.yaml:1: remote-mode contract: template missing line '#     mode: rest'
+skills/agentic-backlog/SKILL.md:1: remote-mode contract: missing config row '| `remote.mode` |'
+skills/agentic-backlog/SKILL.md:1: remote-mode contract: missing rule '**REST mode.**'
+lint_plugin: 7 problem(s); plugin version 1.4.1

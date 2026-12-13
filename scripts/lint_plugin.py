@@ -1638,6 +1638,138 @@ def check_pr_servicing_contract(root: Path) -> None:
                PS_PREFIX + f"bullet out of order: must follow '{PS_BEFORE}' and precede '{PS_AFTER}'", root)
 
 
+# Remote-mode contract (card: odd/P150-rest/outcomes/O-01-rest-mode-routing.md).
+RM_PREFIX = "remote-mode contract: "
+RM_SKILL = "skills/agentic-backlog/SKILL.md"
+RM_TEMPLATE = "templates/agentic-backlog.yaml"
+RM_KEY = "remote.mode"
+# Files that must mention RM_KEY (raw substring), in report order.
+RM_KEY_FILES: Tuple[str, ...] = (RM_SKILL, RM_TEMPLATE, "README.md")
+# Exact lines (trailing whitespace ignored) required in RM_TEMPLATE.
+RM_TEMPLATE_LINES: Tuple[str, ...] = (
+    "#   remote:",
+    "#     mode: rest",
+)
+RM_ROW = "| `remote.mode` |"   # line prefix: the Project config row in RM_SKILL
+# Required verbatim on the RM_ROW line.
+RM_ROW_PHRASES: Tuple[str, ...] = (
+    "| `auto` |",
+    "`rest`",
+    "treated as `auto`",
+)
+RM_INTRO = "Every git-remote and GitHub operation goes through this table."  # line prefix
+RM_RULE = "**REST mode.**"     # line prefix: the REST-mode rule, the next paragraph after RM_INTRO
+# Required verbatim on the RM_RULE line, in report order.
+RM_PHRASES: Tuple[str, ...] = (
+    "With `remote.mode: rest` in the [project config](#project-config)",
+    "this rule takes precedence over the paragraph above",
+    "every GitHub operation the skill names",
+    "in this table or anywhere else in this skill",
+    "no porcelain `gh` subcommand runs",
+    "Git commands, such as the push, are unchanged",
+    "There is no porcelain retry",
+    "a 401 on the tick's first `gh api repos/{o}/{r}…` call is an authentication failure (see (c))",
+    'a 403 on a specific operation stays "not permitted"',
+    "except a 403 or 429 whose message names a rate limit, which is `infra`",
+    "a `422 already exists` from a create means it is done",
+    "any other failing REST call is an `infra` failure",
+    "not listed under `Fallbacks used`",
+    "Read `remote.mode` before the tick's first GitHub call",
+    "when [Reconstruction](#file-source) needs one, run `git fetch` and read the project config first",
+    "the last two path segments of `git remote get-url origin`",
+    "ignoring a trailing `/`, then with a trailing `.git` stripped",
+    "(for an scp-style `git@host:o/r.git`, the part after the colon)",
+    "never matched against a `github.com` pattern",
+    "`gh label list` → `gh api repos/{o}/{r}/labels --paginate`",
+    "(c) there is no separate authentication check (no `gh auth status`)",
+    "a 401 on the tick's first `gh api repos/{o}/{r}…` call (any endpoint under it)",
+    "or `gh` reporting that it is not logged in",
+    'with no token, `gh api` exits 4 with a "gh auth login" message and sends no request',
+    "is the authentication `ERROR` for the GitHub source",
+    "for the file source it is handled as `gh` not being authenticated under [Git policy](#git-policy--scoped-exception)",
+    "no PR or merge is attempted, a branch already pushed stays",
+    "the unit stops at `in-review` with the reason recorded",
+    "within `ci.watch_timeout_s`",
+    "zero check-runs and zero statuses only ends the wait",
+    "exactly as it does when `gh pr checks` reports no checks under `auto`",
+    "`gh api repos/{o}/{r}/actions/runs/<run-id>/jobs`",
+    "is best effort",
+    "record it under **Needs human attention**",
+    "`config: invalid remote.mode '<value>' (treated as auto)`",
+    "the tick runs as `auto`",
+    "are read with `per_page=100` and `--paginate`",
+    "if fewer check-runs (or jobs) are read than the response's `total_count`, CI is pending",
+    "counts as failing past its fallback for [Unsynced GitHub writes](#remote-operations) and [Failure handling](#failure-handling)",
+    "classified in this order, so states cannot overlap",
+    "(1) no checks: zero check-runs and zero statuses",
+    "(2) pending: any check-run not `completed`, a combined status `pending` with at least one status, or the `total_count` shortfall",
+    "(3) red: any check-run conclusion other than `success`, `neutral` or `skipped` (this includes `cancelled`), or a combined status `failure` or `error`",
+    "(4) green: otherwise",
+)
+
+
+def check_remote_mode_contract(root: Path) -> None:
+    """Remote-mode contract: `remote.mode` appears in the agentic-backlog
+    skill, the config template and README; the template has the commented
+    `remote:` / `mode: rest` example; the skill has the Project config row and
+    the REST-mode rule as the first paragraph after the Remote operations
+    intro, with every pinned phrase on the rule line.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed RM_PREFIX
+    Invariants: reads RM_KEY_FILES only; appends to `problems` only; never
+                alters other checks; called right before check_gate_output_contract
+    """
+    texts: Dict[str, str] = {}
+    for rel in RM_KEY_FILES:
+        path = root / rel
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            report(path, 1, RM_PREFIX + "file does not exist", root)
+            continue
+        except (OSError, UnicodeDecodeError) as error:
+            report(path, 1, RM_PREFIX + f"cannot read file ({type(error).__name__})", root)
+            continue
+        texts[rel] = text
+        if RM_KEY not in text:
+            report(path, 1, RM_PREFIX + f"no mention of '{RM_KEY}'", root)
+    template = texts.get(RM_TEMPLATE)
+    if template is not None:
+        have = {ln.rstrip() for ln in template.splitlines()}
+        for want in RM_TEMPLATE_LINES:
+            if want not in have:
+                report(root / RM_TEMPLATE, 1, RM_PREFIX + f"template missing line '{want}'", root)
+    skill = texts.get(RM_SKILL)
+    if skill is None:
+        return
+    skill_path = root / RM_SKILL
+    lines = skill.splitlines()
+    row = next((i for i, ln in enumerate(lines) if ln.startswith(RM_ROW)), None)
+    if row is None:
+        report(skill_path, 1, RM_PREFIX + f"missing config row '{RM_ROW}'", root)
+    else:
+        for phrase in RM_ROW_PHRASES:
+            if phrase not in lines[row]:
+                report(skill_path, row + 1, RM_PREFIX + f"config row missing '{phrase}'", root)
+    intro = next((i for i, ln in enumerate(lines) if ln.startswith(RM_INTRO)), None)
+    if intro is None:
+        report(skill_path, 1, RM_PREFIX + f"missing intro paragraph '{RM_INTRO}'", root)
+    rule = next((i for i, ln in enumerate(lines) if ln.startswith(RM_RULE)), None)
+    if rule is None:
+        report(skill_path, 1, RM_PREFIX + f"missing rule '{RM_RULE}'", root)
+        return
+    for phrase in RM_PHRASES:
+        if phrase not in lines[rule]:
+            report(skill_path, rule + 1, RM_PREFIX + f"rule missing phrase '{phrase}'", root)
+    if intro is not None:
+        following = next((i for i in range(intro + 1, len(lines)) if lines[i].strip()), None)
+        if following != rule:
+            report(skill_path, rule + 1,
+                   RM_PREFIX + f"rule out of place: must be the next paragraph after '{RM_INTRO}'", root)
+
+
 # --- Gate-output contract (card: odd/P150-gate-output/outcomes/O-01-gate-log-summary.md) ---
 
 GO_PREFIX = "gate-output contract: "
@@ -1994,6 +2126,7 @@ def main() -> int:
     check_test_summary_contract(root)
     check_plugin_version_contract(root)
     check_pr_servicing_contract(root)
+    check_remote_mode_contract(root)
     check_gate_output_contract(root)
     for p in problems:
         print(p)

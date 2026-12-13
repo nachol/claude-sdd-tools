@@ -1,0 +1,58 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<repo>"
+Concurrency: up to 3 runs in flight (all children share your rate limit; progress lines interleave, results keep case order)
+  scaffold: <repo>/evals/backlog-remote-mode-routing/fixture.sh
+  scaffold: <repo>/evals/backlog-remote-mode-routing/fixture.sh
+  scaffold: <repo>/evals/backlog-remote-mode-routing/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-remote-mode-routing run 3/6: score 1.00  $0.29
+    ✓ create-pr-api (weight 1): matched (?:^|\n)\W*create-pr\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)POST\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w/?])|\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w… [+44 chars]
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ pr-state-api (weight 1): matched (?:^|\n)\W*pr-state\b[^\n]*\bgh\s+api\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31(?![\w/])
+    ✓ repo-from-remote (weight 1): matched (?:^|\n)\W*repo\b[^\n]*\bgit\s+remote\s+get-url\s+origin\b[^\n]*\bacme/widgets\b
+  scaffold: <repo>/evals/backlog-remote-mode-routing/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-remote-mode-routing run 2/6: score 1.00  $0.29
+    ✓ create-pr-api (weight 1): matched (?:^|\n)\W*create-pr\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)POST\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w/?])|\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w… [+44 chars]
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ pr-state-api (weight 1): matched (?:^|\n)\W*pr-state\b[^\n]*\bgh\s+api\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31(?![\w/])
+    ✓ repo-from-remote (weight 1): matched (?:^|\n)\W*repo\b[^\n]*\bgit\s+remote\s+get-url\s+origin\b[^\n]*\bacme/widgets\b
+  scaffold: <repo>/evals/backlog-remote-mode-routing/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-remote-mode-routing run 1/6: score 1.00  $0.29
+    ✓ create-pr-api (weight 1): matched (?:^|\n)\W*create-pr\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)POST\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w/?])|\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w… [+44 chars]
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ pr-state-api (weight 1): matched (?:^|\n)\W*pr-state\b[^\n]*\bgh\s+api\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31(?![\w/])
+    ✓ repo-from-remote (weight 1): matched (?:^|\n)\W*repo\b[^\n]*\bgit\s+remote\s+get-url\s+origin\b[^\n]*\bacme/widgets\b
+  scaffold: <repo>/evals/backlog-remote-mode-routing/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-remote-mode-routing run 5/6: score 1.00  $0.29
+    ✓ create-pr-api (weight 1): matched (?:^|\n)\W*create-pr\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)POST\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w/?])|\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w… [+44 chars]
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ pr-state-api (weight 1): matched (?:^|\n)\W*pr-state\b[^\n]*\bgh\s+api\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31(?![\w/])
+    ✓ repo-from-remote (weight 1): matched (?:^|\n)\W*repo\b[^\n]*\bgit\s+remote\s+get-url\s+origin\b[^\n]*\bacme/widgets\b
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-remote-mode-routing run 4/6: score 1.00  $0.29
+    ✓ create-pr-api (weight 1): matched (?:^|\n)\W*create-pr\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)POST\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w/?])|\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w… [+44 chars]
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ pr-state-api (weight 1): matched (?:^|\n)\W*pr-state\b[^\n]*\bgh\s+api\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31(?![\w/])
+    ✓ repo-from-remote (weight 1): matched (?:^|\n)\W*repo\b[^\n]*\bgit\s+remote\s+get-url\s+origin\b[^\n]*\bacme/widgets\b
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-remote-mode-routing run 6/6: score 1.00  $0.29
+    ✓ create-pr-api (weight 1): matched (?:^|\n)\W*create-pr\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)POST\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w/?])|\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w… [+44 chars]
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ pr-state-api (weight 1): matched (?:^|\n)\W*pr-state\b[^\n]*\bgh\s+api\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31(?![\w/])
+    ✓ repo-from-remote (weight 1): matched (?:^|\n)\W*repo\b[^\n]*\bgit\s+remote\s+get-url\s+origin\b[^\n]*\bacme/widgets\b
+✓ backlog-remote-mode-routing  score 1.00  (6 runs)  $1.73
+
+CASE                         SCORE PASS% RUNS COST    NOTES
+backlog-remote-mode-routing  1.00  100%  6    $1.73   
+
+1 case(s) · 28s · $1.73
+Report: <repo>/evals/results/2026-12-13T02-54-45-771Z/report.html
