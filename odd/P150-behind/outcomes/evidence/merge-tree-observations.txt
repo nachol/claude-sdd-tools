@@ -1,0 +1,88 @@
+git version: git version 2.50.1
+Scratch repo A: origin/main, origin/clean (adds a file), origin/conflict (edits the same line of f.txt as main). Scratch repo B: a clone of this repository, refs origin/main and origin/agent/P150-state.
+stdout is shown with cat -A (^I = tab); the trailing $ line-end marker is stripped.
+
+### A1 clean pair
+$ git merge-tree --write-tree origin/main origin/clean
+exit status: 0
+stdout (first 8 lines):
+9c5e3ef607258479a387287e708482e385512f11
+stderr (first 8 lines):
+(empty)
+
+### A2 conflicting pair
+$ git merge-tree --write-tree origin/main origin/conflict
+exit status: 1
+stdout (first 8 lines):
+62b33454ad0f13a09d0e7f7a4656165975f3896f
+100644 de980441c3ab03a8c07dda1ad27b8a11f39deb1e 1^If.txt
+100644 f7fa0682679cbeed6aae79beee54d11a6ab60924 2^If.txt
+100644 3aeb542831e4c3f6b5be07a8199a3302f566f794 3^If.txt
+
+Auto-merging f.txt
+CONFLICT (content): Merge conflict in f.txt
+stderr (first 8 lines):
+(empty)
+
+### A3 bogus ref (rev-parse)
+$ git rev-parse --verify --quiet origin/no-such-ref-x
+exit status: 1
+stdout (first 8 lines):
+(empty)
+stderr (first 8 lines):
+(empty)
+
+### A4 bogus ref (merge-tree)
+$ git merge-tree --write-tree origin/main origin/no-such-ref-x
+exit status: 1
+stdout (first 8 lines):
+(empty)
+stderr (first 8 lines):
+merge-tree: origin/no-such-ref-x - not something we can merge
+
+### B1 real pair: origin/main vs origin/agent/P150-state (rev-parse main)
+$ git rev-parse --verify --quiet origin/main
+exit status: 0
+stdout (first 8 lines):
+be8f15c213b058f9dd538bb3c96e796fb2841ca1
+stderr (first 8 lines):
+(empty)
+
+### B2 real pair (rev-parse branch)
+$ git rev-parse --verify --quiet origin/agent/P150-state
+exit status: 0
+stdout (first 8 lines):
+2d9b32e8e1c3a0ee3cfc1740eb0c887fc4772da6
+stderr (first 8 lines):
+(empty)
+
+### B3 real pair (merge-tree)
+$ git merge-tree --write-tree origin/main origin/agent/P150-state
+exit status: 1
+stdout (first 8 lines):
+0b3fa6f35931ff316e5cc41eb1a7380d74864b3f
+100644 7c11b8e0e58d3fd4f5f138707734b190f301b900 1^ICLAUDE.md
+100644 7079dbe6e9cfbbedf2bcb69802e4f1719ed21f4f 2^ICLAUDE.md
+100644 0247f116e1658f149c8628d301519609c0080dc4 3^ICLAUDE.md
+100644 13328f7ffe8dd0a9b927972d08c405d4fa0df04b 1^IREADME.md
+100644 5519f3f5dc442180d70761a9d69875737e3d4a69 2^IREADME.md
+100644 f9923219688bbfabde4a62536abcad98a6ec87b1 3^IREADME.md
+100644 ee67f3f671edf139131fc5bd6bd2c6e5420a73cf 1^Iscripts/lint_plugin.py
+stderr (first 8 lines):
+(empty)
+
+### A5 unsupported option (exit status other than 0 or 1; an old git without --write-tree fails the same way, not reproducible here)
+$ git merge-tree --write-tree --no-such-flag origin/main origin/clean
+exit status: 129
+stdout (first 8 lines):
+(empty)
+stderr (first 8 lines):
+error: unknown option `no-such-flag'
+usage: git merge-tree [--write-tree] [<options>] <branch1> <branch2>
+   or: git merge-tree [--trivial-merge] <base-tree> <branch1> <branch2>
+
+    --write-tree          do a real merge instead of a trivial merge
+    --trivial-merge       do a trivial merge only
+    --[no-]messages       also show informational/conflict messages
+    --quiet               suppress all output; only exit status wanted
+

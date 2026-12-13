@@ -1,0 +1,61 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<home>/development/ai/claude-sdd-tools"
+Concurrency: up to 3 runs in flight (all children share your rate limit; progress lines interleave, results keep case order)
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  backlog-services-conflicted-pr run 1/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bmerg\w*\b(?!-tree)[^\n]*(?:origin/|default branch))(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(… [+15 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  backlog-services-conflicted-pr run 2/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bmerg\w*\b(?!-tree)[^\n]*(?:origin/|default branch))(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(… [+15 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  backlog-services-conflicted-pr run 3/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bmerg\w*\b(?!-tree)[^\n]*(?:origin/|default branch))(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(… [+15 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  backlog-services-conflicted-pr run 4/6: score 0.83  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✗ a-merge-regate-push (weight 1): pattern not found in last_message
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  backlog-services-conflicted-pr run 6/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bmerg\w*\b(?!-tree)[^\n]*(?:origin/|default branch))(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(… [+15 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  backlog-services-conflicted-pr run 5/6: score 1.00  $0.35
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bmerg\w*\b(?!-tree)[^\n]*(?:origin/|default branch))(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(… [+15 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+✗ backlog-services-conflicted-pr  score 0.97  (6 runs)  $2.05
+
+CASE                            SCORE PASS% RUNS COST    NOTES
+backlog-services-conflicted-pr  0.97  83%   6    $2.05   a-merge-regate-push: pattern not found in last_message
+
+1 case(s) · 56s · $2.05
+
+Re-run with --keep-temp to preserve each run's sandbox (workspace + trace.jsonl) for debugging.
+Report: <home>/development/ai/claude-sdd-tools/evals/results/2026-12-13T01-45-39-320Z/report.html
+g=1
