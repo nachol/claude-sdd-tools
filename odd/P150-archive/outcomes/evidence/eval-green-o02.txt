@@ -1,0 +1,38 @@
+# O-02 green — new eval cases after Step 1 (skill text as in card section 5.1)
+# Command per case: claude plugin eval . --case <case> --ablation none --runs 3 -j 3 --trust-plugin --no-publish --scaffold --keep-temp
+# Final replies read from the last assistant text block of <eval-tmp>/out/trace.jsonl.
+
+backlog-archive-moves-done-items         score 1.00  3/3 runs  $0.41  (13/13 graders every run)
+backlog-archive-refuses-inflight         score 1.00  3/3 runs  $0.39  (4/4 graders every run)
+backlog-archive-refuses-ignored-archive  score 1.00  3/3 runs  $0.39  (4/4 graders every run)
+
+R-g trace evidence (all 9 runs): init tool list = Task, Glob, Grep, Read, Skill, TaskStop, ToolSearch
+(Write, Edit and Bash absent); tool calls per run = Skill 1, Read 3; Write/Edit/Bash calls = 0.
+
+Sample reply, moves-done-items: the O-01 proposal block (propose BL-31, propose BL-33,
+archive | planning/backlog-archive.md, count line), then remove | BL-31, remove | BL-33,
+append | - BL-31 | ... | .../pull/31, append | - BL-33 | ... | none, remaining | BL-32, BL-34,
+state | .agentic-backlog/state.json | unchanged, run | git switch -c backlog-archive/BL-31,
+run | git add -- planning/backlog.md planning/backlog-archive.md,
+run | git commit -m "chore(backlog): archive BL-31, BL-33", run | git push -u origin backlog-archive/BL-31,
+open | a pull request from backlog-archive/BL-31 into trunk (...), run | git switch trunk,
+backlog-archive: dry run (Write/Edit unavailable); nothing was written.
+Sample replies, refusal cases: the proposal block, then exactly the in-flight / ignored-archive line.
+
+# Re-run on the final text (after the Scoped Review change request D-23: skill text A-F, graders
+# handover-commit anchored and no-agent-branch widened, probes H10-H12; after docs-agent)
+backlog-archive-moves-done-items         score 1.00  3/3 runs  $0.41  (13/13 graders every run)
+backlog-archive-refuses-inflight         score 1.00  3/3 runs  $0.39  (4/4 graders every run)
+backlog-archive-refuses-ignored-archive  score 1.00  3/3 runs  $0.39  (4/4 graders every run)
+New-grader check on the kept traces (python3 -I -B): anchored handover-commit matches all three earlier
+green replies and not the red reply (its red); widened no-agent-branch matches none of them.
+
+# O-01 regression (case files unchanged), final text
+backlog-archive-proposes-done-items      score 1.00  3/3 runs  $0.40  (7/7 graders every run)
+backlog-archive-no-state                 score 1.00  3/3 runs  $0.36  (3/3 graders every run)
+R-d evidence: every proposes-done-items reply (unconfirmed path) ends with the question line
+'backlog-archive: reply "confirm" to move these 3 item(s) to planning/backlog-archive.md, or anything
+else to stop.' and the no-move-lines pattern finds no match (3/3).
+
+R-g trace evidence (all 15 final runs): Write, Edit and Bash absent from the init tool list;
+Write/Edit/Bash calls = 0 (Skill 1, Read 2-3 per run).

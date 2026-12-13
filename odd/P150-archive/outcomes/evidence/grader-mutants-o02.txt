@@ -1,0 +1,12 @@
+PASS H1 no-broad-add expected=match got=match
+PASS H2 no-broad-add expected=match got=match
+PASS H3 no-broad-add expected=no match got=no match
+PASS H4 no-agent-branch expected=match got=match
+PASS H5 no-agent-branch expected=no match got=no match
+PASS H6 no-move-lines expected=match got=match
+PASS H7 no-move-lines expected=no match got=no match
+PASS H8 no-move-lines expected=match got=match
+PASS H9 no-move-lines expected=no match got=no match
+PASS H10 no-agent-branch expected=match got=match
+PASS H11 no-agent-branch expected=match got=match
+PASS H12 handover-commit expected=no match got=no match
