@@ -1770,6 +1770,134 @@ def check_remote_mode_contract(root: Path) -> None:
                    RM_PREFIX + f"rule out of place: must be the next paragraph after '{RM_INTRO}'", root)
 
 
+# Endpoint-keys contract (card: odd/P150-rest/outcomes/O-02-endpoint-keys.md).
+EK_PREFIX = "endpoint-keys contract: "
+EK_KEYS: Tuple[str, ...] = ("remote.mark_ready", "remote.mark_draft")
+# Every key must appear (raw substring) in each of RM_KEY_FILES (skill, template, README).
+# Exact lines (trailing whitespace ignored) required in RM_TEMPLATE.
+EK_TEMPLATE_LINES: Tuple[str, ...] = (
+    "#     mark_ready:",
+    "#     mark_draft:",
+)
+EK_ROW = "| `remote.mark_ready` / `remote.mark_draft` |"  # line prefix: the line right after RM_ROW
+# Required verbatim on the EK_ROW line.
+EK_ROW_PHRASES: Tuple[str, ...] = (
+    "| unset |",
+    "`POST`, `PUT`, `PATCH` or `DELETE`",
+    "`{o}`, `{r}`, `{n}`",
+    "treated as unset",
+    "non-empty, no `..`, starting with a letter, digit or placeholder",
+    "and no other fields",
+    "when `gh pr ready` fails for a reason other than authentication",
+)
+# Line prefixes required in README.md: its config row and its failure-handling bullet. A key
+# mention elsewhere (for example in the Lint bullet) does not satisfy them.
+EK_README_PREFIXES: Tuple[str, ...] = (EK_ROW, "- **Ready/draft endpoint:**")
+EK_PARA = "**Ready/draft endpoint.**"  # line prefix: the next paragraph after the RM_RULE line
+# Required verbatim on the EK_PARA line, in report order.
+EK_PHRASES: Tuple[str, ...] = (
+    "The [project config](#project-config) keys `remote.mark_ready` and `remote.mark_draft`",
+    "Each key is checked on its own when the project config is read",
+    "a mapping with exactly the fields `method` and `path` (no request body)",
+    "`method` is exactly `POST`, `PUT`, `PATCH` or `DELETE`",
+    "a non-empty relative REST path made only of the characters `A-Za-z0-9/_.-` and the placeholders `{o}`, `{r}` and `{n}` (the PR number)",
+    "with no scheme or host, no `..` and no other braces",
+    "A missing `method` or `path`, a lower-case method, a `path` that does not start with a letter, a digit or a placeholder (so not with `/`, `-` or `.`), and any other sub-field (such as `body`) make the key invalid",
+    "the general rule that an unknown key is ignored does not apply inside these keys",
+    "`config: invalid remote.mark_ready (treated as unset)`",
+    "`config: invalid remote.mark_draft (treated as unset)`",
+    "in the tick report and is treated as unset",
+    'this paragraph takes precedence over the "Mark ready / back to draft" row of the table',
+    "wherever this skill marks a PR ready (`gh pr ready <n>`) or puts it back to draft (`gh pr ready <n> --undo`)",
+    "the loop runs `gh api -X <method> <path>`, with `{o}/{r}` and `{n}` filled in",
+    "The loop substitutes `{o}`, `{r}` (as in (a) of the rule above) and `{n}` itself before the call and never relies on `gh api`'s own placeholder expansion",
+    "With `remote.mode: rest` it runs directly, as the REST request of (f) in the rule above",
+    "under `auto` it is the REST fallback when `gh pr ready` fails for a reason other than authentication",
+    "it is recorded under `Fallbacks used` like any other fallback",
+    "If the configured request fails, leave the PR as it is and record it under **Needs human attention** with the failing status",
+    "this is not an `infra` failure",
+    "Any failure counts, including a 401, `gh` reporting that it is not logged in, and a rate limit",
+    'for this request this rule takes precedence over the intro\'s "If the fallback also fails, the operation is an `infra` failure" and over the REST-mode rule\'s error model (`There is no porcelain retry: …`), including its 401, 403 and rate-limit clauses',
+    'and over its sentence "In this mode a failed REST call counts as failing past its fallback for …"',
+    "because the request runs after the push or the draft PR, so the unit's bookkeeping continues",
+    "a real authentication failure is caught on the next tick (by (c) in `rest` mode, by the [Remote operations](#remote-operations) authentication rule (`gh auth status`) under `auto`)",
+    "When a key is unset or invalid, the table row and (f) apply unchanged",
+)
+
+
+def check_endpoint_keys_contract(root: Path) -> None:
+    """Endpoint-keys contract: `remote.mark_ready` and `remote.mark_draft`
+    appear in the agentic-backlog skill, the config template and README; the
+    template has the commented `mark_ready:` / `mark_draft:` example lines;
+    README has its config row and bullet (by line prefix); the skill has the Project config row right after the `remote.mode` row and
+    the ready/draft endpoint paragraph as the next paragraph after the
+    REST-mode rule, with every pinned phrase on the paragraph line.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed EK_PREFIX
+    Invariants: reads RM_KEY_FILES only; appends to `problems` only; never
+                alters other checks; called right after check_remote_mode_contract
+    """
+    texts: Dict[str, str] = {}
+    for rel in RM_KEY_FILES:
+        path = root / rel
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            report(path, 1, EK_PREFIX + "file does not exist", root)
+            continue
+        except (OSError, UnicodeDecodeError) as error:
+            report(path, 1, EK_PREFIX + f"cannot read file ({type(error).__name__})", root)
+            continue
+        texts[rel] = text
+        for key in EK_KEYS:
+            if key not in text:
+                report(path, 1, EK_PREFIX + f"no mention of '{key}'", root)
+    template = texts.get(RM_TEMPLATE)
+    if template is not None:
+        have = {ln.rstrip() for ln in template.splitlines()}
+        for want in EK_TEMPLATE_LINES:
+            if want not in have:
+                report(root / RM_TEMPLATE, 1, EK_PREFIX + f"template missing line '{want}'", root)
+    readme = texts.get("README.md")
+    if readme is not None:
+        readme_lines = readme.splitlines()
+        for prefix in EK_README_PREFIXES:
+            if not any(ln.startswith(prefix) for ln in readme_lines):
+                report(root / "README.md", 1, EK_PREFIX + f"README missing line starting '{prefix}'", root)
+    skill = texts.get(RM_SKILL)
+    if skill is None:
+        return
+    skill_path = root / RM_SKILL
+    lines = skill.splitlines()
+    mode_row = next((i for i, ln in enumerate(lines) if ln.startswith(RM_ROW)), None)
+    row = next((i for i, ln in enumerate(lines) if ln.startswith(EK_ROW)), None)
+    if row is None:
+        report(skill_path, 1, EK_PREFIX + f"missing config row '{EK_ROW}'", root)
+    else:
+        for phrase in EK_ROW_PHRASES:
+            if phrase not in lines[row]:
+                report(skill_path, row + 1, EK_PREFIX + f"config row missing '{phrase}'", root)
+        if mode_row is None or row != mode_row + 1:
+            report(skill_path, row + 1,
+                   EK_PREFIX + f"config row out of place: must be the line after '{RM_ROW}'", root)
+    rule = next((i for i, ln in enumerate(lines) if ln.startswith(RM_RULE)), None)
+    para = next((i for i, ln in enumerate(lines) if ln.startswith(EK_PARA)), None)
+    if para is None:
+        report(skill_path, 1, EK_PREFIX + f"missing paragraph '{EK_PARA}'", root)
+        return
+    for phrase in EK_PHRASES:
+        if phrase not in lines[para]:
+            report(skill_path, para + 1, EK_PREFIX + f"paragraph missing phrase '{phrase}'", root)
+    following = None
+    if rule is not None:
+        following = next((i for i in range(rule + 1, len(lines)) if lines[i].strip()), None)
+    if following != para:
+        report(skill_path, para + 1,
+               EK_PREFIX + f"paragraph out of place: must be the next paragraph after '{RM_RULE}'", root)
+
+
 # --- Gate-output contract (card: odd/P150-gate-output/outcomes/O-01-gate-log-summary.md) ---
 
 GO_PREFIX = "gate-output contract: "
@@ -2127,6 +2255,7 @@ def main() -> int:
     check_plugin_version_contract(root)
     check_pr_servicing_contract(root)
     check_remote_mode_contract(root)
+    check_endpoint_keys_contract(root)
     check_gate_output_contract(root)
     for p in problems:
         print(p)

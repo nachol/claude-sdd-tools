@@ -1,0 +1,13 @@
+skills/agentic-backlog/SKILL.md:1: endpoint-keys contract: no mention of 'remote.mark_ready'
+skills/agentic-backlog/SKILL.md:1: endpoint-keys contract: no mention of 'remote.mark_draft'
+templates/agentic-backlog.yaml:1: endpoint-keys contract: no mention of 'remote.mark_ready'
+templates/agentic-backlog.yaml:1: endpoint-keys contract: no mention of 'remote.mark_draft'
+README.md:1: endpoint-keys contract: no mention of 'remote.mark_ready'
+README.md:1: endpoint-keys contract: no mention of 'remote.mark_draft'
+templates/agentic-backlog.yaml:1: endpoint-keys contract: template missing line '#     mark_ready:'
+templates/agentic-backlog.yaml:1: endpoint-keys contract: template missing line '#     mark_draft:'
+README.md:1: endpoint-keys contract: README missing line starting '| `remote.mark_ready` / `remote.mark_draft` |'
+README.md:1: endpoint-keys contract: README missing line starting '- **Ready/draft endpoint:**'
+skills/agentic-backlog/SKILL.md:1: endpoint-keys contract: missing config row '| `remote.mark_ready` / `remote.mark_draft` |'
+skills/agentic-backlog/SKILL.md:1: endpoint-keys contract: missing paragraph '**Ready/draft endpoint.**'
+lint_plugin: 12 problem(s); plugin version 1.4.1
