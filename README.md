@@ -9,7 +9,7 @@ Both workflows share a [defensive programming baseline](references/defensive-pro
 
 ## Overview
 
-This plugin provides 5 interactive skills, 5 agentic (unattended) counterparts, an unattended backlog loop skill, a read-only workflow status skill, and 8 agents. Both workflows ensure that every piece of code:
+This plugin provides 5 interactive skills, 5 agentic (unattended) counterparts, an unattended backlog loop skill, a read-only workflow status skill, a human-run backlog archive skill, and 8 agents. Both workflows ensure that every piece of code:
 
 - comes from a well-defined specification (a full spec, or an outcome card);
 - is implemented by following a concrete plan;
@@ -91,6 +91,7 @@ If only `gh api` works in the session (porcelain `gh` subcommands are refused), 
 | [agentic-odd-deliver](#agentic-skills) | Agents, or `/agentic-odd-deliver <map.md> [O-id \| --next \| --all]` | Unattended outcome delivery — gates resolved with the advisor |
 | [agentic-backlog](#agentic-backlog) | `/loop /agentic-backlog [...]`, `/goal ...`, or once (`claude -p`) | Consume a backlog: triage SDD/ODD, deliver, quality-gate, open one PR per unit |
 | [workflow-status](#workflow-status) | `/workflow-status [--source ...] [--item <id>] [--out <file>]`, or agents | Read-only dashboard: backlog items, ODD maps, SDD specs, PRs/CI, what needs a human, inconsistencies |
+| [backlog-archive](#backlog-archive) | `/backlog-archive [<backlog file>] [--archive <path>]` (human-run only) | Propose the finished (`done`) items of a file backlog for archiving; read-only, the loop never runs it |
 
 ### Agents
 
@@ -879,6 +880,35 @@ Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `rou
 - **The Agent tool in the loop's own session.** The loop invokes the delivery skills with the Skill tool in its own thread (never inside a subagent) and always launches `quality-gate-agent` itself. Without the Agent tool the tick ends `STOPPED` with stop reason `agent tool unavailable — the loop cannot launch quality-gate-agent`.
 - The [advisor](#requirements) configured, for low-confidence triage and before blocking a unit.
 
+### backlog-archive
+
+**What it does:** Proposes the finished items of a file backlog for archiving. It belongs to the backlog loop's family but is not part of a tick: the loop never runs it.
+
+**When to use it:** Only when a human asks to archive backlog items. Nothing runs it on its own.
+
+**Invocation:**
+
+```
+/backlog-archive
+/backlog-archive planning/backlog.md --archive planning/done.md
+```
+
+| Argument | Default | Meaning |
+|----------|---------|---------|
+| `<backlog file>` | `backlog.md` | The file-source backlog, relative to the repository root |
+| `--archive <path>` | `backlog-archive.md` in the backlog file's directory | Where the archived items would go |
+
+**Rules:**
+
+- Human-run only: the loop never runs it, and no agent runs it on its own initiative.
+- File source only. GitHub-source items are archived by closing their issues.
+- Read-only on `.agentic-backlog/state.json`. An archived item keeps its state entry, so the loop never restarts it.
+- A done item is a section of the backlog file whose state entry has `status: done`. It is never inferred from PRs or branches.
+- With no state file it proposes nothing and says so.
+- This version proposes only and writes no file.
+
+**Output:** one `propose | <id> | <title> | <pr or none>` line per done item in backlog-file order, then one `skip | <id> | duplicate id in the backlog file` line per duplicated done id (never proposed), then `archive | <archive path>`, then `backlog-archive: <n> item(s) proposed; nothing was written.`, or exactly one `backlog-archive: ... Nothing to propose` line when it stops (the skip lines, if any, precede the no-candidates line). `<n>` counts propose lines only.
+
 ---
 
 ## Agentic Skills
@@ -1194,7 +1224,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 The plugin is tested like any other project: with a deterministic lint and an eval suite run against real Claude sessions.
 
-- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows), and the event-log contract (the helper's `schema`, `references/event-log.md` and the agentic-backlog skill's status and stage lists agree; every `event:` marker names a known type and every type has one in the skill's `## Event log` section; the helper's validation is self-tested on every run), and the test-summary contract (`test_summary` is documented in the agentic-backlog skill, the config template and this README; the skill carries every fixed reason string of the summary helper and the statements the gate relies on; the helper's rules are self-tested on every run), and the plugin-version contract (both Result blocks end with a `Plugin version` line equal to `plugin.json`; a `plugin-version*.md` eval grader encodes it; the mismatch message is in workflow-status; this README has the Cloud sessions section and the field), and the gate-output contract (the agentic-backlog skill's gate step 2 wiring sentences and pinned capture line are present, and the capture line is executed in a temporary directory; the fix-pass handoff anchors are present and the retired handoff wording is absent; the gate-summary helper's rules are self-tested on every run), and the PR-servicing contract (Step 1 of the agentic-backlog skill has the conflicts bullet between the Already-merged and the CI green + `--auto-merge` bullets, with the trial-merge command, the three-part conflict rule, the undetermined rule, and the merge-in, gate steps 1–3 and push on the bullet line), and the remote-mode contract (`remote.mode` is documented in the agentic-backlog skill, the config template and this README; the template has the commented `remote:` / `mode: rest` example; the skill has the Project config row and the REST-mode rule as the next paragraph after the Remote operations intro, with its precedence, substitutions and invalid-value warning), and the endpoint-keys contract (`remote.mark_ready` and `remote.mark_draft` are documented in the agentic-backlog skill, the config template and this README; the template has the commented `mark_ready:` / `mark_draft:` example; the skill has the Project config row right after the `remote.mode` row and the ready/draft endpoint paragraph right after the REST-mode rule, with its validation rules, invalid-key warnings, precedence and both modes).
+- **Lint:** `python3 -I scripts/lint_plugin.py`. It checks frontmatter, agent `tools` and `omitClaudeMd`, `${CLAUDE_PLUGIN_ROOT}` paths, anchors and relative links, the Result-block contract of agentic skills, the inline-roles contract of the delivery skills and the loop, and the docs contract-sweep contract (the four delivery skills pass docs-agent the governing artifact, request the sweep and handle `code-side` rows), and the event-log contract (the helper's `schema`, `references/event-log.md` and the agentic-backlog skill's status and stage lists agree; every `event:` marker names a known type and every type has one in the skill's `## Event log` section; the helper's validation is self-tested on every run), and the test-summary contract (`test_summary` is documented in the agentic-backlog skill, the config template and this README; the skill carries every fixed reason string of the summary helper and the statements the gate relies on; the helper's rules are self-tested on every run), and the plugin-version contract (both Result blocks end with a `Plugin version` line equal to `plugin.json`; a `plugin-version*.md` eval grader encodes it; the mismatch message is in workflow-status; this README has the Cloud sessions section and the field), and the gate-output contract (the agentic-backlog skill's gate step 2 wiring sentences and pinned capture line are present, and the capture line is executed in a temporary directory; the fix-pass handoff anchors are present and the retired handoff wording is absent; the gate-summary helper's rules are self-tested on every run), and the PR-servicing contract (Step 1 of the agentic-backlog skill has the conflicts bullet between the Already-merged and the CI green + `--auto-merge` bullets, with the trial-merge command, the three-part conflict rule, the undetermined rule, and the merge-in, gate steps 1–3 and push on the bullet line), and the remote-mode contract (`remote.mode` is documented in the agentic-backlog skill, the config template and this README; the template has the commented `remote:` / `mode: rest` example; the skill has the Project config row and the REST-mode rule as the next paragraph after the Remote operations intro, with its precedence, substitutions and invalid-value warning), and the endpoint-keys contract (`remote.mark_ready` and `remote.mark_draft` are documented in the agentic-backlog skill, the config template and this README; the template has the commented `mark_ready:` / `mark_draft:` example; the skill has the Project config row right after the `remote.mode` row and the ready/draft endpoint paragraph right after the REST-mode rule, with its validation rules, invalid-key warnings, precedence and both modes), and the backlog-archive contract (the agentic-backlog skill still says "The loop never writes this file" and "Never write the human-authored backlog file" and never names `backlog-archive`; the backlog-archive skill exists and states that it is human-run only, that the loop never runs it, that it is read-only on `.agentic-backlog/state.json`, file source only, and never infers done from PRs).
 - **Evals:** `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold`. Cases live in [`evals/`](evals/) and use the [plugin eval format](https://code.claude.com/docs/en/plugin-evals). A case can build a fixture repository with a scaffold script and grade the result deterministically (regex, tool used). Smoke cases cost a few tens of cents each.
 
 The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
@@ -1228,8 +1258,10 @@ claude-sdd-tools/
 │   │   └── SKILL.md           # Unattended outcome delivery skill
 │   ├── agentic-backlog/
 │   │   └── SKILL.md           # Unattended backlog loop skill
-│   └── workflow-status/
-│       └── SKILL.md           # Read-only workflow status skill
+│   ├── workflow-status/
+│   │   └── SKILL.md           # Read-only workflow status skill
+│   └── backlog-archive/
+│       └── SKILL.md           # Human-run backlog archive proposal skill
 ├── agents/
 │   ├── plan-agent.md          # Planning agent
 │   ├── implement-agent.md     # Step implementation agent

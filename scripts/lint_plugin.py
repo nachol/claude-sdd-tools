@@ -24,6 +24,9 @@ Checks, with the standard library only:
       helper self-tests.
   11. Plugin-version contract: both parsed Result blocks end with a Plugin version line equal
       to plugin.json; a plugin-version*.md eval grader encodes it; mismatch message; README.
+  12. Backlog-archive contract: the agentic-backlog skill keeps both "never writes the
+      backlog file" pins and never names backlog-archive; skills/backlog-archive/SKILL.md
+      exists and carries its five rule phrases.
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -2383,6 +2386,63 @@ def check_gate_output_contract(root: Path) -> None:
 
 
 
+BA_PREFIX = "backlog-archive contract: "
+BA_LOOP_SKILL = "skills/agentic-backlog/SKILL.md"
+BA_SKILL = "skills/backlog-archive/SKILL.md"
+BA_NAME = "backlog-archive"   # must never appear in BA_LOOP_SKILL: the loop never runs the archive skill
+BA_LOOP_PINS: Tuple[str, ...] = (
+    "The loop never writes this file",
+    "Never write the human-authored backlog file",
+)
+BA_SKILL_PHRASES: Tuple[str, ...] = (
+    "Human-run only",
+    "The loop never runs this skill",
+    "Read-only on `.agentic-backlog/state.json`",
+    "File source only",
+    "Never infer done from PRs",
+)
+
+
+def _ba_read(root: Path, rel: str) -> Optional[str]:
+    """Read root/rel for the backlog-archive contract; report and return None on failure."""
+    path = root / rel
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        report(path, 1, BA_PREFIX + "file does not exist", root)
+    except (OSError, UnicodeDecodeError) as error:
+        report(path, 1, BA_PREFIX + f"cannot read file ({type(error).__name__})", root)
+    return None
+
+
+def check_backlog_archive_contract(root: Path) -> None:
+    """Backlog-archive contract: the agentic-backlog skill still carries both
+    "never writes the backlog file" sentences and never names the archive
+    skill; skills/backlog-archive/SKILL.md exists and carries its rule phrases.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed BA_PREFIX
+    Invariants: reads BA_LOOP_SKILL and BA_SKILL only; appends to `problems`
+                only; never alters other checks; called last in main()
+    """
+    loop = _ba_read(root, BA_LOOP_SKILL)
+    if loop is not None:
+        loop_path = root / BA_LOOP_SKILL
+        for pin in BA_LOOP_PINS:
+            if pin not in loop:
+                report(loop_path, 1, BA_PREFIX + f"missing pinned text '{pin}'", root)
+        for number, line in enumerate(loop.splitlines(), start=1):
+            if BA_NAME in line:
+                report(loop_path, number,
+                       BA_PREFIX + f"names '{BA_NAME}' (the loop never runs the archive skill)", root)
+    skill = _ba_read(root, BA_SKILL)
+    if skill is not None:
+        for phrase in BA_SKILL_PHRASES:
+            if phrase not in skill:
+                report(root / BA_SKILL, 1, BA_PREFIX + f"skill missing '{phrase}'", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -2398,6 +2458,7 @@ def main() -> int:
     check_remote_mode_contract(root)
     check_endpoint_keys_contract(root)
     check_gate_output_contract(root)
+    check_backlog_archive_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

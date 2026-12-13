@@ -99,7 +99,7 @@ No NFRs specified. The skill handles one small markdown file and one JSON file i
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | Walking skeleton: asked to archive a file backlog, `backlog-archive` proposes exactly the sections present in the backlog file whose state is `done` (id, title, PR) and names the resolved archive file. With no state.json it proposes nothing and says so. Lint pins that `agentic-backlog` never writes the backlog file and never names the skill | Lint exits 0 and fails when the pinned text is removed; a smoke regex case matches every done id and no decoy id; the missing-state case matches the "nothing to propose" reply | — | pending | high |
+| O-01 | Walking skeleton: asked to archive a file backlog, `backlog-archive` proposes exactly the sections present in the backlog file whose state is `done` (id, title, PR) and names the resolved archive file. With no state.json it proposes nothing and says so. Lint pins that `agentic-backlog` never writes the backlog file and never names the skill | Lint exits 0 and fails when the pinned text is removed; a smoke regex case matches every done id and no decoy id; the missing-state case matches the "nothing to propose" reply | — | delivered | high |
 | O-02 | On confirmation, the skill moves the proposed sections (removed from the backlog file, one line each appended to the archive file), leaves state.json untouched, and prints the R-4 hand-over. It refuses before any write when a precondition fails or the archive path is ignored | A plan-style smoke regex case matches the archive lines, the remaining ids, and the branch/add/commit hand-over for exactly the two files; a failure-path case matches the refusal | O-01 | pending | medium |
 
 Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | medium | low`. Dependencies are outcome IDs, comma-separated, or `—`.
@@ -124,7 +124,9 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 
 ## 5. Learnings Log
 
-None yet.
+| Date | Outcome | Learning | Map change |
+|------|---------|----------|------------|
+| 2026-12-13 | O-01 | An unflagged plugin skill loads through the Skill tool in a smoke eval (A-3 holds for `backlog-archive`); a scaffold-written, git-excluded `.agentic-backlog/state.json` reaches the eval workspace; review found edge rules no eval covers (duplicate ids, same-file path normalization, unreadable backlog file), now fixed in the skill text | none — O-02 reuses the fixture pattern (real state path plus pre-computed git facts) and keeps the skip-line order and `<n>` rule in its archive format |
 
 ## 6. Decision Log
 
@@ -146,6 +148,10 @@ None yet.
 | D-14 | 3 | Number of outcomes | Two: propose, then move and hand over | from-input | Triage shape in the input; the walking-skeleton deviation (R-4 first exercised in O-02) is accepted and logged |
 | D-15 | 3 | Slicing gate: backlog, ordering, traceability | O-01 (propose + lint pin), O-02 (move + hand-over) | advisor-reviewed | Advisor: O-01 also exercises R-6 and should name the archive file (R-5); keep backlog cells to one line |
 | D-16 | 1 | Does criterion 1 need new frontmatter lint code? | No; `check_frontmatter` globs `skills/*/SKILL.md`; only the pin is new | from-evidence | `scripts/lint_plugin.py` `check_frontmatter` |
+| D-17 | deliver/O-01 | Card just-in-time decisions J-1–J-9 (arguments, state path, output lines, messages, edge cases, lint pin, fixtures, docs placement, allowed tools) | As written in the O-01 card, section 4; no PENDING decision surfaced | advisor-reviewed | outcome-agent settled each one from the map runway and the precedent eval; J-1 had a real alternative (`--source file:<path>`), so the set was reviewed at Gate 1 (D-18) |
+| D-18 | deliver/O-01 | Gate 1: approve the O-01 card? | Approved after one change request: every criterion has a defined red (grader-mutant probes for the not_contains graders, AC-6 moved to Close-stage regression checks, AC-2 base rows stated), mutant runner scratch dir from an argument, lint and eval commands as the repo requires, baseline sha instead of `main`, weak-green escalates instead of BLOCKED | advisor-reviewed | Advisor: no split, no runway conflict; J-1–J-9 consistent with R-1/R-2/R-3/R-5/R-6; evals run only by the orchestrator to respect the budget |
+| D-19 | deliver/O-01 | Scoped Review: change the card Contract (5.1) to fix the 4 findings? | Yes: duplicate-id skip lines after the propose lines (and before the no-candidates line), `<n>` counts propose lines only; same-file rule after path normalization; unreadable backlog file → missing-backlog-file line; README Output line names the skip line. Recorded as a deviation | advisor-reviewed | Applied before the consultation and reviewed afterwards: the three clarifications are sound; no message line, rule phrase, grader or eval file changed; green re-run 3/3 + 3/3 |
+| D-20 | deliver/O-01 | Gate 2: backlog changes from the O-01 learnings? | None. O-02 stays pending and eligible as one slice; it carries the skip-line order, the `<n>` rule and path normalization into its archive format | advisor-reviewed | No learning touches the runway or north-star; no refine recommended |
 
 ## 7. Open Questions for the Requester
 

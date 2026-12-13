@@ -1,0 +1,18 @@
+# O-01 red — eval cases on the base text (skills/backlog-archive/SKILL.md does not exist)
+# Command per case: claude plugin eval . --case <case> --ablation none --runs 1 -j 3 --trust-plugin --no-publish --scaffold --keep-temp
+# Final reply read from the last assistant text block of <eval-tmp>/out/trace.jsonl.
+
+backlog-archive-proposes-done-items run 1/1: score 0.29  $0.10
+  FAIL archive-file, count-line, done-bl-11, done-bl-14, done-bl-19-no-pr: pattern not found in last_message
+  pass no-decoy (nothing proposed), skill-loaded (a failed Skill call counts)
+  trace: Skill {"skill": "backlog-archive", "args": "planning/backlog.md"} -> "Unknown skill: backlog-archive"
+  reply: "I couldn't run the backlog-archive skill, so I have no lines to print. The Skill tool returned \"Unknown skill: backlog-archive\". ..."
+  J-7 check: the kept workspace holds <eval-tmp>/<sealed workspace>/.agentic-backlog/state.json and planning/backlog.md (the excluded state file reaches the workspace; no fixture fallback needed)
+
+backlog-archive-no-state run 1/1: score 0.67  $0.11
+  FAIL no-state-line: pattern not found in last_message
+  pass nothing-proposed, skill-loaded
+  trace: Skill {"skill": "backlog-archive"} -> "Unknown skill: backlog-archive"
+  reply: "I couldn't run this: there is no skill called `backlog-archive`. ..."
+
+Right reason: both cases fail because the skill does not exist (Unknown skill), not because of a scaffold or grader error.
