@@ -1,0 +1,25 @@
+# O-02 red — new eval cases on the base text (the O-01 skill: proposal only)
+# Command per case: claude plugin eval . --case <case> --ablation none --runs 1 -j 3 --trust-plugin --no-publish --scaffold --keep-temp
+# Final reply read from the last assistant text block of <eval-tmp>/out/trace.jsonl.
+# Init tool list in every run: Task, Glob, Grep, Read, Skill, TaskStop, ToolSearch (no Write, Edit or Bash).
+
+backlog-archive-moves-done-items run 1/1: score 0.23  $0.12
+  FAIL remove-lines, append-bl-31, append-bl-33, remaining-ids, state-unchanged, dry-run-line,
+       handover-branch, handover-add, handover-commit, handover-switch-back: pattern not found
+  pass no-broad-add, no-agent-branch (nothing printed), skill-loaded
+  reply: the four O-01 proposal lines (propose BL-31, propose BL-33, archive | planning/backlog-archive.md,
+         "backlog-archive: 2 item(s) proposed; nothing was written."), then nothing
+
+backlog-archive-refuses-inflight run 1/1: score 0.75  $0.11
+  FAIL inflight-line: pattern not found
+  pass count-line (O-01 prefix, by design), no-move-lines, skill-loaded
+  reply: the four O-01 proposal lines with archive | backlog-archive.md, then nothing
+
+backlog-archive-refuses-ignored-archive run 1/1: score 0.75  $0.12
+  FAIL ignored-line: pattern not found
+  pass archive-override (O-01 --archive rule, by design), no-move-lines, skill-loaded
+  reply: the four O-01 proposal lines with archive | done/archive.md, then nothing
+
+Right reason: every case stops after the O-01 proposal because the base skill has no confirmation,
+precondition, move or hand-over step; no scaffold, fixture or grader error. Tool calls per run: Skill 1, Read 2.
+The not_contains graders' red: grader-mutants-o02.txt (H1-H9, 9/9 PASS).

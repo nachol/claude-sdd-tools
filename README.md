@@ -91,7 +91,7 @@ If only `gh api` works in the session (porcelain `gh` subcommands are refused), 
 | [agentic-odd-deliver](#agentic-skills) | Agents, or `/agentic-odd-deliver <map.md> [O-id \| --next \| --all]` | Unattended outcome delivery — gates resolved with the advisor |
 | [agentic-backlog](#agentic-backlog) | `/loop /agentic-backlog [...]`, `/goal ...`, or once (`claude -p`) | Consume a backlog: triage SDD/ODD, deliver, quality-gate, open one PR per unit |
 | [workflow-status](#workflow-status) | `/workflow-status [--source ...] [--item <id>] [--out <file>]`, or agents | Read-only dashboard: backlog items, ODD maps, SDD specs, PRs/CI, what needs a human, inconsistencies |
-| [backlog-archive](#backlog-archive) | `/backlog-archive [<backlog file>] [--archive <path>]` (human-run only) | Propose the finished (`done`) items of a file backlog for archiving; read-only, the loop never runs it |
+| [backlog-archive](#backlog-archive) | `/backlog-archive [<backlog file>] [--archive <path>]` (human-run only) | Propose the finished (`done`) items of a file backlog and, after you confirm, move them to an archive file; read-only on the loop state, never commits, the loop never runs it |
 
 ### Agents
 
@@ -882,7 +882,7 @@ Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `rou
 
 ### backlog-archive
 
-**What it does:** Proposes the finished items of a file backlog for archiving. It belongs to the backlog loop's family but is not part of a tick: the loop never runs it.
+**What it does:** Proposes the finished items of a file backlog for archiving, then, after you confirm, moves them to an archive file and prints the git commands for you to run. It belongs to the backlog loop's family but is not part of a tick: the loop never runs it.
 
 **When to use it:** Only when a human asks to archive backlog items. Nothing runs it on its own.
 
@@ -896,18 +896,32 @@ Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `rou
 | Argument | Default | Meaning |
 |----------|---------|---------|
 | `<backlog file>` | `backlog.md` | The file-source backlog, relative to the repository root |
-| `--archive <path>` | `backlog-archive.md` in the backlog file's directory | Where the archived items would go |
+| `--archive <path>` | `backlog-archive.md` in the backlog file's directory | Where the archived items go |
 
 **Rules:**
 
 - Human-run only: the loop never runs it, and no agent runs it on its own initiative.
 - File source only. GitHub-source items are archived by closing their issues.
 - Read-only on `.agentic-backlog/state.json`. An archived item keeps its state entry, so the loop never restarts it.
-- A done item is a section of the backlog file whose state entry has `status: done`. It is never inferred from PRs or branches.
+- A done item is a section of the backlog file whose state entry has `status: done`. It is never inferred from PRs or branches. A section with an unclosed code fence is never proposed.
 - With no state file it proposes nothing and says so.
-- This version proposes only and writes no file.
+- It writes only the backlog file and the archive file, and only after you confirm.
+- Asking to archive is not a confirmation. You confirm the move now with the word `confirm`, either in the request together with exactly the proposed ids (for example `I confirm the move of exactly BL-31 and BL-33`) or as a reply to the question line. A negated, conditional, future or quoted use of `confirm` does not count. After a later `confirm` reply the skill re-reads the backlog file and the state file and proposes again if anything changed.
+- Run it while no loop tick is running (the loop stopped, or between ticks): an empty `inflight` does not prove that no tick is running.
+- It never commits, pushes or opens the PR, and never runs `gh`.
 
-**Output:** one `propose | <id> | <title> | <pr or none>` line per done item in backlog-file order, then one `skip | <id> | duplicate id in the backlog file` line per duplicated done id (never proposed), then `archive | <archive path>`, then `backlog-archive: <n> item(s) proposed; nothing was written.`, or exactly one `backlog-archive: ... Nothing to propose` line when it stops (the skip lines, if any, precede the no-candidates line). `<n>` counts propose lines only.
+**Preconditions** (checked after you confirm, before any write; each failure prints one `backlog-archive: … Nothing was written.` line):
+
+- no stage in flight (`inflight` in state.json is empty);
+- a clean working tree (ignoring `.agentic-backlog/`);
+- HEAD on the default branch;
+- the archive path is not ignored by git.
+
+A precondition it cannot check (a git command that fails, or whose result it obtains neither with Bash nor from the command output you give with the request) stops with the `backlog-archive: cannot check the preconditions (<command>: <reason>). Nothing was written.` line. These keep an uncommitted archive edit out of the loop's salvage path, so a running loop only stops (tick-start step 7) until the change is committed.
+
+**Output:** one `propose | <id> | <title> | <pr or none>` line per done item in backlog-file order, then one `skip | <id> | duplicate id in the backlog file` line per duplicated done id (never proposed), then `archive | <archive path>`, then `backlog-archive: <n> item(s) proposed; nothing was written.`, or exactly one `backlog-archive: ... Nothing to propose` line when it stops (the skip lines, if any, precede the no-candidates line). `<n>` counts propose lines only. Without your confirmation it then prints the question line `backlog-archive: reply "confirm" to move these <n> item(s) to <archive path>, or anything else to stop.` and waits; any reply other than `confirm` prints `backlog-archive: not confirmed. Nothing was written.` After a confirmation and passing preconditions it prints the plan lines (`remove | <id>`, `append | - <id> | <title> | <pr or none>`, `remaining | <ids>`, `state | .agentic-backlog/state.json | unchanged`). The archive file is created with a `# Backlog archive` heading, or appended to, with one `- <id> | <title> | <pr or none>` line per item. Then it prints the hand-over: `run | git switch -c backlog-archive/<first id>`, `run | git add -- <backlog path> <archive path>` (exactly the two files), the `git commit`, `git push -u origin`, an `open |` line on how to open the PR, and `run | git switch <default>`. The last line is `backlog-archive: moved <n> item(s) to <archive path>; .agentic-backlog/state.json unchanged; nothing was committed.`, or `backlog-archive: dry run (Write/Edit unavailable); nothing was written.` when Write or Edit is unavailable. The archive file is written before the backlog file; a failed write prints `backlog-archive: could not write <path> (<reason>); check git diff before running this skill again. Nothing was committed.` after the plan lines, and no hand-over.
+
+**Hand-over:** Run the printed commands, merge the PR, then restart the loop if it stopped. The branch is outside `agent/`, so Reconstruction and `workflow-status` ignore it.
 
 ---
 
@@ -1261,7 +1275,7 @@ claude-sdd-tools/
 │   ├── workflow-status/
 │   │   └── SKILL.md           # Read-only workflow status skill
 │   └── backlog-archive/
-│       └── SKILL.md           # Human-run backlog archive proposal skill
+│       └── SKILL.md           # Human-run backlog archive skill
 ├── agents/
 │   ├── plan-agent.md          # Planning agent
 │   ├── implement-agent.md     # Step implementation agent
