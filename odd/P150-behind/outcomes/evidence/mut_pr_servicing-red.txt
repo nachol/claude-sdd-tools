@@ -1,0 +1,20 @@
+PENDING  baseline (no mutation)  []  needs the new Step 1 bullet
+KILLED  skill missing  [lint_plugin: 7 problem(s); plugin version 1.4.1]
+KILLED  section renamed  [lint_plugin: 3 problem(s); plugin version 1.4.1]
+PENDING  bullet renamed  []  needs the new Step 1 bullet
+PENDING  phrase 01/11  []  needs the new Step 1 bullet
+PENDING  phrase 02/11  []  needs the new Step 1 bullet
+PENDING  phrase 03/11  []  needs the new Step 1 bullet
+PENDING  phrase 04/11  []  needs the new Step 1 bullet
+PENDING  phrase 05/11  []  needs the new Step 1 bullet
+PENDING  phrase 06/11  []  needs the new Step 1 bullet
+PENDING  phrase 07/11  []  needs the new Step 1 bullet
+PENDING  phrase 08/11  []  needs the new Step 1 bullet
+PENDING  phrase 09/11  []  needs the new Step 1 bullet
+PENDING  phrase 10/11  []  needs the new Step 1 bullet
+PENDING  phrase 11/11  []  needs the new Step 1 bullet
+PENDING  phrase moved off the bullet line  []  needs the new Step 1 bullet
+PENDING  bullet after auto-merge  []  needs the new Step 1 bullet
+PENDING  bullet before merged  []  needs the new Step 1 bullet
+PENDING  merged renamed  []  needs the new Step 1 bullet
+rows: 19; ok: 2; failed: 0; pending: 17

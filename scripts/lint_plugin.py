@@ -1571,6 +1571,73 @@ def check_plugin_version_contract(root: Path) -> None:
         report(readme, 1, PV_PREFIX + "README tick Result field list does not name 'Plugin version'", root)
 
 
+# PR-servicing contract (card: odd/P150-behind/outcomes/O-01-conflicted-pr-servicing.md).
+PS_PREFIX = "pr-servicing contract: "
+PS_SKILL = "skills/agentic-backlog/SKILL.md"
+PS_SECTION = "### Step 1 — Service open PRs"           # span start (exact stripped line); ends at the next '## '/'### ' line
+PS_BEFORE = "- **Already merged**"                      # line prefix: the bullet the new bullet follows
+PS_BULLET = "- **Conflicts with the default branch**"   # line prefix: the new bullet
+PS_AFTER = "- **CI green + `--auto-merge`**"            # line prefix: the bullet the new bullet precedes
+# Required verbatim on the PS_BULLET line, in report order.
+PS_PHRASES: Tuple[str, ...] = (
+    "before its CI state, with or without `--auto-merge`",
+    "`git merge-tree --write-tree origin/<default> origin/<branch>`",
+    "both refs resolve (`git rev-parse --verify --quiet` on each)",
+    "the trial merge exits 1",
+    "its stdout starts with a tree id (a full hex object id) followed by at least one conflicted path",
+    "run the full [Quality gate](#quality-gate), steps 1–3",
+    "step 2.1 merges the default branch in (`git merge --no-edit origin/<default>`, a merge, never a rebase)",
+    "Then push to the existing PR (stage `push-pr`)",
+    "is never treated as conflicted",
+    "`trial merge undetermined: <reason>`",
+    "the bullets below decide for this PR",
+    "Set `attempts: 0` when this re-gate starts",
+    "the push does not reset `attempts`",
+    "only when all three hold",
+)
+
+
+def check_pr_servicing_contract(root: Path) -> None:
+    """PR-servicing contract: Step 1 of the agentic-backlog skill has the
+    conflicts bullet after the Already-merged bullet and before the CI green +
+    --auto-merge bullet, with every pinned phrase on the bullet line.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed PS_PREFIX
+    Invariants: reads PS_SKILL only; appends to `problems` only; never alters
+                other checks; called right before check_gate_output_contract
+    """
+    skill_path = root / PS_SKILL
+    try:
+        text = skill_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        report(skill_path, 1, PS_PREFIX + "file does not exist", root)
+        return
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == PS_SECTION), None)
+    if start is None:
+        report(skill_path, 1, PS_PREFIX + f"missing section '{PS_SECTION}'", root)
+        return
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith(("## ", "### "))),
+               len(lines))
+
+    def first(prefix: str) -> Optional[int]:
+        return next((i for i in range(start + 1, end) if lines[i].startswith(prefix)), None)
+
+    bullet = first(PS_BULLET)
+    if bullet is None:
+        report(skill_path, start + 1, PS_PREFIX + f"missing bullet '{PS_BULLET}'", root)
+        return
+    for phrase in PS_PHRASES:
+        if phrase not in lines[bullet]:
+            report(skill_path, bullet + 1, PS_PREFIX + f"missing phrase '{phrase}'", root)
+    before, after = first(PS_BEFORE), first(PS_AFTER)
+    if before is None or after is None or not before < bullet < after:
+        report(skill_path, bullet + 1,
+               PS_PREFIX + f"bullet out of order: must follow '{PS_BEFORE}' and precede '{PS_AFTER}'", root)
+
+
 # --- Gate-output contract (card: odd/P150-gate-output/outcomes/O-01-gate-log-summary.md) ---
 
 GO_PREFIX = "gate-output contract: "
@@ -1926,6 +1993,7 @@ def main() -> int:
     check_event_log_contract(root)
     check_test_summary_contract(root)
     check_plugin_version_contract(root)
+    check_pr_servicing_contract(root)
     check_gate_output_contract(root)
     for p in problems:
         print(p)
