@@ -2571,7 +2571,7 @@ def check_loop_state_contract(root: Path) -> None:
     Fails with: never raises; every violation becomes one report(...) line prefixed
                 LS_PREFIX (messages and locations: spec §3.3 rows 1–11; order: A-1)
     Invariants: additive — reads files under root only, writes nothing, appends to
-                `problems` only, never alters checks 1–11; an unreadable file reports
+                `problems` only, never alters checks 1–12; an unreadable file reports
                 row 1 and skips the remaining checks of that file only
     """
     skill = root / LS_SKILL

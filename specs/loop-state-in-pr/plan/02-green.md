@@ -122,7 +122,7 @@ Defensive contract of the exposed report section and read rule:
 workflow-status "### 8. Handoff summary" and the PR-state-block read rule
   Validates:  a PR state block is read only from a loop PR's body, with the validity rule of the agentic-backlog
               File source (one marker line, JSON object, version 1, branch == head); `gh api user` read-only
-  Fails with: invalid or untrusted block → the item shows no state from it; `gh auth status` failing → PR fields
+  Fails with: invalid or untrusted block → the item shows no state from it (review-only, D-18/A-21); `gh auth status` failing → PR fields
               "not checked" (existing rule)
   Invariants: read-only (no write command added to the allowed list besides `gh api user`); no Result field
               added or changed; the goal line equals LS_GOAL byte for byte
@@ -200,6 +200,6 @@ Defensive contract: n/a. These are documentation edits that check 12 enforces; t
 **Done-when:**
 - `git apply --check -R --include='README.md' "$SPEC_DIFF"` exits 0.
 - `python3 -I scripts/lint_plugin.py` exits 0 and prints `lint_plugin: 0 problem(s); plugin version 1.4.1`.
-- `grep -cF 'check 12' CLAUDE.md` prints `1`, and `grep -cF 'and the loop-state contract (the agentic-backlog File and GitHub source sections' README.md` prints `1`.
+- `grep -cF 'check 13' CLAUDE.md` prints `1`, and `grep -cF 'and the loop-state contract (the agentic-backlog File and GitHub source sections' README.md` prints `1`.
 - `grep -cF '<!-- agentic-backlog-state ' README.md` ≥ 1 and `grep -cF '/unblock <guidance>' README.md` ≥ 1.
 - `git diff --stat -- agentic-backlog.yaml agents/ references/ templates/ evals/ .claude-plugin/ scripts/agentic_events.py` is empty.

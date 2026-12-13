@@ -16,7 +16,7 @@ The people affected are owners who run the loop unattended in cloud sessions, fo
   - **No new Result field.** Check 11 requires `Plugin version` to be the last field, and parsers key on the existing fields (routing note 6).
   - **No change to the status and stage lists that check 9 reads.** That is the `status (…)` list on the `Loop-managed fields per item:` line and the `"stage": "…"` line of the inflight example. New text on the anchor line MUST NOT contain the substring `status (`.
   - **No `.claude-plugin/plugin.json` bump.** P150-version owns 1.5.0. No Result template literal changes either.
-  - **`scripts/lint_plugin.py` changes are additive.** One new check 12; checks 1–11 are unchanged.
+  - **`scripts/lint_plugin.py` changes are additive.** One new check 13; checks 1–12 are unchanged.
   - **The smoke eval case uses no Bash and no Write/Edit.** The agent gets pre-computed files instead (CLAUDE.md).
   - **The repository is public.** Only collaborators with write access, or holders of the triage right (labels), may steer the loop. A comment must pass both the `author_association` check (`OWNER`, `MEMBER` or `COLLABORATOR`) and a "Collaborator permission" check (`admin`, `maintain`, `write` or `triage`) (D-14). State is never read from text a stranger can write (routing note 1).
   - **All content is in English, and no other project is named.**
@@ -527,12 +527,12 @@ Primary command, then one REST retry (existing rule). For the write operations (
 
 ### 8.1 Critical Behaviors
 
-**Check 12 placement.** Check 12 is additive. It goes after check 11, with:
-- docstring item `12. Loop-state contract: …`;
-- one call `check_loop_state_contract(root)` right after `check_plugin_version_contract(root)` in `main()`;
+**Check 13 placement.** Check 13 is additive. It goes after check 12 (backlog-archive), with:
+- docstring item `13. Loop-state contract: …`;
+- one call `check_loop_state_contract(root)` right after `check_backlog_archive_contract(root)` in `main()` (D-19);
 - its own `_ls_section`.
 
-It uses raw, case-sensitive substring matching. Its docstring states the same Validates / Fails with / Invariants form as check 11 ("never alters checks 1–11").
+It uses raw, case-sensitive substring matching. Its docstring states the same Validates / Fails with / Invariants form as check 11 ("never alters checks 1–12").
 
 **Red list.** On the unmodified tree with check 12 added, check 12 reports exactly **19** problems, in this order (verified with a prototype of these constants):
 
@@ -769,8 +769,8 @@ N/A. `gh` and `git` are already required, and no new tool is introduced.
 |----------|---------|----------|
 | Skills | The §3.4 diff | `skills/agentic-backlog/SKILL.md`, `skills/workflow-status/SKILL.md` |
 | README | The §3.4 diff (state paragraph, `blocked_at` row, unblock and restart rows). Add the loop-state contract to the lint list at README "Lint:" (around line 1188): "and the loop-state contract (the agentic-backlog File and GitHub source sections both name the state block marker and `agent:unblocked`; the skill carries the `/unblock` form, the trust rule, the loop-PR filter, the PR-state-block rows of Remote operations and a state block example with the full key set; workflow-status has the handoff summary and the recommended `/goal` condition, which this README also carries)" | `README.md` |
-| CLAUDE.md | Lint bullet: add "and the loop-state contract (check 12: the PR state block marker and `agent:unblocked` in both source sections of `skills/agentic-backlog/SKILL.md`, the `/unblock <guidance>` form, the `OWNER`/`MEMBER`/`COLLABORATOR` trust rule, `isCrossRepository`, five Remote-operations rows with REST fallbacks, the state block example's key set; workflow-status `### 8. Handoff summary` and the README `/goal` line in both files)" before "Must exit 0." | `CLAUDE.md` |
-| Lint docstring | Item `12. Loop-state contract: …` in the module docstring of `scripts/lint_plugin.py` | `scripts/lint_plugin.py` |
+| CLAUDE.md | Lint bullet: add "and the loop-state contract (check 13: the PR state block marker and `agent:unblocked` in both source sections of `skills/agentic-backlog/SKILL.md`, the `/unblock <guidance>` form, the `OWNER`/`MEMBER`/`COLLABORATOR` trust rule, `isCrossRepository`, five Remote-operations rows with REST fallbacks, the state block example's key set; workflow-status `### 8. Handoff summary` and the README `/goal` line in both files)" before "Must exit 0." | `CLAUDE.md` |
+| Lint docstring | Item `13. Loop-state contract: …` in the module docstring of `scripts/lint_plugin.py` | `scripts/lint_plugin.py` |
 | Evidence | Lint red (19) and green, mutants M1–M8, the grader offline table, eval red and 3 green runs with costs, the SC table | `specs/loop-state-in-pr/red-green.md` |
 
 ## 9. Spec Validation Checklist
@@ -835,6 +835,8 @@ N/A. `gh` and `git` are already required, and no new tool is introduced.
 | D-15 | gate | Quality gate FAIL: fixture changed after red; check-12 rows 1, 2, 4 untested | D-14 item 10 (L-5 fixture `body`) reverted: the §8.1 fixture is the red-run text again (consistent with the delivered "Loop PRs" row, which no longer fetches `body`); green re-run 3/3; mutants M9–M11 added | from-evidence | Plan A-18 |
 | D-16 | gate | Re-gate FAIL: declared runtime failure modes have no automated test | Scoped out of automated verification for this item: the Step 1b pre-step (EC-1, EC-14, EC-15) and the EC-11 / EC-23 fallbacks are review-only. Covered by tests: check 12 (strings, not behaviour) and the reconstruction trust filter (eval, three traps). Residual risk: the §1.1 steering constraint has no behavioural test for `/unblock`. Follow-up smoke case left to the human | advisor-reviewed (E-2) | Plan A-19 |
 | D-17 | gate | Re-gate FAIL 3: remaining declared runtime failure modes have no automated test | Human decision, 2026-12-13: accept review-only verification for §3.3 runtime rows 1–2 (block write failure; label removal failure), EC-13, EC-24 and the §6.2 read failure (a read failing past its REST fallback gives no block or no unblock this tick), with the same treatment as D-16. No new eval cases. Covered by automated tests: check 12 (fixed strings, 11 rows, mutants M1–M11) and the reconstruction trust filter (eval, three traps). Residual risk: a regression in the `pending_sync` queueing of a failed block write or label removal, in the `agent:unblocked` label creation, or in the read-failure fallback would not be caught by any test; check 12 pins the strings of these rules, not their behaviour | human decision (2026-12-13) | Plan A-20 |
+| D-18 | gate | Re-gate FAIL 4: the workflow-status failure mode "invalid or untrusted block → the item shows no state from it" has no automated test | Human decision, 2026-12-13, after quality-gate FAIL 4: accept review-only verification for this failure mode of `skills/workflow-status/SKILL.md` (a fork-PR block, a comment block, invalid JSON, a closed PR and the highest-number rule), with the same treatment as D-16 and D-17. No new eval cases. Covered by automated tests: check 13 pins `isCrossRepository` and the goal string in workflow-status. Residual risk: a regression in the workflow-status trust filtering would be caught only by review | human decision (2026-12-13) | Plan A-21 |
+| D-19 | merge | Merge with main: main already had lint check 12 (backlog-archive) | The loop-state check is renumbered 13 and its call in `main()` runs after `check_backlog_archive_contract` (it was after `check_plugin_version_contract`). The docstring item is 13 and the check never alters checks 1–12. Spec §1.1, §8.1 and §8.3 and the plan done-when greps use the new number; historical evidence text (red-green run logs) keeps the old number | merge with main (2026-12-13) | Plan 00-overview, 02-green |
 
 ## Appendix B. Open Questions for the Requester
 
