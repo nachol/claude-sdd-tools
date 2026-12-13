@@ -235,6 +235,9 @@ EOF
   records a change that did not happen.
 - Each status change emits **exactly one** status-carrying event, typed by its cause (below). Tick-level
   facts (IDLE, STOPPED, the circuit breaker) are not logged.
+- `decision` and `needs-human` events (emission points 13 and 14) add `--clip` to the command above: their
+  summaries quote Result text, and `--clip` turns control characters into spaces and cuts a summary over
+  200 characters to 199 + `…`. Neither type is status-carrying, so the rule above is unchanged.
 
 ### Emission points
 
@@ -254,6 +257,38 @@ EOF
 10. `event: unblock` — the loop resumes an item a human set back to `ready` ([Step 1b](#step-1b--resume-unblocked-items)). `from` follows Step 1b's own rule: an existing `branch` means it was `blocked`; no `branch`, `method: ODD` and a map in `artifacts` means it was `needs-input`. `from` is never the `ready` the human wrote; `to` = the status the loop sets (`in-progress` or `triaged`).
 11. `event: relaunch` — reconciliation relaunches a dead stage (tick-start step 5.4), or Step 1b relaunches an unblocked item's `failed_stage`: `from` = `to` = the stage.
 12. `event: infra-retry` — an infra failure is retried ([Infra failures](#infra-failures) step 2, or a CI rerun): `from` = `to` = the stage.
+13. `event: decision` — how many decisions a stage, or the loop itself, resolved per source. Appended with `--clip`.
+    - **After a stage.** Right after the `stage-end` event of stage `spec`, `map`, `refine`, `implement` or `deliver`, read that stage's Result block from the item's report: `spec` → the Agentic Spec Result's `Decisions: <total> (advisor-reviewed: <n>, self-decided: <n>, from-input: <n>, from-evidence: <n>)`; `map` and `refine` → the Agentic ODD Map Result's `Decisions` field (same format); `implement` → the Agentic Implement Result's `Escalations: <total> (advisor-reviewed: <n>, self-decided: <n>)`; `deliver` → the Agentic ODD Deliver Result's `Escalations` field (same format). For each source whose count n > 0, in the order `advisor-reviewed`, `self-decided`, `from-input`, `from-evidence`, append one event: `--type decision --from <stage> --to <source> --ref <ref> --clip`, where `<ref>` is the spec path (`spec`), the map path (`map`, `refine`) or the item's report path (`implement`, `deliver`); summary `<n> <source> decisions in <stage>` (`1 <source> decision in <stage>` when n = 1).
+    - This applies to every parsable Result, `BLOCKED` and `PARTIAL` included. A field that is missing or not parsable appends nothing and never fails the unit. Stages `fix-pass`, `gate-build`, `gate-qga`, `push-pr` and `ci` append no decision event.
+    - **The loop's own consultations**, after the consultation is recorded in the report: the triage consultation ([Step 3](#step-3--start-the-next-ready-item) item 1, confidence not `high`) appends `--type decision --from - --to <advisor-reviewed | self-decided> --ref <report path> --clip`, summary `1 <source> decision: triage verdict <verdict> (<confidence>)`; the pre-block consultation ([Failure handling](#failure-handling) step 2) appends the same with summary `1 <source> decision: pre-block escalation, <blocked | one targeted fix>`. A `high`-confidence triage appends nothing (no consultation took place).
+    - A decision event is a **snapshot**: each run or re-run of a stage appends its own. Consumers MUST NOT sum the events of one stage across a relaunch or a re-run.
+14. `event: needs-human` — the notes a unit in review leaves for the human (the entries under **Needs human attention** in the PR body). Appended with `--clip`.
+    - **Trigger.** Right after a status-carrying event that makes the item **enter `in-review`** (its `to` is `in-review` and its `from` is not `in-review`, so `pr-push` never triggers), compute the unit's notes from its [unit Results](#unit-results) and append one event per reason with a count n > 0, in the order `assumption`, `deviation`, `self-decided`, `known-issue`, `inline-roles`:
+
+      | Unit Result field | Reason | n | Summary |
+      |-------------------|--------|---|---------|
+      | Spec/Map `Open questions for the requester: <count>` | `assumption` | the count | `<n> assumption notes: open questions in <spec.md or map.md>` |
+      | Delivery `Deviations from plan:` / `Deviations from card:` other than `none` | `deviation` | the number of listed deviations | `<n> deviation notes: <first deviation>` |
+      | Spec/Map `Decisions` self-decided count + delivery `Escalations` self-decided count | `self-decided` | the sum | `<n> self-decided notes: <first self-decided escalation line, or "decisions in <spec.md or map.md>">` |
+      | Delivery `Known issues:` other than `none` | `known-issue` | the number of listed issues | `<n> known-issue notes: <first issue>` |
+      | Delivery `Execution:` present and not `delegated` | `inline-roles` | 1 | `1 inline-roles note: delivered with inline roles; quality gate ran delegated` |
+
+      Every event: `--type needs-human --from - --to <reason> --ref <PR url, or the branch when no PR exists> --clip`; n = 1 uses `note`. A block that is absent contributes nothing (e.g. the map-only refine PR of Step 2 item 3 has no delivery Result).
+    - **Entries into `in-review`:**
+      - `pr-open` ([Push and PR](#push-and-pr); the refine PR of Step 2 item 3; Step 1b item 4): the full set; `ref` = the PR URL.
+      - `transition` → `in-review` of [Step 1b](#step-1b--resume-unblocked-items) `failed_stage: ci`: the full set, recomputed; `ref` = the state `pr`.
+      - `transition` → `in-review` when no PR can be opened (no remote, or `gh` not authenticated): the full set, plus one `manual-step` event with summary `1 manual-step note: no PR opened: <reason>`; `ref` = the branch.
+      - `transition` → `in-review` of [Reconstruction](#file-source): nothing (no unit Results are known).
+    - **`manual-step` on a failed mark-ready.** When the loop cannot mark a PR ready (the "Mark ready / back to draft" row of [Remote operations](#remote-operations) has no REST equivalent, rule (f) of REST mode, or a configured `remote.mark_ready` request failed) and so records it under **Needs human attention**, and the item is `in-review` after the change, append one `manual-step` event with summary `1 manual-step note: PR not marked ready: <reason>` and `ref` = the PR URL, right after the entry event's needs-human events. A failed back-to-draft on a block appends nothing (the `block` event covers it).
+    - Because every entry into `in-review` triggers, notes closed by a `block` are appended again when the item returns to `in-review`. A needs-human event stays **open** until a later status-carrying event of the item has a `to` other than `in-review` (the open rule of `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`, Reading the log); no closing event exists.
+
+### Unit Results
+
+Emission points 13 and 14 read Result blocks from the item's report:
+
+- **Results in the report.** When the loop persists the outcome of stage `spec`, `map` or `refine`, it stores that skill's Result block (the Agentic Spec Result or the Agentic ODD Map Result) in the item's report, before the stage commit. The delivery Results are already stored there.
+- **`Unit merged:` line.** When the loop advances an item after its PR merged ([Step 1](#step-1--service-open-prs), merged by the loop or by a human), it appends the line `Unit merged: <PR url>` to the item's report.
+- The **unit Results** are read from the part of the item's report after its latest `Unit merged:` line (the whole report when there is none): the latest delivery Result (Agentic Implement Result or Agentic ODD Deliver Result) and the latest Agentic Spec Result or Agentic ODD Map Result. A block absent from that part contributes nothing. A report written before this rule has no `Unit merged:` line, so its whole report counts (an earlier unit's notes may repeat once).
 
 ### Logging failures
 

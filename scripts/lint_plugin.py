@@ -431,6 +431,7 @@ def check_docs_sweep_contract(root: Path) -> None:
 
 
 # --- Event-log contract (spec: specs/structured-event-log/spec.md) ---
+# Extended by specs/decision-events/spec.md: Sources/Reasons vocabularies, `source`/`reason` tokens.
 
 EVENT_PREFIX = "event-log contract: "
 EVENT_HELPER = "scripts/agentic_events.py"
@@ -441,6 +442,8 @@ EVENT_TABLE_HEADER = "| type | from | to | status_carrying |"      # normalized 
 EVENT_VOCAB_PREFIX: Dict[str, str] = {                               # normalized forms
     "statuses": "- Statuses:",
     "stages": "- Stages:",
+    "sources": "- Sources:",
+    "reasons": "- Reasons:",
 }
 # Marker on RAW text (normalize() strips backticks). '<' and '>' are excluded,
 # so the placeholder `event: <type>` is never a marker.
@@ -464,10 +467,12 @@ ValueSet = Set[Optional[str]]
 #    "statuses": [str, ...], "stages": [str, ...]}
 # The reference side also carries "invalid": the set of types whose row has a
 # defect (already reported), so their fields are not compared a second time.
+# The reference side also carries "sources" and "reasons" (lists; [] when the line is missing).
 Schema = Dict[str, object]
 
 # Synthetic data for the logic self-tests: a fake two-type schema, never a copy
 # of the real one.
+# A third type `delta` exercises the `source` / `reason` cell tokens (specs/decision-events/spec.md).
 EVENT_SELFTEST_SKILL = (
     "Loop-managed fields per item: `status` (`ready | done`), `method` (`A | B`).\n"
     "```json\n"
@@ -476,22 +481,27 @@ EVENT_SELFTEST_SKILL = (
     "## Event log\n"
     "- `event: alpha` — when an item changes status.\n"
     "- `event: beta` — when a stage ends.\n"
+    "- `event: delta` — `s-one`, `s-two`, `r-one`.\n"
     "## Next\n"
     "Unrelated text.\n"
 )
 EVENT_SELFTEST_REF = (
     "- **Statuses:** `ready`, `done`\n"
     "- **Stages:** `build`, `ship`\n"
+    "- **Sources:** `s-one`, `s-two`\n"
+    "- **Reasons:** `r-one`\n"
     "\n"
     "| type | from | to | status_carrying |\n"
     "|------|------|----|-----------------|\n"
     "| `alpha` | status, null | status | yes |\n"
     "| `beta` | stage | null | no |\n"
+    "| `delta` | stage, null | source, reason | no |\n"
 )
 EVENT_SELFTEST_SCHEMA: Schema = {
     "types": {
         "alpha": {"from": {"ready", "done", None}, "to": {"ready", "done"}, "status_carrying": True},
         "beta": {"from": {"build", "ship"}, "to": {None}, "status_carrying": False},
+        "delta": {"from": {"build", "ship", None}, "to": {"s-one", "s-two", "r-one"}, "status_carrying": False},
     },
     "statuses": ["ready", "done"],
     "stages": ["build", "ship"],
@@ -516,6 +526,20 @@ EVENT_SELFTEST_MUTANTS: Dict[str, Tuple[str, str]] = {
         "helper statuses reduced to [ready]", "statuses differ: helper"),
     "Ld-bad-token": (
         "reference alpha from cell holds the token 'nul'", "bad token 'nul'"),
+    "Le1-source-to-differs": (
+        "helper delta.to loses s-two", "'delta' to differs"),
+    "Le2-reasons-line-missing": (
+        "the reference's Reasons line removed", "no '- **Reasons:**' line"),
+    "Le3-overlap": (
+        "reference Sources line and helper delta.to gain the status ready", "statuses overlap sources"),
+    "Le4-skill-mention": (
+        "`r-one` removed from the skill's delta line", "reason 'r-one' not named"),
+    "Le5-delta-marker": (
+        "`event: delta` removed from the skill's delta line", "type 'delta' has no 'event: delta' marker"),
+    "Le6-overlap-reasons": (
+        "reference Reasons line and helper delta.to gain the status ready", "statuses overlap reasons"),
+    "Le7-overlap-stages": (
+        "reference Stages line and helper stages gain the status ready", "statuses overlap stages"),
 }
 
 
@@ -605,6 +629,8 @@ def _parse_event_reference(text: str) -> Tuple[Optional[Schema], Dict[str, int],
 
     statuses = vocab.get("statuses")
     stages = vocab.get("stages")
+    sources = vocab.get("sources")
+    reasons = vocab.get("reasons")
     types: Dict[str, Dict[str, object]] = {}
     invalid: Set[str] = set()
 
@@ -616,6 +642,10 @@ def _parse_event_reference(text: str) -> Tuple[Optional[Schema], Dict[str, int],
                 values.update(statuses or [])
             elif token == "stage":
                 values.update(stages or [])
+            elif token == "source":
+                values.update(sources or [])
+            elif token == "reason":
+                values.update(reasons or [])
             elif token == "null":
                 values.add(None)
             elif literal and (statuses is None or stages is None
@@ -660,6 +690,8 @@ def _parse_event_reference(text: str) -> Tuple[Optional[Schema], Dict[str, int],
     if header_at < 0 or statuses is None or stages is None:
         return None, line_map, findings
     schema: Schema = {"types": types, "statuses": statuses, "stages": stages, "invalid": invalid}
+    schema["sources"] = sources or []
+    schema["reasons"] = reasons or []
     return schema, line_map, findings
 
 
@@ -739,6 +771,9 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
       (c2) reference vs skill: statuses and stages lists (ordered).
       (a)  every EVENT_MARKER anywhere in skill_text names a known type.
       (b)  every known type has a marker inside the '## Event log' section.
+      (d)  reference: statuses are disjoint from stages, sources and reasons.
+      (e)  every source and reason is named as a backticked literal inside the
+           '## Event log' section (specs/decision-events/spec.md).
     Known types = the reference's types when the reference parsed, else the
     helper's types, else none ((a) and (b) are skipped).
 
@@ -782,6 +817,12 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
                 findings.append(("reference", line_map.get(key, 1),
                                  f"{key} differ: helper {_fmt_list(helper_schema[key])}, "
                                  f"reference {_fmt_list(ref_schema[key])}"))
+    if ref_schema is not None:
+        for vocab_key in ("stages", "sources", "reasons"):
+            shared = sorted(set(ref_schema["statuses"]) & set(ref_schema.get(vocab_key) or []))
+            if shared:
+                findings.append(("reference", line_map.get("statuses", 1),
+                                 f"statuses overlap {vocab_key}: {_fmt_list(shared)}"))
 
     if skill_text is not None:
         statuses, status_line, stages, stage_line = _skill_vocab(skill_text)
@@ -816,6 +857,12 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
             for name in sorted(known - marked):
                 findings.append(("skill", section[0],
                                  f"type '{name}' has no 'event: {name}' marker in '{EVENT_SECTION}'"))
+        if section is not None and ref_schema is not None:
+            for vocab_key, label in (("sources", "source"), ("reasons", "reason")):
+                for value in ref_schema.get(vocab_key) or []:
+                    if f"`{value}`" not in section[1]:
+                        findings.append(("skill", section[0],
+                                         f"{label} '{value}' not named in '{EVENT_SECTION}'"))
     return findings
 
 
@@ -903,6 +950,23 @@ def _selftest_compare(tmp: Path) -> List[str]:
             schema["statuses"] = ["ready"]
         elif case_id == "Ld-bad-token":
             ref = ref.replace("| `alpha` | status, null |", "| `alpha` | status, nul |")
+        elif case_id == "Le1-source-to-differs":
+            types["delta"]["to"] = {"s-one", "r-one"}
+        elif case_id == "Le2-reasons-line-missing":
+            ref = ref.replace("- **Reasons:** `r-one`\n", "")
+        elif case_id == "Le3-overlap":
+            ref = ref.replace("- **Sources:** `s-one`, `s-two`\n", "- **Sources:** `s-one`, `s-two`, `ready`\n")
+            types["delta"]["to"] = {"s-one", "s-two", "r-one", "ready"}
+        elif case_id == "Le4-skill-mention":
+            skill = skill.replace(", `r-one`.", ".")
+        elif case_id == "Le5-delta-marker":
+            skill = skill.replace("- `event: delta` — ", "- ")
+        elif case_id == "Le6-overlap-reasons":
+            ref = ref.replace("- **Reasons:** `r-one`\n", "- **Reasons:** `r-one`, `ready`\n")
+            types["delta"]["to"] = {"s-one", "s-two", "r-one", "ready"}
+        elif case_id == "Le7-overlap-stages":
+            ref = ref.replace("- **Stages:** `build`, `ship`\n", "- **Stages:** `build`, `ship`, `ready`\n")
+            schema["stages"] = ["build", "ship", "ready"]
         return skill, ref, schema
 
     failures: List[str] = []
@@ -1071,6 +1135,71 @@ def _selftest_helper(helper: Path) -> List[str]:
             ok = isinstance(data, dict) and set(data) == {"stages", "statuses", "types"}
             return None if ok else "schema keys are not exactly stages, statuses, types"
 
+        # Decision and needs-human events, and --clip (specs/decision-events/spec.md).
+        # Each valid case writes its own file, never `log`; --clip is appended to args_for(...).
+        def h16() -> Optional[str]:
+            target = root / "decision.jsonl"
+            code, _, err = _run_helper(
+                helper, args_for(target, typ="decision", frm="spec", to="self-decided"),
+                "2 self-decided decisions in spec\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(target.read_bytes())
+            if rows is None or len(rows) != 1:
+                return "log does not hold exactly one complete line with the 8 keys"
+            for key, value in (("type", "decision"), ("from", "spec"), ("to", "self-decided")):
+                if rows[0][key] != value:
+                    return f"{key} is {rows[0][key]!r}, expected {value!r}"
+            return None
+
+        def h17() -> Optional[str]:
+            target = root / "needs-human.jsonl"
+            code, _, err = _run_helper(
+                helper, args_for(target, typ="needs-human", frm="-", to="known-issue"),
+                "1 known-issue note: slow query\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            raw = target.read_text(encoding="utf-8")
+            for part in ('"item": "selftest-1", "type": "needs-human"', '"to": "known-issue"'):
+                if part not in raw:
+                    return f"raw line lacks {part!r}"
+            return None
+
+        def h21() -> Optional[str]:
+            target = root / "clip-length.jsonl"
+            code, _, err = _run_helper(helper, args_for(target) + ["--clip"], "x" * 250 + "\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(target.read_bytes())
+            if rows is None or len(rows) != 1:
+                return "log does not hold exactly one complete line with the 8 keys"
+            summary = str(rows[0]["summary"])
+            if len(summary) != 200 or not summary.endswith("…"):
+                return f"summary has {len(summary)} characters and ends with {summary[-1:]!r}"
+            return None
+
+        def h22() -> Optional[str]:
+            target = root / "clip-control.jsonl"
+            code, _, err = _run_helper(helper, args_for(target) + ["--clip"], "a\tb\nc\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(target.read_bytes())
+            if rows is None or len(rows) != 1:
+                return "log does not hold exactly one complete line with the 8 keys"
+            return None if rows[0]["summary"] == "a b c" else f"summary is {rows[0]['summary']!r}"
+
+        def h23() -> Optional[str]:
+            before = log.read_bytes()
+            code, _, err = _run_helper(helper, args_for(log) + ["--clip"], "\n", root)
+            problem = mismatch(code, err, 3, "rejected: empty summary")
+            if problem:
+                return problem
+            return None if log.read_bytes() == before else "the log changed"
+
         control = "rejected: summary has a control character"
         cases = [
             ("H1-valid", h1),
@@ -1093,6 +1222,17 @@ def _selftest_helper(helper: Path) -> List[str]:
             ("H13-repair", h13),
             ("H14-usage", h14),
             ("H15-schema", h15),
+            ("H16-decision", h16),
+            ("H17-needs-human", h17),
+            ("H18-bad-source", rejection({"typ": "decision", "frm": "spec", "to": "self"}, "x\n",
+                                         "rejected: to self not allowed for decision")),
+            ("H19-bad-reason", rejection({"typ": "needs-human", "frm": "-", "to": "blocked"}, "x\n",
+                                         "rejected: to blocked not allowed for needs-human")),
+            ("H20-needs-human-from", rejection({"typ": "needs-human", "frm": "spec", "to": "deviation"}, "x\n",
+                                               "rejected: from spec not allowed for needs-human")),
+            ("H21-clip-length", h21),
+            ("H22-clip-control", h22),
+            ("H23-clip-empty", h23),
         ]
         for case_id, case in cases:
             try:
@@ -1110,6 +1250,7 @@ def check_event_log_contract(root: Path) -> None:
     `event: <type>` marker in the skill names a known type; every type has a
     marker in the skill's '## Event log' section; inline logic self-tests and
     helper self-tests pass.
+    Also: Sources/Reasons vocabularies, their disjointness from Statuses and their mention in the section.
 
     Validates:  root → an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
