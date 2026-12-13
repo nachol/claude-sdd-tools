@@ -1,0 +1,31 @@
+skills/agentic-backlog/SKILL.md:1: gate-output contract: missing section '**Gate logs and summary.**'
+skills/agentic-backlog/SKILL.md:1: gate-output contract: missing anchor 'as in **Gate logs and summary** in step 2.4'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-pass: stdout '', expected 'gate summary: unit exit=0 lines=4 matched=2 log=/tmp/tmp4opuc1km/G-pass.log\ngate failure: unit src/a.py:3: E1 boom\ngate failure: unit lib/b.go:10: undefined: x\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-noise: stdout '', expected 'gate summary: unit exit=0 lines=6 matched=2 log=/tmp/tmp4opuc1km/G-noise.log\ngate failure: unit example.com:443: refused\ngate failure: unit src/app.test.js:12: )\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-bounds: stdout '', expected 'gate summary: unit exit=1 lines=25 matched=12 log=/tmp/tmp4opuc1km/G-bounds.log\ngate failure: unit f1.py:1: err 1\ngate failure: unit f2.py:2: err 2\ngate failure: unit f3.py:3: err 3\ngate failure: unit f4.py:4: err 4\ngate failure: unit f5.py:5: err 5\ngate failure: unit f6.py:6: err 6\ngate failure: unit f7.py:7: err 7\ngate failure: unit f8.py:8: err 8\ngate failure: unit f9.py:9: err 9\ngate failure: unit f10.py:10: err 10\ngate tail: unit tail 16\ngate tail: unit tail 17\ngate tail: unit tail 18\ngate tail: unit tail 19\ngate tail: unit tail 20\ngate tail: unit tail 21\ngate tail: unit tail 22\ngate tail: unit tail 23\ngate tail: unit tail 24\ngate tail: unit tail 25\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-truncate: stdout '', expected 'gate summary: unit exit=1 lines=1 matched=1 log=/tmp/tmp4opuc1km/G-truncate.log\ngate failure: unit x.py:1: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ngate tail: unit x.py:1: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-long-path: stdout '', expected 'gate summary: unit exit=0 lines=1 matched=0 log=/tmp/tmp4opuc1km/G-long-path-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.log\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-window: stdout '', expected 'gate summary: unit exit=0 lines=2 matched=1 log=/tmp/tmp4opuc1km/G-window.log\ngate failure: unit z.py:2: early\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-tail-only: stdout '', expected 'gate summary: unit exit=3 lines=3 matched=0 log=/tmp/tmp4opuc1km/G-tail-only.log\ngate tail: unit alpha\ngate tail: unit \ngate tail: unit omega\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-empty: stdout '', expected 'gate summary: unit exit=1 lines=0 matched=0 log=/tmp/tmp4opuc1km/G-empty.log\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-normalize: stdout '', expected 'gate summary: unit exit=1 lines=2 matched=1 log=/tmp/tmp4opuc1km/G-normalize.log\ngate failure: unit src/?.py:7: bad ?\ngate tail: unit src/?.py:7: bad ?\ngate tail: unit ?bell? end\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test G-name-max: stdout '', expected 'gate summary: Ab9_.-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx exit=0 lines=0 matched=0 log=/tmp/tmp4opuc1km/G-name-max.log\n'
+scripts/lint_plugin.py:1: gate-output contract: self-test E-name-space: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-name-empty: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-name-long: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-name-nonascii: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-exit-256: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-exit-neg: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-exit-word: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-exit-plus: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-no-log: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-no-sub: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-io-missing: exit 0, expected 4; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-io-dir: exit 0, expected 4; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-opt-unknown: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-sub-unknown: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-no-name: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-no-exit: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test E-exit-4digit: exit 0, expected 2; stdout: 
+scripts/lint_plugin.py:1: gate-output contract: self-test G-exit-255: stdout '', expected 'gate summary: unit exit=255 lines=2 matched=0 log=/tmp/tmp4opuc1km/G-exit-255.log\ngate tail: unit a\ngate tail: unit b\n'
+lint_plugin: 30 problem(s); plugin version 1.4.1

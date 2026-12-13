@@ -99,6 +99,18 @@ def chain(*fs):
     return f
 
 
+def move_block_after_test_summary(c: Path):
+    p = c / SKILL
+    lines = p.read_text(encoding="utf-8").split("\n")
+    start = next(i for i, ln in enumerate(lines) if SECTION in ln)
+    end = next(i for i in range(start + 1, len(lines)) if SECTION_END in lines[i])
+    block = lines[start:end]
+    rest = lines[:start] + lines[end:]
+    ts = next(i for i, ln in enumerate(rest) if SECTION_END in ln)
+    heading = next(i for i in range(ts + 1, len(rest)) if rest[i].startswith(("## ", "### ")))
+    p.write_text("\n".join(rest[:heading] + block + rest[heading:]), encoding="utf-8")
+
+
 # rows: (name, mutate_fn, [expected substrings], extra run options)
 ROWS = []
 
@@ -119,6 +131,7 @@ row("mkdir exec", rep(LINT, 'GO_MKDIR_CMD = "mkdir -p .agentic-backlog/gate"', '
     "capture self-test C-exit0: status 1, expected 0", PFX + "missing sentence 'Before the first command")
 row("capture line (no 2>&1)", rep(SKILL, CAPLINE, CAPLINE.replace(" 2>&1", "")), PFX + "missing capture line")
 row("capture line (|| true)", rep(SKILL, CAPLINE, CAPLINE + " || true"), PFX + "missing capture line")
+row("block moved after Test summary", move_block_after_test_summary, PFX + "section not before")
 row("file anchor", delete_line_containing(SKILL, ANCHOR), PFX + "missing anchor")
 row("capture exec, stderr", rep(LINT, "<name>.log 2>&1'", "<name>.log'"), "capture self-test C-exit0: log")
 row("capture exec, status", rep(LINT, "<name>.log 2>&1'", "<name>.log 2>&1; true'"),
@@ -129,6 +142,8 @@ row("tail bound", rep(HELPER, "TAIL_LINES = 10", "TAIL_LINES = 11"), "self-test 
 row("tail condition (exit==0 prints tail)", rep(HELPER, "if exit_code != 0:", "if True:"), "self-test G-pass:")
 row("tail when no match", rep(HELPER, "if exit_code != 0:", "if exit_code != 0 and matched > 0:"), "self-test G-tail-only:")
 row("truncation (TEXT_MAX=201)", rep(HELPER, "TEXT_MAX = 200", "TEXT_MAX = 201"), "self-test G-truncate:")
+row("file truncation", rep(HELPER, 'to_ascii(found.group("file"))[:TEXT_MAX]', 'to_ascii(found.group("file"))'),
+    "self-test G-truncate-file:")
 row("truncation (summary cut)", rep(HELPER, "to_ascii(log_path))]", "to_ascii(log_path))[:200]]"), "self-test G-long-path:")
 row("window", rep(HELPER, "window = text[:MATCH_WINDOW]", "window = text"), "self-test G-window:")
 row("regex", rep(HELPER, r"\.[A-Za-z][A-Za-z0-9]*)", r"\.[A-Za-z0-9]+)"), "self-test G-noise:")

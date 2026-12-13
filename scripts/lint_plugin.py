@@ -1695,6 +1695,8 @@ def _go_cases() -> List[GoCase]:
         ("E-exit-4digit", args("0001"), None, b"", 2, "", usage),
         ("G-exit-255", args("255"), None, b"a\nb\n", 0,
          summary("unit", 255, 2, 0) + "gate tail: unit a\ngate tail: unit b\n", ""),
+        ("G-truncate-file", args(), None, b"d" * 250 + b".py:1: x\n", 0,
+         summary("unit", 0, 1, 1) + "gate failure: unit " + "d" * 200 + ":1: x\n", ""),
     ]
 
 
@@ -1858,7 +1860,10 @@ def check_gate_output_contract(root: Path) -> None:
             report(skill_path, 1, GO_PREFIX + f"missing section '{GO_SECTION}'", root)
         else:
             end = next((i for i in range(start + 1, len(lines)) if GO_SECTION_END in lines[i]),
-                       len(lines))
+                       None)
+            if end is None:
+                report(skill_path, start + 1, GO_PREFIX + f"section not before '{GO_SECTION_END}'", root)
+                end = len(lines)
             span = lines[start:end]
             span_text = "\n".join(span)
             for sentence in GO_SENTENCES:
