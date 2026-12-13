@@ -195,6 +195,36 @@ row("capture timeout", rep(LINT, "GO_CAPTURE_TIMEOUT_S = 30", "GO_CAPTURE_TIMEOU
     "capture self-test C-exit0: exception Command", "timed out after 1e-06 seconds")
 
 
+# --- O-02 handoff rows (card O-02 section 5.2, AC-4). Pending until the skill text carries the anchors:
+# on the base text the anchor rows cannot show a change (the anchor is already missing).
+def delete_first(path: str, needle: str):
+    def f(c: Path):
+        p = c / path
+        text = p.read_text(encoding="utf-8")
+        assert needle in text, f"anchor missing in {path}: {needle!r}"
+        p.write_text(text.replace(needle, "", 1), encoding="utf-8")
+    return f
+
+
+def append_line(path: str, line: str):
+    def f(c: Path):
+        p = c / path
+        text = p.read_text(encoding="utf-8")
+        p.write_text(text + ("" if text.endswith("\n") else "\n") + line + "\n", encoding="utf-8")
+    return f
+
+
+for i, a in enumerate(lint.GO_HANDOFF_ANCHORS):
+    row(f"handoff anchor {i + 1}/6", delete_first(SKILL, a), PFX + f"missing handoff anchor '{a}'")
+HANDOFF_RETIRED_LINES = (
+    "   Fail on any non-zero exit, and keep the failing output (trimmed) for the fix pass.",
+    "the fix pass receives the `check` line plus the last 50 lines of the captured log.",
+    "Give it the failure output or gate report as the step to fix.",
+)
+for i, (r, line) in enumerate(zip(lint.GO_HANDOFF_RETIRED, HANDOFF_RETIRED_LINES)):
+    row(f"handoff retired {i + 1}/3", append_line(SKILL, line), PFX + f"retired handoff wording '{r}'")
+
+
 def run_row(args):
     tpl, (name, fn, expected, env) = args
     c = Path(tempfile.mkdtemp(prefix="mut-c-", dir=TMP))

@@ -1605,6 +1605,24 @@ GO_FILE_ANCHORS: Tuple[str, ...] = (
 )
 GO_CAPTURE_TIMEOUT_S = 30
 
+# Fix-pass handoff (card: odd/P150-gate-output/outcomes/O-02-fix-pass-handoff.md). Whole-file checks.
+GO_HANDOFF_LINE = "Full gate log: <path> (read it by line ranges)"
+# Required verbatim anywhere in GO_SKILL, in report order.
+GO_HANDOFF_ANCHORS: Tuple[str, ...] = (
+    "**Fix-pass handoff.**",
+    f"`{GO_HANDOFF_LINE}`",
+    "or the line `gate summary unavailable: <name>` in their place",
+    "The fix agent never gets the log body in its prompt",
+    "the `check` line plus the fix-pass handoff of step 2",
+    "the fix-pass handoff of [Quality gate](#quality-gate) step 2",
+)
+# Must not occur anywhere in GO_SKILL (R-5: replaced, not supplemented), in report order.
+GO_HANDOFF_RETIRED: Tuple[str, ...] = (
+    "keep the failing output (trimmed)",
+    "last 50 lines of the captured log",
+    "Give it the failure output or gate report",
+)
+
 # One helper self-test case:
 #   (id, helper args - "{log}" -> str(<tmp>/<log_name>), "{tmp}" -> str(<tmp>),
 #    log_name under <tmp> (None: the default <id>.log),
@@ -1836,8 +1854,9 @@ def _selftest_capture_line() -> List[str]:
 
 def check_gate_output_contract(root: Path) -> None:
     """Gate-output contract: the agentic-backlog skill carries the Gate logs and
-    summary block (sentences, capture line, anchors); the helper exists and
-    passes its self-tests; the pinned capture line works in bash.
+    summary block (sentences, capture line, anchors); the fix-pass handoff
+    anchors are present and the retired handoff wording is absent; the helper
+    exists and passes its self-tests; the pinned capture line works in bash.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
@@ -1874,6 +1893,13 @@ def check_gate_output_contract(root: Path) -> None:
         for anchor in GO_FILE_ANCHORS:
             if anchor not in text:
                 report(skill_path, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
+        for anchor in GO_HANDOFF_ANCHORS:
+            if anchor not in text:
+                report(skill_path, 1, GO_PREFIX + f"missing handoff anchor '{anchor}'", root)
+        for retired in GO_HANDOFF_RETIRED:
+            line_no = next((i + 1 for i, ln in enumerate(text.splitlines()) if retired in ln), None)
+            if line_no is not None:
+                report(skill_path, line_no, GO_PREFIX + f"retired handoff wording '{retired}'", root)
     helper = root / GO_HELPER
     if not helper.is_file():
         report(helper, 1, GO_PREFIX + f"{GO_HELPER} does not exist", root)

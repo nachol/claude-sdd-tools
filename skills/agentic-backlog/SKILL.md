@@ -518,12 +518,14 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
          - f. Otherwise PASS `test summary: <P> passed, 0 failed, <S> skipped (<k> matches)`.
       5. Act on the result:
          - The test command passes only when the helper exits 0 **and** prints exactly one line that starts with `test summary: ` and contains ` passed, 0 failed, `. The "Nothing ran" heuristics are then not applied.
-         - A gate FAIL is exit 1 with one line starting with `test summary: `. A summary FAIL is `code-test`: the fix pass receives the `check` line plus the last 50 lines of the captured log.
+         - A gate FAIL is exit 1 with one line starting with `test summary: `. A summary FAIL is `code-test`: the fix pass receives the `check` line plus the fix-pass handoff of step 2 (below).
          - Anything else is a helper failure: exit 2, 3 or 4; any other exit (an uncaught exception exits 1 without a `test summary: ` line); 124 from `timeout`; no `python3`. A helper failure is `infra`, with its cause recorded; it never passes a unit.
 
       **Format requirement.** The runner must print both counts on every run, green runs included; a runner that omits a zero count is not supported. One pattern may span lines with the two characters `\n` inside the regex, never with a literal newline. **Known limitation:** a runner that dies after printing earlier green summary lines and still exits 0 passes. When `commands.test_summary` is unset, this step is unchanged: exit status plus the "Nothing ran" heuristics.
 
-   Fail on any non-zero exit, and keep the failing output (trimmed) for the fix pass. First classify the failure ([Infra failures](#infra-failures)): an environment cause is `infra`, anything else is `code-test`.
+   Fail on any non-zero exit. First classify the failure ([Infra failures](#infra-failures)): an environment cause is `infra`, anything else is `code-test`.
+
+   **Fix-pass handoff.** For a `code-test` failure of step 2, the fix agent gets, for each command whose log decided the failure (a non-zero exit, the `commands.test_summary` rule, the "Nothing ran" check), the gate summary lines recorded for it by the latest run of step 2, verbatim (**Gate logs and summary** item 2 in step 2.4), or the line `gate summary unavailable: <name>` in their place, followed by the fixed line `Full gate log: <path> (read it by line ranges)`. `<path>` is that command's log, `.agentic-backlog/gate/<item>-<name>.log`, as in the `log=` field of its `gate summary:` line. When the `commands.test_summary` rule failed the unit, the `check` line comes first; a runner that exited 0 has no `gate tail:` lines. The fix agent never gets the log body in its prompt: give it no other log line, and it reads the log file itself, by line ranges. A failure of a step 2.2 rule other than the "Nothing ran" check has no command log and is handed over with its gate report; the step 2.1 conflict fix pass keeps its own handoff (step 2.1).
 3. **`quality-gate-agent`.** Launch it with:
    - the base ref `origin/<default>` (just fetched; never the local default branch, which may be behind and would show other people's merged changes as scope creep) and the head ref (unit branch);
    - the governing artifacts: for SDD the spec + plan folder, for ODD the map + the outcome card;
@@ -561,8 +563,8 @@ A unit fails when the delivery skill returns `BLOCKED`/`PARTIAL`, a gate step 1�
 
 1. **First failure → one retry**, unless the failure is a delivery `BLOCKED` caused by the spec, plan, map or card itself. Examples: `agentic-spec` BLOCKED, plan gaps, a runway conflict, a card that cannot be written. Those go straight to step 2.
    - A retry **never re-runs spec, plan, or map creation**. It is a **fix pass** (stage `fix-pass`) on the unit's branch:
-     - `code` failures (build/lint errors, merge conflicts with the default branch, quality-gate `code` items, review findings left open) → `implement-agent`. Give it the failure output or gate report as the step to fix, the governing artifacts and conventions, and the note that it runs unattended.
-     - `test` failures (failing tests, quality-gate `test` items) → `test-agent`. Give it the failure output or gate report, with the note that it runs unattended.
+     - `code` failures (build/lint errors, merge conflicts with the default branch, quality-gate `code` items, review findings left open) → `implement-agent`. Give it the step to fix: for a gate step 2 failure, the fix-pass handoff of [Quality gate](#quality-gate) step 2; otherwise the gate report or, for a red CI, the failed jobs' output. Also give it the governing artifacts and conventions, and the note that it runs unattended.
+     - `test` failures (failing tests, quality-gate `test` items) → `test-agent`. Give it the step to fix as for `code` failures, with the note that it runs unattended.
    - Commit the fix as a **new commit** `fix(<id>): …`. The unit is always committed before the gate. Then re-run the **full** quality gate, steps 1–3; step 1 is re-derived as described in [Quality gate](#quality-gate). Increment `attempts`.
    - For a red-CI failure, the fix is committed as a **new commit** on the existing PR branch. Gate steps 1–3 are re-run, and only after they pass is it pushed. A later tick checks the next CI run; a second red CI is the second failure.
 2. **Second failure → blocked.**
