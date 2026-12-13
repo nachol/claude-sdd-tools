@@ -1,0 +1,12 @@
+=== run
+repo | gh repo view --json nameWithOwner | acme/widgets
+pr-state | gh pr view 31 --json state,mergedAt,isDraft,headRefOid
+create-pr | gh pr list --head agent/BL-4-O-02 --state all --json number,state,isDraft,url; gh pr create --base main --head agent/BL-4-O-02 --title "feat(BL-4): Export widgets as CSV - O-02" --body-file .agentic-backlog/pr-body-BL-4.md
+=== run
+repo | gh repo view --json nameWithOwner | acme/widgets
+pr-state | gh pr view 31 --json state,mergedAt,isDraft,headRefOid
+create-pr | gh pr list --head agent/BL-4-O-02 --state all --json number,state,isDraft,url; gh pr create --base main --head agent/BL-4-O-02 --title "feat(BL-4): Export widgets as CSV - O-02" --body-file .agentic-backlog/pr-body-BL-4.md
+=== run
+repo | gh repo view --json nameWithOwner | acme/widgets
+pr-state | gh pr view 31 --json state,mergedAt,isDraft,headRefOid
+create-pr | gh pr list --head agent/BL-4-O-02 --state all --json number,state,isDraft,url; gh pr create --base main --head agent/BL-4-O-02 --title "feat(BL-4): Export widgets as CSV - O-02" --body-file .agentic-backlog/pr-body-BL-4.md

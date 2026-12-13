@@ -54,4 +54,10 @@ inflight:
 #   commands:
 #     test_summary: 'test result: \w+\. (?P<passed>[0-9]+) passed; (?P<failed>[0-9]+) failed'
 
+# GitHub operations (remote.mode). auto (default): the gh subcommand first, then its REST
+# (gh api) fallback once. rest: REST forms only, for REST-only environments such as cloud
+# sessions, where only gh api works. Any other value is reported and treated as auto.
+#   remote:
+#     mode: rest
+
 # Reserved for later versions (ignored now): max_parallel, conflict_keys, gate_steps, routing
