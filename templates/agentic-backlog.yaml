@@ -54,4 +54,24 @@ inflight:
 #   commands:
 #     test_summary: 'test result: \w+\. (?P<passed>[0-9]+) passed; (?P<failed>[0-9]+) failed'
 
+# GitHub operations (remote.mode). auto (default): the gh subcommand first, then its REST
+# (gh api) fallback once. rest: REST forms only, for REST-only environments such as cloud
+# sessions, where only gh api works. Any other value is reported and treated as auto.
+# remote.mark_ready / remote.mark_draft (optional): the REST request that marks a PR ready or
+# puts it back to draft, for environments that expose one. GitHub has no such REST endpoint: the
+# paths below are an environment-specific example, not a GitHub API endpoint; use your own.
+# method: POST, PUT, PATCH or DELETE (upper case). path: relative, non-empty, no .., starting
+# with a letter, digit or placeholder; only A-Za-z0-9/_.- and {o}, {r}, {n} (the PR number).
+# No request body: any other field makes the key invalid. Used in rest mode, and in auto mode
+# when gh pr ready fails for a reason other than authentication. An invalid key is reported and
+# treated as unset.
+#   remote:
+#     mode: rest
+#     mark_ready:
+#       method: POST
+#       path: "repos/{o}/{r}/pulls/{n}/ready"
+#     mark_draft:
+#       method: DELETE
+#       path: "repos/{o}/{r}/pulls/{n}/ready"
+
 # Reserved for later versions (ignored now): max_parallel, conflict_keys, gate_steps, routing

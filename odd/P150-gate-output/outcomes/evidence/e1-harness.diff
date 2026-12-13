@@ -1,0 +1,48 @@
+--- <scratch>/lint_frozen_f609.py	2026-12-12 23:55:03.873455435 +0000
++++ scripts/lint_plugin.py	2026-12-12 23:57:27.643746916 +0000
+@@ -1687,6 +1687,14 @@
+          None, None, 4, "", "io error: "),
+         ("E-io-dir", ("summarize", "--name", "unit", "--log", "{tmp}", "--exit-code", "1"),
+          None, None, 4, "", "io error: "),
++        ("E-opt-unknown", args() + ("--bogus",), None, b"", 2, "", usage),
++        ("E-sub-unknown", ("report", "--name", "unit", "--log", "{log}", "--exit-code", "0"),
++         None, b"", 2, "", usage),
++        ("E-no-name", ("summarize", "--log", "{log}", "--exit-code", "0"), None, b"", 2, "", usage),
++        ("E-no-exit", ("summarize", "--name", "unit", "--log", "{log}"), None, b"", 2, "", usage),
++        ("E-exit-4digit", args("0001"), None, b"", 2, "", usage),
++        ("G-exit-255", args("255"), None, b"a\nb\n", 0,
++         summary("unit", 255, 2, 0) + "gate tail: unit a\ngate tail: unit b\n", ""),
+     ]
+ 
+ 
+@@ -1806,15 +1814,13 @@
+ def _selftest_capture_line() -> List[str]:
+     """Execute the pinned capture line (GO_MKDIR_CMD then GO_CAPTURE_LINE) in
+     bash for every _go_capture_cases() case. Returns one failure text per failed
+-    case; [': bash not found'] when bash is absent.
++    case. The caller checks that bash exists.
+ 
+     Validates:  none - internal
+     Fails with: never raises - per-case exceptions become '<id>: exception <error>'
+     Invariants: every file written is under a TemporaryDirectory removed on return;
+                 subprocesses get a timeout
+     """
+-    if shutil.which("bash") is None:
+-        return [": bash not found"]
+     failures: List[str] = []
+     for case in _go_capture_cases():
+         try:
+@@ -1869,8 +1875,11 @@
+     else:
+         for failure in _selftest_gate_summary(helper):
+             report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"self-test {failure}", root)
+-    for failure in _selftest_capture_line():
+-        report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"capture self-test {failure}", root)
++    if shutil.which("bash") is None:
++        report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + "capture self-test: bash not found", root)
++    else:
++        for failure in _selftest_capture_line():
++            report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"capture self-test {failure}", root)
+ 
+ 
+ 

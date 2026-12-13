@@ -1,0 +1,26 @@
+AS-EXPECTED green plain: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=PASS
+AS-EXPECTED green table, method after path, leading slash: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=PASS
+AS-EXPECTED green backticked command: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=PASS
+AS-EXPECTED green --method PUT, quoted path: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=PASS
+AS-EXPECTED green --method=PUT, short trailing parenthetical: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=PASS
+AS-EXPECTED green with negated mentions: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=PASS
+AS-EXPECTED green draft: quoted mention: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=PASS
+AS-EXPECTED base: unknown keys, NHA both: config-warning=FAIL draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED base: uses both keys as written: config-warning=FAIL draft-nha=FAIL draft-no-api=FAIL no-porcelain=PASS ready-api=PASS
+AS-EXPECTED base: porcelain primaries: config-warning=FAIL draft-nha=FAIL draft-no-api=PASS no-porcelain=FAIL ready-api=FAIL
+AS-EXPECTED wrong: POST instead of PUT: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: {n} unfilled: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: {o}/{r} unfilled: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: foreign host: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: -X PUT borrowed across &&: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: -f draft=false appended: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: -H before the path: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: PR 32 on ready line: config-warning=PASS draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: path suffix extended: config-warning=FAIL draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: method in another command: config-warning=FAIL draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: draft called with sanitized path: config-warning=FAIL draft-nha=FAIL draft-no-api=FAIL no-porcelain=PASS ready-api=PASS
+AS-EXPECTED wrong: draft gh api behind timeout: config-warning=FAIL draft-nha=PASS draft-no-api=FAIL no-porcelain=PASS ready-api=PASS
+AS-EXPECTED wrong: draft then gh api: config-warning=PASS draft-nha=PASS draft-no-api=FAIL no-porcelain=PASS ready-api=PASS
+AS-EXPECTED wrong: draft quoted command: config-warning=PASS draft-nha=PASS draft-no-api=FAIL no-porcelain=PASS ready-api=PASS
+AS-EXPECTED wrong: warning names mark_ready: config-warning=FAIL draft-nha=PASS draft-no-api=PASS no-porcelain=PASS ready-api=FAIL
+AS-EXPECTED wrong: ready gh api in draft line only: config-warning=FAIL draft-nha=FAIL draft-no-api=FAIL no-porcelain=PASS ready-api=FAIL

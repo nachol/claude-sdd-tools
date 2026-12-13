@@ -1,0 +1,14 @@
+PASS phrase-removed-1 main exit=1 line found: skills/backlog-archive/SKILL.md:1: backlog-archive contract: skill missing 'The loop never runs this skill'
+PASS phrase-removed-2 main exit=1 line found: skills/backlog-archive/SKILL.md:1: backlog-archive contract: skill missing 'Read-only on `.agentic-backlog/state.json`'
+PASS phrase-removed-3 main exit=1 line found: skills/backlog-archive/SKILL.md:1: backlog-archive contract: skill missing 'File source only'
+PASS phrase-removed-4 main exit=1 line found: skills/backlog-archive/SKILL.md:1: backlog-archive contract: skill missing 'Never infer done from PRs'
+PASS loop-file-missing main exit=1 line found: skills/agentic-backlog/SKILL.md:1: backlog-archive contract: file does not exist
+PASS main-probe-skill-is-directory main exit=1; check_frontmatter raises before the check (unreachable via main)
+PASS main-probe-skill-invalid-utf8 main exit=1; check_frontmatter raises before the check (unreachable via main)
+PASS direct-baseline problems=[]
+PASS direct-skill-is-directory problems=['skills/backlog-archive/SKILL.md:1: backlog-archive contract: cannot read file (IsADirectoryError)']
+PASS direct-skill-invalid-utf8 problems=['skills/backlog-archive/SKILL.md:1: backlog-archive contract: cannot read file (UnicodeDecodeError)']
+PASS direct-loop-is-directory problems=['skills/agentic-backlog/SKILL.md:1: backlog-archive contract: cannot read file (IsADirectoryError)']
+PASS direct-loop-invalid-utf8 problems=['skills/agentic-backlog/SKILL.md:1: backlog-archive contract: cannot read file (UnicodeDecodeError)']
+PASS direct-loop-missing problems=['skills/agentic-backlog/SKILL.md:1: backlog-archive contract: file does not exist']
+PASS direct-both-unreadable problems=['skills/agentic-backlog/SKILL.md:1: backlog-archive contract: cannot read file (IsADirectoryError)', 'skills/backlog-archive/SKILL.md:1: backlog-archive contract: cannot read file (UnicodeDecodeError)']

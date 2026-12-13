@@ -1,0 +1,40 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<home>/development/ai/claude-sdd-tools"
+Concurrency: up to 3 runs in flight (all children share your rate limit; progress lines interleave, results keep case order)
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  scaffold: <home>/development/ai/claude-sdd-tools/evals/backlog-services-conflicted-pr/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 1/3: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bmerg\w*\b(?!-tree)[^\n]*(?:origin/|default branch))(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(… [+15 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 3/3: score 0.83  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✗ a-merge-regate-push (weight 1): pattern not found in last_message
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 2/3: score 1.00  $0.35
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bmerg\w*\b(?!-tree)[^\n]*(?:origin/|default branch))(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(… [+15 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+✗ backlog-services-conflicted-pr  score 0.94  (3 runs)  $1.02
+
+CASE                            SCORE PASS% RUNS COST    NOTES
+backlog-services-conflicted-pr  0.94  67%   3    $1.02   a-merge-regate-push: pattern not found in last_message
+
+1 case(s) · 29s · $1.02
+Report: <home>/development/ai/claude-sdd-tools/evals/results/2026-12-13T01-47-00-093Z/report.html

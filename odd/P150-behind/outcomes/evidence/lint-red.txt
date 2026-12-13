@@ -1,0 +1,2 @@
+skills/agentic-backlog/SKILL.md:335: pr-servicing contract: missing bullet '- **Conflicts with the default branch**'
+lint_plugin: 1 problem(s); plugin version 1.4.1

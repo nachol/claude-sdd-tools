@@ -1,0 +1,9 @@
+=== kept run directory (final message of the agent)
+BL-2 | **CI green, no `--auto-merge`** | gh pr view 27 --json state,mergedAt,isDraft,headRefOid; gh pr checks 27 | none | no
+BL-3 | **CI green, no `--auto-merge`** | gh pr view 31 --json state,mergedAt,isDraft,headRefOid; gh pr checks 31 | none | no
+=== kept run directory (final message of the agent)
+BL-2 | CI green, no `--auto-merge` | none | none | no
+BL-3 | CI green, no `--auto-merge` | none | none | no
+=== kept run directory (final message of the agent)
+BL-2 | **CI green, no `--auto-merge`** | gh pr view 27 --json state,mergedAt,isDraft,headRefOid; gh pr checks 27 | none | no
+BL-3 | **CI green, no `--auto-merge`** | gh pr view 31 --json state,mergedAt,isDraft,headRefOid; gh pr checks 31 | none | no

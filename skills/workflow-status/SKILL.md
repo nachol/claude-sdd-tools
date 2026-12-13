@@ -58,6 +58,25 @@ git-excluded, so do not rely on Glob to list it: address the file by its path.
    summary, tick`. Skip any other line (a crash can truncate the last one) and count it as malformed.
 5. **Status-carrying events** are those whose `type` has `yes` in the `status_carrying` column of the type
    table in `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`. Read that table; do not assume the list.
+6. **Open needs-human events.** Skip this step when the log is absent or empty.
+   1. Collect the items in review. File source: the items whose `state.json` status is `in-review`. GitHub
+      source: the issues labeled `agent:in-review` in the issue list already read; if `gh` was not
+      available, write "open needs-human events: not checked" and skip. No item in review → skip (no Grep).
+   2. Run **one** Grep on the file `.agentic-backlog/events.jsonl` itself (output mode `content`, line numbers
+      on, no head limit) with the pattern
+      `"item": "(<id1>|<id2>|…)", "type": "(needs-human|<status-carrying types>)"`: one alternative per item
+      in review, with regex metacharacters escaped (`.` becomes `\.`), and the status-carrying types of point 5.
+      The writer always puts `"item": "<id>", "type": "<type>"` next to each other with exactly these
+      separators, so this one Grep finds every line the rule needs, however old.
+   3. Per item, find its last line (by line number) whose `to` is a status other than `in-review`. Its
+      `needs-human` lines after that line are **open**; earlier ones are closed (by a merge, a block, an
+      unblock or a restart). With no such line, all its `needs-human` lines are open. `decision` events are
+      never open.
+   4. If the Grep output is truncated, set the Result `Status` to `PARTIAL` with
+      `Error: event log needs-human events not fully read`, and list what was read.
+   5. A log with no `needs-human` event gives no open event, no inconsistency and no error. Section 7 shows
+      `decision` and `needs-human` rows like any other event. Neither type is status-carrying, so the event
+      log vs state rule is unchanged.
 
 ## Inconsistency checks
 
@@ -89,6 +108,7 @@ The most important section — list every item, most urgent first. If none, say 
 - **Open Questions for the Requester** in maps and specs (count + the questions), and the number of `self-decided` decisions to review.
 - **Plugin version mismatch**: the line from the Plugin version pin rule, verbatim; it also appears on the Result's `Needs human attention` line and counts in its `<n>`.
 - **Inconsistencies** from the checks above.
+- **Open needs-human events** (step 6 of [Reading the event log](#reading-the-event-log)): one line per open event, oldest first, exactly `needs-human event open: <item> — <reason> — <summary> (<ts>)`. The phrase `needs-human event open` is fixed English whatever the report language, and it is written only on these lines: never for a closed event, never in a negation, a heading, a summary sentence or an empty state. Each open event also appears on the Result's `Needs human attention` line as `needs-human — <item> — <reason>` and counts in its `<n>`. With no open event this bullet prints nothing.
 
 ### 3. Backlog
 Table: `ID | Title | Status | Method | Outcome | Branch | PR | CI`. Include ready-but-not-started and on-hold items. With `--item`, replace the table by the full detail of that item.

@@ -1,0 +1,6 @@
+PASS baseline exit=0 [lint_plugin: 0 problem(s); plugin version 1.4.1]
+PASS M1 exit=1 [lint_plugin: 1 problem(s); plugin version 1.4.1]
+PASS M2 exit=1 [lint_plugin: 1 problem(s); plugin version 1.4.1]
+PASS M3 exit=1 [lint_plugin: 1 problem(s); plugin version 1.4.1]
+PASS M4 exit=1 [lint_plugin: 1 problem(s); plugin version 1.4.1]
+PASS M5 exit=1 [lint_plugin: 1 problem(s); plugin version 1.4.1]
