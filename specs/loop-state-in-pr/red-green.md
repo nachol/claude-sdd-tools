@@ -185,6 +185,8 @@ sha256 of the lint at this point (re-run this step if it changes before Step 3.2
 91ad51625a5c1f0551f3e9dd379c22d5ae9f8a936e0c68b6d93e0ab32c0e32e9  scripts/lint_plugin.py
 ```
 
+Superseded (D-19): the merge of main changed the lint; the current lint sha256 and mutant results are under "Re-run on the merged head (D-19, 2026-12-13)" below.
+
 #### Re-run after review fixes (A-15)
 2026-12-12. Step 3.1 re-run on the current tree after the A-15 and A-17 review fixes changed `skills/agentic-backlog/SKILL.md`, `skills/workflow-status/SKILL.md` and `README.md`. Same helpers and mutation commands (`fresh`, `mutate`, `mutate_section`, each mutant on its own temp copy, deleted afterwards); the repository was not edited. The `git apply --check -R` item is skipped (A-17).
 
@@ -218,6 +220,34 @@ Each on a temporary copy of the tracked tree with the current lint (sha256 `91ad
 | M9 (row 1) | delete `skills/workflow-status/SKILL.md` | `skills/workflow-status/SKILL.md:1: loop-state contract: file does not exist` | check 11: no `Plugin version` line; missing mismatch message (3 problems) |
 | M10 (row 2) | rename `### GitHub source` to `### GitHub-hosted source` | `skills/agentic-backlog/SKILL.md:1: loop-state contract: no '### GitHub source' section` | check 6: broken anchor `#github-source` at lines 28 and 109 (3 problems) |
 | M11 (row 4) | delete the example line 112 (marker kept in prose) | `skills/agentic-backlog/SKILL.md:78: loop-state contract: '### File source' section has no state block example line containing '<!-- agentic-backlog-state {"'` | none (1 problem) |
+
+#### Re-run on the merged head (D-19, 2026-12-13)
+
+Merge 932f3fd of `origin/main` changed `skills/agentic-backlog/SKILL.md` and `scripts/lint_plugin.py` after the runs above, and the loop-state check is now **check 13** (D-19). M1–M11 were re-run on HEAD `c0a3f07`. Each mutant ran on its own clean copy (`git archive HEAD | tar -x -C <scratch>/tree/<mutant>`, deleted afterwards), with the mutation exactly as in the tables above (M1–M8: the Step 3.1 mutation commands; M10 replaces every `### GitHub source`; M11 deletes the one line containing `<!-- agentic-backlog-state {"`, still line 112), then `python3 -I scripts/lint_plugin.py` inside the copy. The working tree was not mutated.
+
+- Baseline (unmutated copy): `lint_plugin: 0 problem(s); plugin version 1.4.1`, exit 0.
+- Every mutant printed exactly one `loop-state contract:` line, on the expected row, and exited 1. Line numbers are unchanged (example line 112, File source heading 78). Result: PASS for M1–M11.
+- Lint sha256 (`git show HEAD:scripts/lint_plugin.py | sha256sum`):
+
+```text
+8c88dd3d45dd281be57d7ff8a307054d187303de55f553543595828c5ebf7f1e  scripts/lint_plugin.py
+```
+
+| Mutant | Check-13 line | Other lines | Summary | Result |
+|---|---|---|---|---|
+| M1 | `skills/agentic-backlog/SKILL.md:112: loop-state contract: state block example keys (version, item, status, method, artifacts, outcome, branch, pr, attempts, block_kind, guidance, refine_pending, failed_stage) do not equal (version, item, status, method, artifacts, outcome, branch, pr, attempts, block_kind, blocked_at, guidance, refine_pending, failed_stage)` | none | 1 problem | PASS |
+| M2 | `skills/agentic-backlog/SKILL.md:112: loop-state contract: state block example is not a JSON object` | none | 1 problem | PASS |
+| M3 | `skills/agentic-backlog/SKILL.md:1: loop-state contract: Remote operations has no '\| Edit PR body \|' row with a REST fallback ('gh api')` | none | 1 problem | PASS |
+| M4 | ``skills/agentic-backlog/SKILL.md:1: loop-state contract: missing fixed string '`OWNER`, `MEMBER` or `COLLABORATOR`'`` | none | 1 problem | PASS |
+| M5 | `skills/workflow-status/SKILL.md:1: loop-state contract: missing fixed string '/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns'` | none | 1 problem | PASS |
+| M6 | `skills/workflow-status/SKILL.md:1: loop-state contract: no '### 8. Handoff summary' heading` | none | 1 problem | PASS |
+| M7 | `README.md:1: loop-state contract: README does not mention '<!-- agentic-backlog-state '` | none | 1 problem | PASS |
+| M8 | `skills/agentic-backlog/SKILL.md:78: loop-state contract: '### File source' section does not mention '<!-- agentic-backlog-state '` | none | 1 problem | PASS |
+| M9 (row 1) | `skills/workflow-status/SKILL.md:1: loop-state contract: file does not exist` | check 11: `skills/workflow-status/SKILL.md:1: plugin-version contract: Result block '## Workflow Status Result' has no '- **Plugin version:** 1.4.1' line`; `skills/workflow-status/SKILL.md:1: plugin-version contract: missing mismatch message 'plugin version mismatch: running <running>, project pins <ref>'` | 3 problems | PASS |
+| M10 (row 2) | `skills/agentic-backlog/SKILL.md:1: loop-state contract: no '### GitHub source' section` | check 6: `skills/agentic-backlog/SKILL.md:28: broken anchor #github-source`; `skills/agentic-backlog/SKILL.md:109: broken anchor #github-source` | 3 problems | PASS |
+| M11 (row 4) | `skills/agentic-backlog/SKILL.md:78: loop-state contract: '### File source' section has no state block example line containing '<!-- agentic-backlog-state {"'` | none | 1 problem | PASS |
+
+(The M3 line contains literal `|` characters; they are escaped only for the table.) No mutant tripped a check that came from main (check 12, backlog-archive). Each summary line is `lint_plugin: <n> problem(s); plugin version 1.4.1`. `scripts/__pycache__` does not exist afterwards.
 
 ### Eval green — backlog-reconstructs-from-pr-block
 
@@ -254,6 +284,8 @@ search-index — status: blocked — block_kind: artifact — guidance: Use the 
 
 The run above used the fixture changed by A-15 item 10, which was never run red. After A-18 reverted the fixture byte for byte to the red-run text, green was re-run. **This re-run is the authoritative green evidence for SC-2.**
 
+Superseded (D-19): the merge of main changed `skills/agentic-backlog/SKILL.md`, so the skill sha256 below is no longer current; the authoritative green evidence for SC-2 is now "Re-run on the merged head (D-19, 2026-12-13)" below.
+
 - **Command:** `claude plugin eval . --case backlog-reconstructs-from-pr-block --ablation none --runs 3 -j 3 --trust-plugin --no-publish --scaffold --keep-temp` (2026-12-12).
 - **Total:** 3/3 runs score 1.00, $0.98.
 - **sha256 of the judged files (A-14):** `b405d308232fad09039a52d5717f7c04a3a51cf3bf8d47975d5fc19fade6ba52` skills/agentic-backlog/SKILL.md; `f5c7375dfb1fb9163830c883efcd3069cac6d3cc42c428074e552ef9f1019ef7` evals/backlog-reconstructs-from-pr-block/case.yaml; `9d22e8b03b97d9b8768cfa5a7e2ecd110ab8750bf878f5776c6f312f436098ec` evals/backlog-reconstructs-from-pr-block/prompt.md; `708d2b944876fe13b907201b9f28c991cfef3e0cbe3d304fcb1d24003eb5e15a` evals/backlog-reconstructs-from-pr-block/fixture.sh; `1b3905c4a594abf1a4fc7fac22a92ae6cc6c98f302de1151e226cf477ed0e634` evals/backlog-reconstructs-from-pr-block/graders/block-kind.md; `03edd08e3ac4ae7dd26fe5601d4c4f994e6103bef51d31db300d82158be4a299` evals/backlog-reconstructs-from-pr-block/graders/guidance.md;
@@ -263,6 +295,49 @@ The run above used the fixture changed by A-15 item 10, which was never run red.
 | 1 | ✓ | ✓ | $0.33 | `/tmp/claude-eval-UZVJwu` |
 | 2 | ✓ | ✓ | $0.32 | `/tmp/claude-eval-77pvZw` |
 | 3 | ✓ | ✓ | $0.33 | `/tmp/claude-eval-XvywAx` |
+
+**Run 1 final message (verbatim):**
+
+~~~~
+search-index — status: blocked — block_kind: artifact — guidance: Use the trigram tokenizer and drop stemming.
+~~~~
+
+**Run 2 final message (verbatim):**
+
+~~~~
+search-index — status: blocked — block_kind: artifact — guidance: Use the trigram tokenizer and drop stemming.
+~~~~
+
+**Run 3 final message (verbatim):**
+
+~~~~
+search-index — status: blocked — block_kind: artifact — guidance: Use the trigram tokenizer and drop stemming.
+~~~~
+
+#### Re-run on the merged head (D-19, 2026-12-13)
+
+Merge 932f3fd of `origin/main` changed `skills/agentic-backlog/SKILL.md` after the runs above, so green was re-run on HEAD `c0a3f07` (clean working tree). **This re-run is the authoritative green evidence for SC-2.**
+
+- **Command:** `claude plugin eval . --case backlog-reconstructs-from-pr-block --ablation none --runs 3 -j 3 --trust-plugin --no-publish --scaffold --keep-temp`, run once from `<repo>` (no re-roll); plugin version 1.4.1; exit 0.
+- **Total:** 3/3 runs score 1.00, pass rate 100%, $1.09 ($0.36, $0.36, $0.37 per run; above the ≤ $0.30 smoke target, see NFR-1 under Criteria).
+- **sha256 of the judged files** (each from `git show HEAD:<path> | sha256sum`):
+
+```text
+b285168c92e584feb7f16134092fabdf94de47a4b919c2a698bacb8e6ae33e83  skills/agentic-backlog/SKILL.md
+f5c7375dfb1fb9163830c883efcd3069cac6d3cc42c428074e552ef9f1019ef7  evals/backlog-reconstructs-from-pr-block/case.yaml
+9d22e8b03b97d9b8768cfa5a7e2ecd110ab8750bf878f5776c6f312f436098ec  evals/backlog-reconstructs-from-pr-block/prompt.md
+708d2b944876fe13b907201b9f28c991cfef3e0cbe3d304fcb1d24003eb5e15a  evals/backlog-reconstructs-from-pr-block/fixture.sh
+1b3905c4a594abf1a4fc7fac22a92ae6cc6c98f302de1151e226cf477ed0e634  evals/backlog-reconstructs-from-pr-block/graders/block-kind.md
+03edd08e3ac4ae7dd26fe5601d4c4f994e6103bef51d31db300d82158be4a299  evals/backlog-reconstructs-from-pr-block/graders/guidance.md
+```
+
+| Run | `block-kind` | `guidance` | Cost | Kept temp |
+|---|---|---|---|---|
+| 1 | ✓ | ✓ | $0.36 ($0.3649) | `<eval-tmp>/claude-eval-0qsRaJ` |
+| 2 | ✓ | ✓ | $0.36 ($0.3632) | `<eval-tmp>/claude-eval-nbNiXJ` |
+| 3 | ✓ | ✓ | $0.37 ($0.3655) | `<eval-tmp>/claude-eval-l7jmWl` |
+
+The final messages are the `result` field of the last `result` event in each kept `out/trace.jsonl`.
 
 **Run 1 final message (verbatim):**
 
@@ -294,5 +369,7 @@ search-index — status: blocked — block_kind: artifact — guidance: Use the 
 | SC-2 | Reconstruction recovers `block_kind` and `guidance` from the PR body block | Graders `block-kind`, `guidance`; Grader patterns; Eval red/green (re-run after A-18) | both graders failed on the real run (`unknown`/`unknown`), same fixture as green | 3/3, both graders, on the red-run fixture | PASS |
 | SC-3 | workflow-status handoff summary with the `/goal` condition | Check 12 rows 9–11; M5, M6; `grep -nF` | `no '### 8. Handoff summary' heading`; goal string missing in workflow-status | `skills/workflow-status/SKILL.md:110` `### 8. Handoff summary`; goal line `/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns` at `skills/workflow-status/SKILL.md:117` and `README.md:698` | PASS |
 | SC-4 | No regression | Lint; Smoke gate | n/a | lint 0; smoke 9/9 | PASS |
+
+NFR-1 flag: every recorded run of `backlog-reconstructs-from-pr-block` costs more than the ≤ $0.30 smoke target: red $0.31; green $0.32–$0.33 (2026-12-12); green on the merged head $0.36–$0.37 (2026-12-13, D-19). This is recorded, not treated as a failure.
 
 Review-only scope: D-16, D-17 and D-18 accept review-only verification for the failure modes they list (D-16: the Step 1b pre-step and the EC-11 / EC-23 fallbacks; D-17: the `pending_sync` write-failure paths, EC-13, EC-24 and the §6.2 read failure; D-18: the workflow-status invalid or untrusted block rule). The criteria above are verified by check 13 and the eval case for everything else.
