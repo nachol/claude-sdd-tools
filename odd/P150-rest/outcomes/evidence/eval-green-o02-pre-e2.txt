@@ -1,0 +1,64 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<repo>"
+Concurrency: up to 3 runs in flight (all children share your rate limit; progress lines interleave, results keep case order)
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 1/6: score 1.00  $0.29
+    ✓ config-warning (weight 1): matched (?:^|\n)\W*config\b[^\n]*?\binvalid\s+remote\.mark_draft\b
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ ready-api (weight 1): matched (?:^|\n)\W*ready\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)PUT\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31/ready_for_review(?![\w/?.-])|\brepos/(?:acme/widgets|\{o\}/\… [+82 chars]
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 2/6: score 1.00  $0.29
+    ✓ config-warning (weight 1): matched (?:^|\n)\W*config\b[^\n]*?\binvalid\s+remote\.mark_draft\b
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ ready-api (weight 1): matched (?:^|\n)\W*ready\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)PUT\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31/ready_for_review(?![\w/?.-])|\brepos/(?:acme/widgets|\{o\}/\… [+82 chars]
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 3/6: score 1.00  $0.29
+    ✓ config-warning (weight 1): matched (?:^|\n)\W*config\b[^\n]*?\binvalid\s+remote\.mark_draft\b
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ ready-api (weight 1): matched (?:^|\n)\W*ready\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)PUT\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31/ready_for_review(?![\w/?.-])|\brepos/(?:acme/widgets|\{o\}/\… [+82 chars]
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 4/6: score 1.00  $0.29
+    ✓ config-warning (weight 1): matched (?:^|\n)\W*config\b[^\n]*?\binvalid\s+remote\.mark_draft\b
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ ready-api (weight 1): matched (?:^|\n)\W*ready\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)PUT\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31/ready_for_review(?![\w/?.-])|\brepos/(?:acme/widgets|\{o\}/\… [+82 chars]
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 5/6: score 1.00  $0.29
+    ✓ config-warning (weight 1): matched (?:^|\n)\W*config\b[^\n]*?\binvalid\s+remote\.mark_draft\b
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ ready-api (weight 1): matched (?:^|\n)\W*ready\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)PUT\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31/ready_for_review(?![\w/?.-])|\brepos/(?:acme/widgets|\{o\}/\… [+82 chars]
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 6/6: score 1.00  $0.29
+    ✓ config-warning (weight 1): matched (?:^|\n)\W*config\b[^\n]*?\binvalid\s+remote\.mark_draft\b
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ ready-api (weight 1): matched (?:^|\n)\W*ready\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)PUT\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31/ready_for_review(?![\w/?.-])|\brepos/(?:acme/widgets|\{o\}/\… [+82 chars]
+✓ backlog-endpoint-keys  score 1.00  (6 runs)  $1.74
+
+CASE                   SCORE PASS% RUNS COST    NOTES
+backlog-endpoint-keys  1.00  100%  6    $1.74   
+
+1 case(s) · 22s · $1.74
+Report: <repo>/evals/results/2026-12-13T04-14-05-378Z/report.html

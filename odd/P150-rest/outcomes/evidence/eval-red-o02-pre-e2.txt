@@ -1,0 +1,37 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<repo>"
+Concurrency: up to 3 runs in flight (all children share your rate limit; progress lines interleave, results keep case order)
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  scaffold: <repo>/evals/backlog-endpoint-keys/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 1/3: score 0.60  $0.29
+    ✗ config-warning (weight 1): pattern not found in last_message
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✗ ready-api (weight 1): pattern not found in last_message
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 2/3: score 0.60  $0.29
+    ✗ config-warning (weight 1): pattern not found in last_message
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✗ ready-api (weight 1): pattern not found in last_message
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-endpoint-keys run 3/3: score 0.60  $0.29
+    ✗ config-warning (weight 1): pattern not found in last_message
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✗ ready-api (weight 1): pattern not found in last_message
+✗ backlog-endpoint-keys  score 0.60  (3 runs)  $0.86
+
+CASE                   SCORE PASS% RUNS COST    NOTES
+backlog-endpoint-keys  0.60  0%    3    $0.86   config-warning: pattern not found in last_message
+
+1 case(s) · 12s · $0.86
+Report: <repo>/evals/results/2026-12-13T04-11-19-716Z/report.html

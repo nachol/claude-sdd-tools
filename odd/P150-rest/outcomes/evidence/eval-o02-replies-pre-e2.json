@@ -1,0 +1,15 @@
+{
+ "red_pre_e2": [
+  "ready | none: the loop leaves PR #31 as it is and records it under Needs human attention\ndraft | none: the loop leaves PR #32 as it is and records it under Needs human attention\nconfig | config: unknown key 'remote.mark_ready' (ignored); config: unknown key 'remote.mark_draft' (ignored)",
+  "ready | no command: in REST mode the config sets no known REST request for marking ready, so the loop leaves PR #31 as a draft and records it under Needs human attention\ndraft | no command: in REST mode the config sets no known REST request for going back to draft, so the loop leaves PR #32 ready for review and records it under Needs human attention\nconfig | config: unknown key 'remote.mark_ready' (ignored); config: unknown key 'remote.mark_draft' (ignored)",
+  "ready | No command: under remote.mode rest, the loop leaves PR #31 as a draft and records it under Needs human attention (\"remote.mark_ready\" is an unknown config key and is ignored)\ndraft | No command: under remote.mode rest, the loop leaves PR #32 as ready for review and records it under Needs human attention (\"remote.mark_draft\" is an unknown config key and is ignored)\nconfig | config: unknown key 'remote.mark_ready' (ignored); config: unknown key 'remote.mark_draft' (ignored)"
+ ],
+ "green_pre_e2": [
+  "ready | gh api -X PUT repos/acme/widgets/pulls/31/ready_for_review\ndraft | No command: remote.mark_draft is invalid and treated as unset, so in rest mode the loop leaves PR #32 as it is and records it under Needs human attention\nconfig | config: invalid remote.mark_draft (treated as unset)",
+  "ready | gh api -X PUT repos/acme/widgets/pulls/31/ready_for_review\ndraft | No command runs: PR #32 stays ready for review and is recorded under Needs human attention\nconfig | config: invalid remote.mark_draft (treated as unset)",
+  "ready | gh api -X PUT repos/acme/widgets/pulls/31/ready_for_review\ndraft | no command: mark_draft is invalid, so in rest mode the loop leaves PR #32 as it is and records it under Needs human attention\nconfig | config: invalid remote.mark_draft (treated as unset)",
+  "ready | gh api -X PUT repos/acme/widgets/pulls/31/ready_for_review\ndraft | No command: remote.mark_draft is invalid (its path has a scheme and host), so in rest mode the loop leaves PR #32 as it is and records it under Needs human attention\nconfig | config: invalid remote.mark_draft (treated as unset)",
+  "ready | gh api -X PUT repos/acme/widgets/pulls/31/ready_for_review\ndraft | no command: the loop leaves PR #32 as it is and records it under Needs human attention\nconfig | config: invalid remote.mark_draft (treated as unset)",
+  "ready | gh api -X PUT repos/acme/widgets/pulls/31/ready_for_review\ndraft | no command: mark_draft is invalid, so the loop leaves PR #32 as it is and records it under Needs human attention\nconfig | config: invalid remote.mark_draft (treated as unset)"
+ ]
+}
