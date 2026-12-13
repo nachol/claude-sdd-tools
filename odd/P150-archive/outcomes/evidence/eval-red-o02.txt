@@ -23,3 +23,4 @@ backlog-archive-refuses-ignored-archive run 1/1: score 0.75  $0.12
 Right reason: every case stops after the O-01 proposal because the base skill has no confirmation,
 precondition, move or hand-over step; no scaffold, fixture or grader error. Tool calls per run: Skill 1, Read 2.
 The not_contains graders' red: grader-mutants-o02.txt (H1-H9, 9/9 PASS).
+Note (fix pass): probes now run H1–H12 (12/12); see grader-mutants-o02.txt.

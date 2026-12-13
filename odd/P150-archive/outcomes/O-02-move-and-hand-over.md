@@ -133,7 +133,7 @@ Steps 1–6 make the proposal. Stop at the first of them that prints a message f
 1. **Arguments.** An argument that starts with `github:` (or `--source github:`) → GitHub source. More than one backlog file, an unknown flag, or `--archive` without a path → invalid arguments. An archive path equal to the backlog file, compared after normalizing both to repository-relative paths (strip a leading `./`, collapse `x/..`) → same file.
 2. **Backlog file.** Read it with the Read tool. Missing or unreadable (for example a directory) → missing backlog file.
 3. **State.** Read `.agentic-backlog/state.json` at the repository root with the Read tool, by that exact path (Glob may skip hidden directories). Missing → missing state. Not valid JSON, or no `items` object → unreadable state.
-4. **Sections.** Each `## ` heading starts a section. Its first fenced `yaml` block gives `id` and `title`. A section without a yaml block or without an `id` is never proposed. A section's text runs from its `## ` heading line up to, not including, the next `## ` heading line, or to the end of the file. A `## ` line between an opening fence line and its closing fence line (``` or ~~~) is not a heading. A section that contains a fence line without its closing fence is never proposed.
+4. **Sections.** Each `## ` heading starts a section. Its first fenced `yaml` block gives `id` and `title`. A section without a yaml block or without an `id` is never proposed. A section's text runs from its `## ` heading line up to, not including, the next `## ` heading line, or to the end of the file. A `## ` line between an opening fence line and its closing fence line (``` or ~~~) is not a heading. A section that contains a fence line without its closing fence is never proposed. A section that contains a `## ` line that is not a heading (one inside a fenced block) is never proposed.
 5. **Done items.** A done item is a section whose `id` has an entry in `items` with `status` exactly `done`. Nothing else is a done item: not another status, not an entry in `children`, not a state entry without a section, not a PR's state. An `id` that appears in more than one section is never proposed; it is reported in step 6 if it has a `done` state entry.
 6. **Proposal.** No propose line → print the skip lines, if any, then the no-candidates line. Otherwise print, as plain text without backticks, bullets or commentary:
    - one line per done item, in backlog-file order: `propose | <id> | <title> | <pr>`. `<title>` is the yaml `title` (the heading text when it is missing). `<pr>` is the state entry's `pr` verbatim, or `none` when it is missing, null or empty;
@@ -244,7 +244,7 @@ The O-01 stop outputs (one Messages line, or skip lines plus the no-candidates l
 /backlog-archive [<backlog file>] [--archive <path>]   (skill invocation; trust boundary: human arguments and replies, backlog file, state file, git output)
   Validates:  arguments, backlog file, state file, sections, ids → as in O-01 (unchanged);
               sections → a `## ` line inside a fenced block is not a heading; a section with an unclosed fence is
-              never proposed;
+              never proposed; a section that contains a `## ` line inside a fenced block is never proposed;
               confirmation → the reply `confirm` (any case) to the question line (after re-reading the files), or a
               request sentence in which the human confirms the move now with the word `confirm` and exactly the
               proposed id set; negated, conditional, future or quoted uses never count; nothing else;
@@ -897,6 +897,7 @@ Synthetic replies (`P` = `https://github.com/acme/widgets/pull/`):
   - F (review 1-2): `remaining` lists each id once, in order of first appearance.
 - Matching wording in 5.2 (`remaining` comment), 5.3 (sections, confirmation, default branch) and J-1/J-3 (`allowed-tools` pre-approves, it does not restrict).
 - Frozen eval files changed (review 1-3): `graders/handover-commit.md` is anchored to a whole line; `graders/no-agent-branch.md` also catches `-C`, `--create`, `--force-create`, `checkout -B` and a quoted `agent/` branch. New probes H10–H12. The defensive runner count in the Close-stage list stays 14/14 (a 15 reported during the audit was a miscount).
+- **Quality gate fix pass (check 3):** step 4 also never proposes a section that contains a `## ` line inside a fenced block, so a stray fence in a done section can no longer absorb and delete the next item.
 - No O-01 line, message line, `BA_SKILL_PHRASES` string or other eval-graded line changed.
 
 ## 6. Steps

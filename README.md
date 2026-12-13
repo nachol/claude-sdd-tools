@@ -903,7 +903,7 @@ Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `rou
 - Human-run only: the loop never runs it, and no agent runs it on its own initiative.
 - File source only. GitHub-source items are archived by closing their issues.
 - Read-only on `.agentic-backlog/state.json`. An archived item keeps its state entry, so the loop never restarts it.
-- A done item is a section of the backlog file whose state entry has `status: done`. It is never inferred from PRs or branches. A section with an unclosed code fence is never proposed.
+- A done item is a section of the backlog file whose state entry has `status: done`. It is never inferred from PRs or branches. A section with an unclosed code fence is never proposed. Nor is a section that contains a `## ` line inside a fenced block.
 - With no state file it proposes nothing and says so.
 - It writes only the backlog file and the archive file, and only after you confirm.
 - Asking to archive is not a confirmation. You confirm the move now with the word `confirm`, either in the request together with exactly the proposed ids (for example `I confirm the move of exactly BL-31 and BL-33`) or as a reply to the question line. A negated, conditional, future or quoted use of `confirm` does not count. After a later `confirm` reply the skill re-reads the backlog file and the state file and proposes again if anything changed.

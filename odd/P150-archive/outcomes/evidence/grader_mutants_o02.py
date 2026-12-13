@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Grader-mutant probes H1-H12 for card O-02 (P150-archive) section 5.5.
 
-Reads `pattern` from the four new not_contains graders and applies
+Reads `pattern` from the four new not_contains graders (and, for H12, from the
+positive handover-commit grader) and applies
 re.search(pattern, reply, re.IGNORECASE) to synthetic replies.
 One line per probe: PASS|FAIL <probe> <grader> expected=<..> got=<..>.
 
