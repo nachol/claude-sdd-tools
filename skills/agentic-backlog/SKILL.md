@@ -471,11 +471,31 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
 
       Write all hits to the report.
    3. **`pre_gate`.** Run each `pre_gate` command from the [project config](#project-config).
+      Capture and summarize each `pre_gate` command as in **Gate logs and summary** in step 2.4.
    4. **Build, lint, test.** From the repository root, run the build, static-analysis/lint and **full** test commands:
       - use `commands.build`, `commands.lint` and `commands.test` from the project config when set;
       - otherwise detect them with the same rules as `implement-agent` step 4 (e.g., `go build ./... && go vet ./... && go test ./...`; `./gradlew build`; `npm run build && npm run lint && npm test`; `ruff check . && mypy . && pytest`), preferring commands the project defines (Makefile, package scripts, CI config).
 
       Run them under the `gate` lock unless `locks.gate: false`, plus any matching `locks.commands`. Run long commands with the Bash tool's timeout raised to its maximum (600000 ms); if a command needs longer, run it with `run_in_background` and wait for its completion notification within the same tick, refreshing `heartbeat_at` while waiting.
+
+      **Gate logs and summary.** Every command of steps 2.3 and 2.4 writes its full output to a log file, and a helper prints a bounded summary of that log. The names are `pre_gate-<i>` (the i-th `pre_gate` command, counting from 1), `build`, `lint` and `test`; each configured command runs as one command under its own name. Naming never changes which commands run, their grouping or their lock. An auto-detected chain is not split: it runs as one command, as today, and is logged as `test`. When `commands.test_summary` is set, step 2.4 already splits an auto-detected chain and only its test part runs in step 2.4.1; the remaining non-test part stays one chain and is logged as `build`. A command the project does not have gets no log.
+      1. Before the first command of step 2.3 or 2.4, run `mkdir -p .agentic-backlog/gate`. Then run each command under its locks with the redirection outside the whole wrapper (`flock` included), so the exit status is the command's own, exit 75 included. Replace `<item>` and `<name>` before running it:
+
+         ```bash
+         bash -o pipefail -c "$CMD" > .agentic-backlog/gate/<item>-<name>.log 2>&1
+         ```
+
+         A locked command puts the `flock -E 75 -w <locks.wait_s> <lock file>` prefix before `bash` and keeps the redirection at the end. When `commands.test_summary` is set, the test log is the file of step 2.4.1 below, and the test command still runs once.
+      2. After each command, run the helper and record its stdout verbatim in the report under gate step 2:
+
+         ```bash
+         timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_gate_summary.py" summarize \
+             --name <name> --log .agentic-backlog/gate/<item>-<name>.log --exit-code <command exit status>
+         ```
+
+         It prints one `gate summary:` line, at most 10 `gate failure:` lines (log lines that match its `file:line` pattern) and, when the exit status is not 0, the last 10 log lines as `gate tail:` lines.
+      3. The gate summary never decides pass or fail. Each command's exit status, the `commands.test_summary` rule, the "Nothing ran" check and the infra classification decide as before, and they read the log file, never the summary. Gate summary lines are display only: they are never the reason line of a verdict. A failure of `agentic_gate_summary.py` (exit 2, exit 4 when it cannot read the log, any other non-zero exit, 124 from `timeout`, no `python3`) never changes the verdict and is not `infra`: record `gate summary unavailable: <name>` and give the log path only. A failure of the `commands.test_summary` helper stays governed by step 2.4.5.
+      4. When step 2 ends, print the line `GATE_EXIT=<n>` and record it in the report under gate step 2, also when step 2 fails before any command runs (for example a step 2.1 merge conflict or a step 2.2 verifier-integrity FAIL). `<n>` is 0 only when step 2 passes; otherwise it is the first non-zero exit status among the logged commands (`pre_gate-<i>`, `build`, `lint`, `test`), in command order (`git`, `grep`, `mkdir`, `timeout` and both helpers never count), or 1 when step 2 failed with no non-zero command (for example the `commands.test_summary` rule or the "Nothing ran" check).
 
       **Test summary (`commands.test_summary` set).** Some runners exit 0 even when tests fail. When the key is set, the test command (configured or auto-detected; an auto-detected `build && lint && test` chain is split, and only its test part runs here) runs alone and the helper judges its output:
       1. Run `mkdir -p .agentic-backlog/gate`, then run the test command under the same locks as above, with the redirection outside the whole wrapper (`flock` included): `bash -o pipefail -c "$TEST_CMD" > .agentic-backlog/gate/<item>-test.log 2>&1`.

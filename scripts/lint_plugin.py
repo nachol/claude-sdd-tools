@@ -33,7 +33,9 @@ Usage: python3 -I scripts/lint_plugin.py [repo root, default: script's parent]
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1569,6 +1571,319 @@ def check_plugin_version_contract(root: Path) -> None:
         report(readme, 1, PV_PREFIX + "README tick Result field list does not name 'Plugin version'", root)
 
 
+# --- Gate-output contract (card: odd/P150-gate-output/outcomes/O-01-gate-log-summary.md) ---
+
+GO_PREFIX = "gate-output contract: "
+GO_HELPER = "scripts/agentic_gate_summary.py"
+GO_SKILL = "skills/agentic-backlog/SKILL.md"
+GO_SECTION = "**Gate logs and summary.**"                       # span start (line containing it)
+GO_SECTION_END = "**Test summary (`commands.test_summary` set).**"  # span end, exclusive; absent -> EOF
+GO_CAPTURE_LINE = 'bash -o pipefail -c "$CMD" > .agentic-backlog/gate/<item>-<name>.log 2>&1'
+GO_MKDIR_CMD = "mkdir -p .agentic-backlog/gate"
+GO_MKDIR_SENTENCE = f"Before the first command of step 2.3 or 2.4, run `{GO_MKDIR_CMD}`."   # built from GO_MKDIR_CMD: cannot drift
+# Required verbatim inside the span, in report order.
+GO_SENTENCES: Tuple[str, ...] = (
+    GO_MKDIR_SENTENCE,
+    "`pre_gate-<i>`",
+    "An auto-detected chain is not split: it runs as one command, as today, and is logged as `test`",
+    "the remaining non-test part stays one chain and is logged as `build`",
+    "with the redirection outside the whole wrapper (`flock` included)",
+    "the test command still runs once",
+    'agentic_gate_summary.py" summarize',
+    "gate summary never decides pass or fail",
+    "never the reason line of a verdict",
+    "never changes the verdict and is not `infra`",
+    "give the log path only",
+    "When step 2 ends, print the line `GATE_EXIT=<n>`",
+    "also when step 2 fails before any command runs",
+    "0 only when step 2 passes",
+    "or 1 when step 2 failed with no non-zero command",
+)
+# Required verbatim anywhere in GO_SKILL.
+GO_FILE_ANCHORS: Tuple[str, ...] = (
+    "as in **Gate logs and summary** in step 2.4",
+)
+GO_CAPTURE_TIMEOUT_S = 30
+
+# One helper self-test case:
+#   (id, helper args - "{log}" -> str(<tmp>/<log_name>), "{tmp}" -> str(<tmp>),
+#    log_name under <tmp> (None: the default <id>.log),
+#    log bytes written before the run (None: no file written; then "{log}" must not be used),
+#    expected exit code,
+#    expected stdout ("{log}" replaced as in args; compared exactly),
+#    stderr rule: "" (must be empty) | a prefix stderr must start with)
+GoCase = Tuple[str, Tuple[str, ...], Optional[str], Optional[bytes], int, str, str]
+# One capture self-test case: (id, <name> substitute, $CMD, expected bash status, expected log bytes)
+GoCaptureCase = Tuple[str, str, str, int, bytes]
+
+
+def _go_cases() -> List[GoCase]:
+    """The helper self-test table (card section 5.2). Expected stdout keeps the
+    "{log}" placeholder.
+
+    Validates:  none - internal
+    Fails with: never fails
+    Invariants: pure; ids are unique; order as in the card
+    """
+    def summary(name: str, code: int, lines: int, matched: int) -> str:
+        return f"gate summary: {name} exit={code} lines={lines} matched={matched} log={{log}}\n"
+
+    def args(code: str = "0", name: str = "unit") -> Tuple[str, ...]:
+        return ("summarize", "--name", name, "--log", "{log}", "--exit-code", code)
+
+    long_name = "Ab9_.-" + "x" * 34
+    bounds_log = b"".join(f"f{i}.py:{i}: err {i}\n".encode() for i in range(1, 13))
+    bounds_log += b"".join(f"tail {i}\n".encode() for i in range(13, 26))
+    bounds_out = summary("unit", 1, 25, 12)
+    bounds_out += "".join(f"gate failure: unit f{i}.py:{i}: err {i}\n" for i in range(1, 11))
+    bounds_out += "".join(f"gate tail: unit tail {i}\n" for i in range(16, 26))
+    noise_log = (b"listening on 127.0.0.1:8080\nstarted 10:11:12 ok\n"
+                 b"connect example.com:443 refused\n  File \"t.py\", line 3, in f\n"
+                 b"tests/t.py::test_a FAILED\nat run (src/app.test.js:12:3)\n")
+    usage = "usage: "
+    return [
+        ("G-pass", args(), None,
+         b"ok 1\nsrc/a.py:3: E1 boom\nlib/b.go:10:5: undefined: x\ndone\n", 0,
+         summary("unit", 0, 4, 2)
+         + "gate failure: unit src/a.py:3: E1 boom\n"
+         + "gate failure: unit lib/b.go:10: undefined: x\n", ""),
+        ("G-noise", args(), None, noise_log, 0,
+         summary("unit", 0, 6, 2)
+         + "gate failure: unit example.com:443: refused\n"
+         + "gate failure: unit src/app.test.js:12: )\n", ""),
+        ("G-bounds", args("1"), None, bounds_log, 0, bounds_out, ""),
+        ("G-truncate", args("1"), None, b"x.py:1: " + b"a" * 300 + b"\n", 0,
+         summary("unit", 1, 1, 1)
+         + "gate failure: unit x.py:1: " + "a" * 200 + "\n"
+         + "gate tail: unit x.py:1: " + "a" * 192 + "\n", ""),
+        ("G-long-path", args(), "G-long-path-" + "p" * 200 + ".log", b"ok\n", 0,
+         summary("unit", 0, 1, 0), ""),
+        ("G-window", args(), None, b"y" * 1500 + b" z.py:2: late\nz.py:2: early\n", 0,
+         summary("unit", 0, 2, 1) + "gate failure: unit z.py:2: early\n", ""),
+        ("G-tail-only", args("3"), None, b"alpha\n\nomega", 0,
+         summary("unit", 3, 3, 0)
+         + "gate tail: unit alpha\ngate tail: unit \ngate tail: unit omega\n", ""),
+        ("G-empty", args("1"), None, b"", 0, summary("unit", 1, 0, 0), ""),
+        ("G-normalize", args("1"), None,
+         b"\x1b[31msrc/\xc3\xa9.py:7: bad \xe2\x9c\x97\x1b[0m\r\n\x07bell\xff\tend\n", 0,
+         summary("unit", 1, 2, 1)
+         + "gate failure: unit src/?.py:7: bad ?\n"
+         + "gate tail: unit src/?.py:7: bad ?\n"
+         + "gate tail: unit ?bell? end\n", ""),
+        ("G-name-max", args("0", long_name), None, b"", 0,
+         summary(long_name, 0, 0, 0), ""),
+        ("E-name-space", args("0", "a b"), None, b"", 2, "", usage),
+        ("E-name-empty", args("0", ""), None, b"", 2, "", usage),
+        ("E-name-long", args("0", "x" * 41), None, b"", 2, "", usage),
+        ("E-name-nonascii", args("0", "é"), None, b"", 2, "", usage),
+        ("E-exit-256", args("256"), None, b"", 2, "", usage),
+        ("E-exit-neg", args("-1"), None, b"", 2, "", usage),
+        ("E-exit-word", args("x"), None, b"", 2, "", usage),
+        ("E-exit-plus", args("+3"), None, b"", 2, "", usage),
+        ("E-no-log", ("summarize", "--name", "unit", "--exit-code", "0"), None, None, 2, "", usage),
+        ("E-no-sub", (), None, None, 2, "", usage),
+        ("E-io-missing",
+         ("summarize", "--name", "unit", "--log", "{tmp}/absent.log", "--exit-code", "1"),
+         None, None, 4, "", "io error: "),
+        ("E-io-dir", ("summarize", "--name", "unit", "--log", "{tmp}", "--exit-code", "1"),
+         None, None, 4, "", "io error: "),
+        ("E-opt-unknown", args() + ("--bogus",), None, b"", 2, "", usage),
+        ("E-sub-unknown", ("report", "--name", "unit", "--log", "{log}", "--exit-code", "0"),
+         None, b"", 2, "", usage),
+        ("E-no-name", ("summarize", "--log", "{log}", "--exit-code", "0"), None, b"", 2, "", usage),
+        ("E-no-exit", ("summarize", "--name", "unit", "--log", "{log}"), None, b"", 2, "", usage),
+        ("E-exit-4digit", args("0001"), None, b"", 2, "", usage),
+        ("G-exit-255", args("255"), None, b"a\nb\n", 0,
+         summary("unit", 255, 2, 0) + "gate tail: unit a\ngate tail: unit b\n", ""),
+    ]
+
+
+def _go_capture_cases() -> List[GoCaptureCase]:
+    """The capture-line self-test table (card section 5.2).
+
+    Validates:  none - internal
+    Fails with: never fails
+    Invariants: pure; ids are unique
+    """
+    return [
+        ("C-exit0", "exit0", "printf 'out 1\\n'; printf 'err 1\\n' >&2; exit 0", 0,
+         b"out 1\nerr 1\n"),
+        ("C-exit3", "exit3", "printf 'out 3\\n'; printf 'err 3\\n' >&2; exit 3", 3,
+         b"out 3\nerr 3\n"),
+    ]
+
+
+def _go_compare(helper: Path, case: GoCase, tmp: Path) -> Optional[str]:
+    """Run one helper case and return the first mismatch as text, or None.
+
+    Validates:  none - internal
+    Fails with: never raises on a helper failure (a crash or timeout surfaces as
+                an exit-code mismatch)
+    Invariants: writes only <tmp>/<log_name or id>.log
+    """
+    case_id, args, log_name, log, code, out, err_rule = case
+    log_path = tmp / (log_name or f"{case_id}.log")
+    if log is not None:
+        log_path.write_bytes(log)
+    expected = out.replace("{log}", str(log_path))
+    got_code, got_out, got_err = _run_helper(
+        helper, [a.replace("{log}", str(log_path)).replace("{tmp}", str(tmp)) for a in args], "", tmp)
+    if got_code != code:
+        return f"exit {got_code}, expected {code}; stdout: {_first_line(got_out)}"
+    if got_out != expected:
+        return f"stdout {got_out!r}, expected {expected!r}"
+    if not err_rule:
+        if got_err:
+            return f"stderr {_first_line(got_err)!r}, expected empty"
+    elif not got_err.startswith(err_rule):
+        return f"stderr {_first_line(got_err)!r}, expected prefix {err_rule!r}"
+    return None
+
+
+def _selftest_gate_summary(helper: Path) -> List[str]:
+    """Run every _go_cases() case through _run_helper inside one
+    tempfile.TemporaryDirectory(), then assert that it holds exactly the logs
+    this function wrote (the helper never writes). Returns one failure text per
+    failed case ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none - internal, helper existence checked by the caller
+    Fails with: never raises - an exception inside a case becomes
+                '<id>: exception <error>'; an OSError creating the directory
+                becomes 'temporary directory unavailable: <error>'
+    Invariants: never imports the helper; every file it writes is under the
+                temporary directory, removed on return
+    """
+    failures: List[str] = []
+    try:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            written: Set[str] = set()
+            for case in _go_cases():
+                if case[3] is not None:
+                    written.add(case[2] or f"{case[0]}.log")
+                try:
+                    detail = _go_compare(helper, case, tmp)
+                except Exception as error:  # a self-test must never abort the lint
+                    detail = f"exception {error}"
+                if detail:
+                    failures.append(f"{case[0]}: {detail}")
+            unexpected = sorted({p.name for p in tmp.iterdir()} ^ written)
+            if unexpected:
+                failures.append(f"W-no-writes: unexpected files {unexpected}")
+    except OSError as error:
+        failures.append(f"temporary directory unavailable: {error}")
+    return failures
+
+
+def _go_capture_one(case: GoCaptureCase) -> Optional[str]:
+    """Run mkdir then the capture line for one case in a fresh empty directory
+    and return the first mismatch as text, or None.
+
+    Validates:  none - internal
+    Fails with: never raises - timeout/OSError becomes 'exception <error>'
+    Invariants: writes only inside its own TemporaryDirectory
+    """
+    case_id, name, cmd, status, log_bytes = case
+    env = {"PATH": os.environ.get("PATH", os.defpath), "CMD": cmd}
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        try:
+            made = subprocess.run(["bash", "-c", GO_MKDIR_CMD], env=env, cwd=str(tmp),
+                                  capture_output=True, timeout=GO_CAPTURE_TIMEOUT_S)
+            if made.returncode != 0:
+                return f"mkdir status {made.returncode}"
+            line = GO_CAPTURE_LINE.replace("<item>", "T1").replace("<name>", name)
+            done = subprocess.run(["bash", "-c", line], env=env, cwd=str(tmp),
+                                  capture_output=True, timeout=GO_CAPTURE_TIMEOUT_S)
+        except (subprocess.TimeoutExpired, OSError) as error:
+            return f"exception {error}"
+        if done.returncode != status:
+            return f"status {done.returncode}, expected {status}"
+        if done.stdout:
+            return f"stdout {done.stdout!r}, expected empty"
+        log = tmp / ".agentic-backlog" / "gate" / f"T1-{name}.log"
+        try:
+            got = log.read_bytes()
+        except OSError:
+            return "log missing"
+        if got != log_bytes:
+            return f"log {got!r}, expected {log_bytes!r}"
+    return None
+
+
+def _selftest_capture_line() -> List[str]:
+    """Execute the pinned capture line (GO_MKDIR_CMD then GO_CAPTURE_LINE) in
+    bash for every _go_capture_cases() case. Returns one failure text per failed
+    case. The caller checks that bash exists.
+
+    Validates:  none - internal
+    Fails with: never raises - per-case exceptions become '<id>: exception <error>'
+    Invariants: every file written is under a TemporaryDirectory removed on return;
+                subprocesses get a timeout
+    """
+    failures: List[str] = []
+    for case in _go_capture_cases():
+        try:
+            detail = _go_capture_one(case)
+        except Exception as error:  # a self-test must never abort the lint
+            detail = f"exception {error}"
+        if detail:
+            failures.append(f"{case[0]}: {detail}")
+    return failures
+
+
+def check_gate_output_contract(root: Path) -> None:
+    """Gate-output contract: the agentic-backlog skill carries the Gate logs and
+    summary block (sentences, capture line, anchors); the helper exists and
+    passes its self-tests; the pinned capture line works in bash.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed GO_PREFIX
+    Invariants: additive - reads files under root, writes only inside
+                TemporaryDirectory instances, never imports the helper, appends
+                to `problems` only, never alters other checks; called last in main()
+    """
+    skill_path = root / GO_SKILL
+    try:
+        text: Optional[str] = skill_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = None
+    if text is None:
+        report(skill_path, 1, GO_PREFIX + "file does not exist", root)
+    else:
+        lines = text.splitlines()
+        start = next((i for i, ln in enumerate(lines) if GO_SECTION in ln), None)
+        if start is None:
+            report(skill_path, 1, GO_PREFIX + f"missing section '{GO_SECTION}'", root)
+        else:
+            end = next((i for i in range(start + 1, len(lines)) if GO_SECTION_END in lines[i]),
+                       len(lines))
+            span = lines[start:end]
+            span_text = "\n".join(span)
+            for sentence in GO_SENTENCES:
+                if sentence not in span_text:
+                    report(skill_path, start + 1, GO_PREFIX + f"missing sentence '{sentence}'", root)
+            if not any(ln.strip() == GO_CAPTURE_LINE for ln in span):
+                report(skill_path, start + 1, GO_PREFIX + f"missing capture line '{GO_CAPTURE_LINE}'", root)
+        for anchor in GO_FILE_ANCHORS:
+            if anchor not in text:
+                report(skill_path, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
+    helper = root / GO_HELPER
+    if not helper.is_file():
+        report(helper, 1, GO_PREFIX + f"{GO_HELPER} does not exist", root)
+    else:
+        for failure in _selftest_gate_summary(helper):
+            report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"self-test {failure}", root)
+    if shutil.which("bash") is None:
+        report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + "capture self-test: bash not found", root)
+    else:
+        for failure in _selftest_capture_line():
+            report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"capture self-test {failure}", root)
+
+
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -1580,6 +1895,7 @@ def main() -> int:
     check_event_log_contract(root)
     check_test_summary_contract(root)
     check_plugin_version_contract(root)
+    check_gate_output_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

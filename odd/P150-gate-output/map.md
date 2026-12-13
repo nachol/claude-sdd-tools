@@ -87,7 +87,7 @@ A failing gate step 2 hands fix agents a fixed, bounded summary per command plus
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | Gate step 2 captures every command's full log to a file and the helper prints a bounded summary per command, with pass/fail unchanged | Lint self-tests of the helper and of the capture line pass; wiring sentences pinned; an unreadable log gives exit 4 (failure path); review-only: that a live agent runs the helper during a tick | — | pending | medium |
+| O-01 | Gate step 2 captures every command's full log to a file and the helper prints a bounded summary per command, with pass/fail unchanged | Lint self-tests of the helper and of the capture line pass; wiring sentences pinned; an unreadable log gives exit 4 (failure path); review-only: that a live agent runs the helper during a tick | — | delivered | medium |
 | O-02 | A fix pass receives the gate summary and the full-log path instead of the log body | Smoke eval: handoff carries `Full gate log:` with the path and no deep-log sentinel; red 3/3 on main, green 6/6 | O-01 | pending | high |
 
 Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | medium | low`. Dependencies are outcome IDs, comma-separated, or `—`.
@@ -105,7 +105,9 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 
 ## 5. Learnings Log
 
-None yet.
+| Date | Outcome | Learning | Map change |
+|------|---------|----------|------------|
+| 2026-12-13 | O-01 | Declared failure modes need cases before red (E-1 added 6 after a mutant run); GATE_EXIT must count only logged commands and be printed whenever step 2 ends; the auto-detected chain is not split (J-8 B) | Refine: widen the glossary GATE_EXIT row (D-5) and reword R-2 "non-ASCII bytes" as "non-ASCII characters after UTF-8 decoding". O-02 unchanged |
 
 ## 6. Decision Log
 
@@ -115,6 +117,8 @@ None yet.
 | D-2 | 1 | Framing | Accepted with corrections: "counts" = log lines and matched failure lines; one pinned regex with fixtures replaces the "common failures" assumption; tail output defined; timing NFR replaced by structural bounds; O-01 wiring declared review-only | advisor-reviewed | Each gap was a likely gate failure |
 | D-3 | 2–3 | Runway and backlog | R-1..R-5 accepted with corrections: GATE_EXIT follows the step 2 verdict; the lint executes the capture line (R-4); the summary line is never truncated; ASCII and `--name` charset; the old handoff wording is replaced, not supplemented; tail printed whenever exit ≠ 0 | advisor-reviewed | GATE_EXIT would have contradicted the `test_summary` rule |
 | D-4 | 2 | Reuse the test_summary capture (pre-made decision) | Reused: the test log path is unchanged | from-input | Item text |
+| D-5 | deliver/O-01 | Card decisions J-7, J-8 | J-7 = A: `GATE_EXIT` is printed whenever step 2 ends; 1 when step 2 failed with no non-zero command (the card elaborates the glossary's "0 only when step 2 passes"; glossary wording listed for refine). J-8 = B: auto-detected chains are not split (one command, logged as `test`; with `test_summary` set the non-test remainder is logged as `build`); the outcome names logs and never changes which commands run, their grouping or lock | advisor-reviewed | Splitting would lose shell state and release the lock between parts |
+| D-6 | deliver/O-01 | Gate 1 | Approved after one change request: unconditional pinned `mkdir -p .agentic-backlog/gate` (with no `pre_gate` the redirect would fail), capture cases start from an empty directory, red stub helper, one mutant per helper case class, `gate-reads-test-summary` 3/3 | advisor-reviewed | The missing-directory bug would have caused spurious gate failures |
 
 ## 7. Open Questions for the Requester
 
