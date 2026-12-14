@@ -247,6 +247,31 @@ links:
 1. Lint checks the new skill's frontmatter and that agentic-backlog still never writes the backlog file.
 2. A smoke eval with a fixture backlog and state: the skill proposes exactly the done items for archiving (regex grader).
 
+## Cheaper quality gate
+
+```yaml
+id: P150-cheap-gate
+title: Cheaper quality gate
+links:
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Make the loop's quality gate cheaper. Run this before P150-scan and P150-version. Three changes:
+1. **Reuse the last passing suite after a documentation-only fix pass.** When the fix pass changed only `specs/` or `odd/`, gate step 2 runs lint and keeps the previous passing suite run instead of paying for it again. Any change under `skills/`, `agents/`, `evals/`, `scripts/`, `templates/` or `references/` still runs the full suite. The gate report names the commit whose result was reused.
+2. **Stop early on an API error.** Before the full suite, the gate runs the cheapest smoke case once. If that run ends on an API error, the gate reports an `infra` failure and runs nothing else.
+3. **One full suite per unit.** The delivery skills run lint plus the new and changed cases only; the gate keeps the only full run.
+
+**Why.** Each full suite costs about US$5. On P150-state, three fix passes in a row changed only spec and evidence text, and each one re-ran all 19 cases. A suite that fails on a rate limit takes 29 minutes, and the loop tries it three times.
+
+**Success criteria.**
+1. A fix pass that changes only `specs/` or `odd/` ends with a gate report that names the reused commit, and no suite ran in that gate.
+2. A fix pass that changes any file under the listed code paths still runs the full suite.
+3. When the pre-flight case ends on an API error, the gate stops with an `infra` failure before any other case runs.
+4. Lint passes and pins the rule: the path list, the pre-flight step and the report line.
+5. The README explains when a suite result is reused.
+
 ## Release 1.5.0
 
 ```yaml
