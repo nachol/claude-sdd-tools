@@ -286,3 +286,57 @@ links:
 
 **Success criteria.**
 1. `plugin.json` version is `1.5.0`; lint passes.
+
+## Leaner loop context
+
+```yaml
+id: P160-context-diet
+title: Leaner loop context
+status: hold
+links:
+  - skills/agentic-backlog/SKILL.md
+  - references/defensive-programming.md
+  - CLAUDE.md
+  - README.md
+```
+
+**Change.** Make the loop and its agents load less text and follow it better. The item is on hold until 1.5.0 ships. Three changes:
+1. **Split the loop skill.** Keep a short core in `skills/agentic-backlog/SKILL.md`: the arguments, the tick algorithm and the Result block. Move what a tick reads only sometimes into `references/` files that it loads when needed: tick-start reconciliation when something is in flight, the GitHub source, and the REST fallbacks.
+2. **Short checklists for the agents.** The long references get a one-page version that the agents load by default. The long version is read only when a step needs it.
+3. **One sentence instead of the lint bullet.** `CLAUDE.md` keeps the lint command and one sentence. The list of lint contracts moves to a reference file.
+
+**Why.** Claude Code's memory documentation says that a longer instruction file costs more context and is followed less, and advises loading a rule only when it applies. The loop skill is loaded whole by every tick and by every eval case that uses it. P150-scan is blocked because the model skipped a rule written in that skill: the case passed 2 of 10 runs. The lint bullet lists every contract in one sentence and conflicted in PR #14 and PR #15.
+
+**Success criteria.**
+1. The core skill file is at most half its 1.5.0 size, and lint fails when it grows past that ceiling.
+2. Each moved section has a lint check that pins when the loop must read its new file.
+3. Every existing eval case still passes, and none is weakened.
+4. The lint bullet in `CLAUDE.md` is one sentence that points to the reference file, and lint checks that the reference file lists every numbered check.
+5. The README maps each moved section to its new file.
+
+## Hook-enforced loop rules
+
+```yaml
+id: P160-hooks
+title: Hook-enforced loop rules
+status: hold
+links:
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Enforce the loop's "never" rules with a `PreToolUse` hook instead of prose alone. The item is on hold until 1.5.0 ships. The plugin ships the hook: one `hooks/hooks.json` and one short script. The script reads the command, prints one line with the rule it applied, and rejects a tool call that would:
+1. force-push, rewrite pushed history, or push to the default branch;
+2. commit or push a change that contains an absolute path under a user's home directory;
+3. commit while `scripts/__pycache__` is staged;
+4. write the human-authored backlog file or the loop's project config while a tick is running.
+
+**Why.** Claude Code's documentation says that instruction files are context, not enforcement, and that a guarantee needs a hook. Today these rules are prose in the loop skill, and the loop operator checks them by hand before every commit. A local path reached a pushed commit on `agent/P150-state` and had to be removed in a later commit.
+
+**Success criteria.**
+1. The hook script has a self-test with one rejected and one allowed command per rule, and lint runs that self-test.
+2. With the hook active, each of the four actions is rejected before anything runs. The tick's own actions still work: create and rename the unit branch, commit, push it, and merge with `--auto-merge`.
+3. A commit whose diff contains a home-directory path is rejected, also when the path is in an evidence file.
+4. The README says what the hook rejects and how to turn it off.
+5. The loop skill names the hook next to each rule it enforces, and lint pins that.
