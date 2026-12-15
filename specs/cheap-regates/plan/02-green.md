@@ -241,7 +241,8 @@ suite_head
 Insert directly after the line `#     test_summary: 'test result: \w+\. (?P<passed>[0-9]+) passed; (?P<failed>[0-9]+) failed'`, with no blank line before it and keeping the blank line that follows:
 
 ```yaml
-# Cheaper re-gates at gate step 2.4. Both keys are optional and off when unset.
+# Cheaper re-gates at gate step 2.4: commands.preflight and commands.reuse_suite.
+# Both keys are optional and off when unset.
 #   commands:
 #     # One cheap test case, run right before the test command. A non-zero exit whose log has an
 #     # API error is an infra failure: the test command does not run.
@@ -250,6 +251,8 @@ Insert directly after the line `#     test_summary: 'test result: \w+\. (?P<pass
 #     # unit's last passing test run, the test command is not run again (build and lint still run).
 #     reuse_suite: true
 ```
+
+The first sentence names the two keys (A-9 in `00-overview.md`; escalation E-3). As first planned, the block's first line read `# Cheaper re-gates at gate step 2.4. Both keys are optional and off when unset.`, and check 13 step 1 then reported `no mention of 'commands.preflight'` and `no mention of 'commands.reuse_suite'` for the template: 7 problems after this step instead of the 5 its Done-when names, and no way to reach 0.
 
 Defensive contract: n/a — a commented configuration example. It documents the keys of spec §3.5–§3.6 and exposes no symbol.
 

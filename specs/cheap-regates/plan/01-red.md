@@ -169,9 +169,9 @@ def _cg_git(repo: Path, *args: str) -> str:
 def _cg_commit_change(repo: Path, change: str) -> None:
     """Apply `change` to the working tree of `repo` and commit it as one commit.
 
-    Validates: change → one of the eight names below, else ValueError
+    Validates: change → one of the seven names below, else ValueError
     Fails with: RuntimeError (from _cg_git) when a git command fails
-    Invariants: touches only files under `repo`; one new commit per call
+    Invariants: touches only files under `repo`; one new commit per call, none for `none`
     """
 
 
@@ -225,8 +225,10 @@ def _cg_reuse_one(case: CgReuseCase) -> Optional[str]:
     to <tmp>/reuse.sh and run as `bash <tmp>/reuse.sh` with cwd = <tmp>/repo.
 
     Validates:  none — internal, case comes from _cg_reuse_cases()
-    Fails with: never raises — timeout, OSError, RuntimeError and ValueError become
-                "exception <error>"
+    Fails with: RuntimeError (from _cg_git; also when the block's process times out or
+                cannot start), ValueError (unknown change) and OSError propagate;
+                _selftest_reuse_block() reports them as "<id>: exception <error>", an
+                OSError as "<id>: temporary directory unavailable: <error>"
     Invariants: writes only inside its TemporaryDirectory, removed on return
     """
 
@@ -239,7 +241,10 @@ def _cg_pre_one(case: CgPreCase) -> Optional[str]:
     run it as `bash <tmp>/pre.sh` with cwd = <tmp>. Return the first mismatch, or None.
 
     Validates:  none — internal, case comes from _cg_pre_cases()
-    Fails with: never raises — timeout and OSError become "exception <error>"
+    Fails with: RuntimeError (when the block's process times out or cannot start) and
+                OSError propagate; _selftest_preflight_block() reports them as
+                "<id>: exception <error>", an OSError as
+                "<id>: temporary directory unavailable: <error>"
     Invariants: writes only inside its TemporaryDirectory, removed on return
     """
 
@@ -249,8 +254,10 @@ def _selftest_reuse_block() -> List[str]:
     ('<id>: <detail>'); [] when all pass.
 
     Validates:  none — internal, tools checked by the caller
-    Fails with: never raises — an OSError creating a temporary directory becomes
-                'temporary directory unavailable: <error>'
+    Fails with: never raises — an OSError anywhere in a row (creating its temporary
+                directory, a write in it, its removal) becomes
+                'temporary directory unavailable: <error>'; any other exception becomes
+                'exception <error>'
     Invariants: the working tree is unchanged; no file outlives the call
     """
 
@@ -260,8 +267,10 @@ def _selftest_preflight_block() -> List[str]:
     ('<id>: <detail>'); [] when all pass.
 
     Validates:  none — internal, tools checked by the caller
-    Fails with: never raises — an OSError creating a temporary directory becomes
-                'temporary directory unavailable: <error>'
+    Fails with: never raises — an OSError anywhere in a row (creating its temporary
+                directory, a write in it, its removal) becomes
+                'temporary directory unavailable: <error>'; any other exception becomes
+                'exception <error>'
     Invariants: the working tree is unchanged; no file outlives the call
     """
 
@@ -343,7 +352,8 @@ Defensive contract: the two blocks are the exposed surface. Each block, copied t
 ```text
 reuse check (bash, from the repository root)
   Validates:  <suite_head> → written only as a full object id, else as empty (the caller, per the skill text);
-              nothing else: any value the block receives is either used as a commit or found unusable
+              nothing else: the block validates nothing itself; the caller's rule is what keeps any
+              other value out of the shell source (A-13 in `00-overview.md`)
   Fails with: never exits non-zero on purpose; every outcome is one stdout line (L-1…L-4);
               a base git cannot compare is reported as L-3 and its git error is discarded (2>/dev/null)
   Invariants: reads git objects only; writes nothing; exactly one line on stdout; stderr is empty
@@ -380,7 +390,7 @@ pre-flight check (bash)
 - **Self-test mechanics.**
   - `_cg_env()` returns `{"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}`.
   - Every git command goes through `_cg_run(["git", "-C", str(repo), *args], repo)`; `git commit` carries `-c user.name=lint -c user.email=lint@example.invalid` before `commit`; the repository starts with `git init -q -b main <repo>`. The full ids come from `git rev-parse HEAD`.
-  - Compare in this order: exit code (0), stdout (`== expected + "\n"`), stderr (empty).
+  - Compare in this order: exit code (0), stdout (`== expected + "\n"`), stderr (empty). A timeout, or a process the OS could not start (`_cg_run` returns `(-1, "", …)`), is not compared: it is an exception, reported as `<id>: exception <error>` (A-13 in `00-overview.md`).
   - One `tempfile.TemporaryDirectory()` per row; the block file lives next to the repository, never inside it.
   - A row never aborts the lint: catch `Exception` around the row and turn it into `<id>: exception <error>` (the same rule as `_selftest_test_summary`). `KeyboardInterrupt` and `SystemExit` are not `Exception` and pass through.
 - **Why the self-tests need no skill.** They execute the lint's own constants, so they pass from Step 1.1 on and stay green while the documentation checks are red. The mutant demo of Step 3.1 is what shows they can fail.

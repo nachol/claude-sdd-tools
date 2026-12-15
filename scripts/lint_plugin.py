@@ -27,6 +27,10 @@ Checks, with the standard library only:
   12. Backlog-archive contract: the agentic-backlog skill keeps both "never writes the
       backlog file" pins and never names backlog-archive; skills/backlog-archive/SKILL.md
       exists and carries its five rule phrases.
+  13. Cheap-gate contract: commands.preflight and commands.reuse_suite are documented in the skill,
+      the template and README; the skill carries both check blocks verbatim, the seven fixed report
+      lines and the rule anchors; both blocks are executed in temporary directories (the reuse
+      block on temporary git repositories).
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -2384,6 +2388,519 @@ def check_gate_output_contract(root: Path) -> None:
             report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"capture self-test {failure}", root)
 
 
+# --- Cheap-gate contract (spec: specs/cheap-regates/spec.md) ---
+
+CG_PREFIX = "cheap-gate contract: "
+CG_LINT = "scripts/lint_plugin.py"
+CG_SKILL = "skills/agentic-backlog/SKILL.md"
+CG_TEMPLATE = "templates/agentic-backlog.yaml"
+CG_README = "README.md"
+CG_KEY_FILES: Tuple[str, ...] = (CG_SKILL, CG_TEMPLATE, CG_README)   # each must mention every CG_KEYS entry
+CG_KEYS: Tuple[str, ...] = ("commands.preflight", "commands.reuse_suite")  # raw substrings
+# Whole lines of the template, trailing whitespace ignored, in report order.
+CG_TEMPLATE_LINES: Tuple[str, ...] = (
+    '#     preflight: "pytest tests/smoke -q"',
+    "#     reuse_suite: true",
+)
+CG_ROW_BEFORE = "| `commands.test_summary` |"     # line prefix: the row both new config rows follow
+CG_ROWS: Tuple[str, ...] = ("| `commands.preflight` |", "| `commands.reuse_suite` |")  # line prefixes
+CG_ROW_FILES: Tuple[str, ...] = (CG_SKILL, CG_README)   # where each CG_ROWS prefix starts a line
+CG_STATE_ROW = "| `suite_head` |"                 # README state-field row, line prefix
+# The thirteen lines of the reuse check (spec §3.2 (a)), verbatim.
+CG_REUSE_BLOCK: Tuple[str, ...] = (
+    'base="<suite_head>"',
+    'head="$(git rev-parse HEAD)"',
+    'all="$(git diff --no-renames --name-only "$base"..HEAD 2>/dev/null)" && all_ok=1 || all_ok=0',
+    r'''outside="$(git diff --no-renames --name-only "$base"..HEAD -- . ':!specs' ':!odd' 2>/dev/null)" && out_ok=1 || out_ok=0''',
+    'if [ -z "$base" ]; then',
+    '  echo "Suite not reused: no passing test run is recorded"',
+    'elif [ "$all_ok$out_ok" != "11" ]; then',
+    '  echo "Suite not reused: git cannot diff $base..HEAD"',
+    'elif [ -z "$outside" ]; then',
+    r'''  echo "Suite reused: $base (gate head $head) - $(printf '%s\n' "$all" | grep -c .) changed path(s) since, all under specs/ or odd/"''',
+    'else',
+    r'''  echo "Suite not reused: $(printf '%s\n' "$outside" | grep -c .) path(s) outside specs/ and odd/ since $base (first: $(printf '%s\n' "$outside" | head -n 1))"''',
+    'fi',
+)
+# The nine lines of the pre-flight check (spec §3.2 (b)), verbatim.
+CG_PREFLIGHT_BLOCK: Tuple[str, ...] = (
+    "status=<preflight exit status>",
+    'log=".agentic-backlog/gate/<item>-preflight.log"',
+    'if [ "$status" -eq 0 ]; then',
+    '  echo "Pre-flight: exit 0"',
+    r'''elif grep -q -F -e 'API Error:' -e 'ended on an API error' "$log"; then''',
+    r'''  echo "Pre-flight: exit $status, infra (API error) - the test command did not run"''',
+    'else',
+    r'''  echo "Pre-flight: exit $status, not infra - the test command runs and decides"''',
+    'fi',
+)
+# L-1 ... L-7 (spec §3.2 (c)), verbatim; every expected self-test line is built from these.
+CG_LINES: Tuple[str, ...] = (
+    "Suite reused: <suite_head> (gate head <head>) - <n> changed path(s) since, all under specs/ or odd/",
+    "Suite not reused: no passing test run is recorded",
+    "Suite not reused: git cannot diff <suite_head>..HEAD",
+    "Suite not reused: <k> path(s) outside specs/ and odd/ since <suite_head> (first: <path>)",
+    "Pre-flight: exit 0",
+    "Pre-flight: exit <n>, infra (API error) - the test command did not run",
+    "Pre-flight: exit <n>, not infra - the test command runs and decides",
+)
+(CG_L_REUSE, CG_L_NOBASE, CG_L_NODIFF, CG_L_OUTSIDE,
+ CG_L_PF_PASS, CG_L_PF_INFRA, CG_L_PF_NOTINFRA) = range(7)
+# Rule anchors (spec §3.2 (d)), required verbatim in CG_SKILL, in report order.
+CG_ANCHORS: Tuple[str, ...] = (
+    "Only the literal `true` turns it on",
+    "40 lowercase hexadecimal characters",
+    "renames are not followed",
+    "is identical to the tree that passed",
+    "`null` when the run fails",
+    "A new unit starts with `suite_head: null`",
+    "never in a gate that reused the test run",
+    "the pre-flight never decides the gate",
+    "Exit status 75",
+    "fixed strings, case-sensitive",
+    "a pre-flight run that ended on an API error",
+)
+CG_SELFTEST_TIMEOUT_S = 60
+
+# --- Self-test data ---
+# The base commit of every reuse self-test repository: path -> content.
+CG_BASE_FILES: Dict[str, str] = {
+    "specs/unit/spec.md": "# Spec\n\nUnit.\n",
+    "odd/unit/map.md": "# Map\n\nUnit.\n",
+    "scripts/x.py": "def x():\n    return 1\n",
+    "evals/c/prompt.md": "Case prompt.\n",
+    "specx/f.txt": "similar 1\n",
+    "oddx/f.txt": "similar 2\n",
+}
+CG_ZERO_ID = "0" * 40   # a well-formed id of an object that does not exist (R-missing)
+# One reuse self-test case:
+#   (id, suite_head source: "base" | "empty" | "zeros",
+#    change committed after the base: a name _cg_commit_change() knows,
+#    expected CG_LINES index, placeholder values for the expected line)
+CgReuseCase = Tuple[str, str, str, int, Dict[str, str]]
+# One pre-flight self-test case: (id, exit status, log bytes, expected CG_LINES index)
+CgPreCase = Tuple[str, int, bytes, int]
+
+
+def _cg_read(root: Path, rel: str) -> str:
+    """Read root/rel as UTF-8; "" when it is missing or cannot be decoded (A-1).
+
+    Validates:  none — internal, paths are module constants
+    Fails with: never fails (OSError and UnicodeDecodeError become "")
+    Invariants: pure; reads only
+    """
+    try:
+        return (root / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _cg_fill(template: str, values: Dict[str, str]) -> str:
+    """Replace each placeholder key of `values` ("<n>", "<suite_head>", ...) in `template`,
+    longest key first.
+
+    Validates:  none — internal, templates are CG_LINES entries, values are literals
+    Fails with: never fails
+    Invariants: pure
+    """
+    for key in sorted(values, key=len, reverse=True):
+        template = template.replace(key, values[key])
+    return template
+
+
+def _cg_env() -> Dict[str, str]:
+    """The environment of every self-test subprocess: PATH only, plus
+    GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1, so a user's git
+    configuration (signing, rename settings, templates) cannot change a result.
+
+    Validates:  none — internal
+    Fails with: never fails (a missing PATH falls back to os.defpath)
+    Invariants: pure; the result has exactly three keys
+    """
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
+def _cg_run(args: List[str], cwd: Path) -> Tuple[int, str, str]:
+    """Run `args` with `_cg_env()` in `cwd`, timeout CG_SELFTEST_TIMEOUT_S.
+    Returns (exit code, stdout, stderr), both decoded as UTF-8 with replacement.
+
+    Validates:  none — internal, args are built by this module
+    Fails with: never raises — a timeout returns (-1, "", "timeout"); an OSError
+                returns (-1, "", str(error))
+    Invariants: writes nothing outside `cwd`; never uses a shell
+    """
+    try:
+        done = subprocess.run(args, env=_cg_env(), cwd=str(cwd), stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=CG_SELFTEST_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return -1, "", "timeout"
+    except OSError as error:
+        return -1, "", str(error)
+    return (done.returncode,
+            done.stdout.decode("utf-8", errors="replace"),
+            done.stderr.decode("utf-8", errors="replace"))
+
+
+def _cg_git(repo: Path, *args: str) -> str:
+    """Run one `git` command in `repo` with the isolated environment and return its
+    stdout without the trailing newline.
+
+    Validates:  none — internal, args are literals of this module
+    Fails with: RuntimeError("git <args>: exit <n>: <first stderr line>") on a
+                non-zero exit, a timeout or an OSError
+    Invariants: commits run with -c user.name=lint -c user.email=lint@example.invalid
+    """
+    git_args = list(args)
+    if git_args[:1] == ["commit"]:
+        git_args = ["-c", "user.name=lint", "-c", "user.email=lint@example.invalid"] + git_args
+    code, out, err = _cg_run(["git", "-C", str(repo)] + git_args, repo)
+    if code != 0:
+        first = err.strip().partition("\n")[0].strip()
+        raise RuntimeError(f"git {' '.join(args)}: exit {code}: {first}")
+    return out[:-1] if out.endswith("\n") else out
+
+
+def _cg_commit_change(repo: Path, change: str) -> None:
+    """Apply `change` to the working tree of `repo` and commit it as one commit.
+
+    Validates: change → one of the seven names below, else ValueError
+    Fails with: RuntimeError (from _cg_git) when a git command fails
+    Invariants: touches only files under `repo`; one new commit per call, none for `none`
+    """
+    #   none           nothing; no commit is made
+    #   docs-only      modify specs/unit/spec.md; add specs/unit/plan/00.md; modify odd/unit/map.md
+    #   code           modify scripts/x.py; modify specs/unit/spec.md
+    #   rename-in      git mv scripts/x.py specs/unit/x.py
+    #   similar        modify specx/f.txt, oddx/f.txt and specs/unit/spec.md
+    #   rename-out     git mv specs/unit/spec.md scripts/spec.md
+    #   rename-inside  git mv specs/unit/spec.md specs/unit/spec-v2.md (A-4)
+    writes: Dict[str, str] = {}
+    move: Optional[Tuple[str, str]] = None
+    if change == "none":
+        return
+    elif change == "docs-only":
+        writes = {"specs/unit/spec.md": "# Spec\n\nUnit, revised.\n",
+                  "specs/unit/plan/00.md": "# Overview\n\nUnit plan.\n",
+                  "odd/unit/map.md": "# Map\n\nUnit, revised.\n"}
+    elif change == "code":
+        writes = {"scripts/x.py": "def x():\n    return 2\n",
+                  "specs/unit/spec.md": "# Spec\n\nUnit, revised.\n"}
+    elif change == "similar":
+        writes = {"specx/f.txt": "similar 1, revised\n",
+                  "oddx/f.txt": "similar 2, revised\n",
+                  "specs/unit/spec.md": "# Spec\n\nUnit, revised.\n"}
+    elif change == "rename-in":
+        move = ("scripts/x.py", "specs/unit/x.py")
+    elif change == "rename-out":
+        move = ("specs/unit/spec.md", "scripts/spec.md")
+    elif change == "rename-inside":
+        move = ("specs/unit/spec.md", "specs/unit/spec-v2.md")
+    else:
+        raise ValueError(f"unknown change '{change}'")
+    for rel, content in writes.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    if move is not None:
+        _cg_git(repo, "mv", *move)
+    _cg_git(repo, "add", "-A")
+    _cg_git(repo, "commit", "-q", "-m", change)
+
+
+def _cg_repo(tmp: Path, change: str) -> Tuple[str, str]:
+    """Build the repository of one reuse self-test inside `tmp/repo`:
+    `git init -q -b main`, the base commit (CG_BASE_FILES), then one commit by
+    `_cg_commit_change(repo, change)`. Returns (full id of the base, full id of HEAD).
+
+    Validates:  none — internal, `change` is checked by _cg_commit_change
+    Fails with: RuntimeError (from _cg_git); ValueError (unknown change)
+    Invariants: writes only inside `tmp`
+    """
+    repo = tmp / "repo"
+    repo.mkdir()
+    _cg_git(repo, "init", "-q", "-b", "main")
+    for rel, content in CG_BASE_FILES.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    _cg_git(repo, "add", "-A")
+    _cg_git(repo, "commit", "-q", "-m", "base")
+    base = _cg_git(repo, "rev-parse", "HEAD")
+    _cg_commit_change(repo, change)
+    return base, _cg_git(repo, "rev-parse", "HEAD")
+
+
+def _cg_block_at(lines: List[str], block: Tuple[str, ...]) -> Tuple[Optional[int], Optional[int]]:
+    """Locate `block` in `lines`, comparing each line after strip().
+    Returns (1-based start line of the first line equal to block[0], None) when every
+    line matches; (that start line, 0-based offset of the first differing or missing
+    line) when it does not; (None, None) when no line equals block[0].
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; the first matching start line decides
+    """
+    for start, line in enumerate(lines):
+        if line.strip() != block[0].strip():
+            continue
+        for offset, wanted in enumerate(block):
+            at = start + offset
+            if at >= len(lines) or lines[at].strip() != wanted.strip():
+                return start + 1, offset
+        return start + 1, None
+    return None, None
+
+
+def _cg_reuse_cases() -> List[CgReuseCase]:
+    """The reuse self-test table below, in its order; every expected line is built
+    from CG_LINES by _cg_fill (never a second copy of a fixed string).
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; ids are unique; the spec's eight rows keep their order
+    """
+    # <suite_head> and <head> are added at run time: the base id (or "" / CG_ZERO_ID) and HEAD.
+    return [
+        ("R-docs-only", "base", "docs-only", CG_L_REUSE, {"<n>": "3"}),
+        ("R-head-equal", "base", "none", CG_L_REUSE, {"<n>": "0"}),
+        ("R-code", "base", "code", CG_L_OUTSIDE, {"<k>": "1", "<path>": "scripts/x.py"}),
+        ("R-rename", "base", "rename-in", CG_L_OUTSIDE, {"<k>": "1", "<path>": "scripts/x.py"}),
+        ("R-similar", "base", "similar", CG_L_OUTSIDE, {"<k>": "2", "<path>": "oddx/f.txt"}),
+        ("R-out-of-folders", "base", "rename-out", CG_L_OUTSIDE,
+         {"<k>": "1", "<path>": "scripts/spec.md"}),
+        ("R-rename-inside", "base", "rename-inside", CG_L_REUSE, {"<n>": "2"}),
+        ("R-empty", "empty", "none", CG_L_NOBASE, {}),
+        ("R-missing", "zeros", "none", CG_L_NODIFF, {}),
+    ]
+
+
+def _cg_pre_cases() -> List[CgPreCase]:
+    """The pre-flight self-test table below, in its order; expected lines are built
+    from CG_LINES.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; ids are unique; order as in the table
+    """
+    api_log = b"error: exit 1: API Error: Request rejected (429)\n"   # P-api-prefix and P-status-2
+    return [
+        ("P-pass", 0,
+         b"case a: score 1.00\ncase b: score 1.00\nsummary: 2 of 2 cases passed\n", CG_L_PF_PASS),
+        ("P-api-prefix", 1, api_log, CG_L_PF_INFRA),
+        ("P-api-summary", 1,
+         b"summary: 1 runs ended on an API error and scored 0 without grading\n", CG_L_PF_INFRA),
+        ("P-fail-no-literal", 1,
+         b"run 1: score 0.00\nassertion failed: expected line not found\n"
+         b"retry later: too many requests (429); possible api error\n", CG_L_PF_NOTINFRA),
+        ("P-empty-log", 1, b"", CG_L_PF_NOTINFRA),
+        ("P-pass-with-literal", 0,
+         b"case a: score 1.00\ncase b: score 1.00\n"
+         b"summary: 2 of 2 cases passed (an earlier attempt logged: API Error: Request rejected (429))\n",
+         CG_L_PF_PASS),
+        ("P-status-2", 2, api_log, CG_L_PF_INFRA),
+    ]
+
+
+def _cg_reuse_one(case: CgReuseCase) -> Optional[str]:
+    """Run the reuse block for one case inside its own TemporaryDirectory and return
+    the first mismatch as text, or None. The block text is
+    "\\n".join(CG_REUSE_BLOCK).replace("<suite_head>", <suite_head>) + "\\n", written
+    to <tmp>/reuse.sh and run as `bash <tmp>/reuse.sh` with cwd = <tmp>/repo.
+
+    Validates:  none — internal, case comes from _cg_reuse_cases()
+    Fails with: RuntimeError (from _cg_git; also when the block's process times out or
+                cannot start), ValueError (unknown change) and OSError propagate;
+                _selftest_reuse_block() reports them as "<id>: exception <error>", an
+                OSError as "<id>: temporary directory unavailable: <error>"
+    Invariants: writes only inside its TemporaryDirectory, removed on return
+    """
+    case_id, source, change, index, values = case
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        base, head = _cg_repo(tmp, change)
+        suite_head = {"base": base, "empty": "", "zeros": CG_ZERO_ID}[source]
+        script = tmp / "reuse.sh"   # next to the repository, never inside it
+        script.write_text("\n".join(CG_REUSE_BLOCK).replace("<suite_head>", suite_head) + "\n",
+                          encoding="utf-8")
+        code, out, err = _cg_run(["bash", str(script)], tmp / "repo")
+    expected = _cg_fill(CG_LINES[index], {**values, "<suite_head>": suite_head, "<head>": head}) + "\n"
+    first_err = err.strip().partition("\n")[0].strip()
+    if code == -1 and not out:
+        # _cg_run's sentinel: the block's process timed out or could not start. An exception,
+        # which _selftest_reuse_block() reports as "<id>: exception <error>".
+        raise RuntimeError(first_err)
+    if code != 0:
+        return f"exit {code}, expected 0; stderr: {first_err}"
+    if out != expected:
+        return f"stdout {out!r}, expected {expected!r}"
+    if err:
+        return f"stderr {first_err!r}, expected empty"
+    return None
+
+
+def _cg_pre_one(case: CgPreCase) -> Optional[str]:
+    """Run the pre-flight block for one case inside its own TemporaryDirectory:
+    create <tmp>/.agentic-backlog/gate/, write <tmp>/.agentic-backlog/gate/T1-preflight.log
+    with the case's log bytes, write "\\n".join(CG_PREFLIGHT_BLOCK) with `<item>` replaced
+    by "T1" and `<preflight exit status>` by str(status), plus "\\n", to <tmp>/pre.sh and
+    run it as `bash <tmp>/pre.sh` with cwd = <tmp>. Return the first mismatch, or None.
+
+    Validates:  none — internal, case comes from _cg_pre_cases()
+    Fails with: RuntimeError (when the block's process times out or cannot start) and
+                OSError propagate; _selftest_preflight_block() reports them as
+                "<id>: exception <error>", an OSError as
+                "<id>: temporary directory unavailable: <error>"
+    Invariants: writes only inside its TemporaryDirectory, removed on return
+    """
+    case_id, status, log_bytes, index = case
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        gate_dir = tmp / ".agentic-backlog" / "gate"
+        gate_dir.mkdir(parents=True)
+        (gate_dir / "T1-preflight.log").write_bytes(log_bytes)
+        script = tmp / "pre.sh"
+        script.write_text("\n".join(CG_PREFLIGHT_BLOCK)
+                          .replace("<item>", "T1")
+                          .replace("<preflight exit status>", str(status)) + "\n",
+                          encoding="utf-8")
+        code, out, err = _cg_run(["bash", str(script)], tmp)
+    expected = _cg_fill(CG_LINES[index], {"<n>": str(status)}) + "\n"
+    first_err = err.strip().partition("\n")[0].strip()
+    if code == -1 and not out:
+        # _cg_run's sentinel: the block's process timed out or could not start. An exception,
+        # which _selftest_preflight_block() reports as "<id>: exception <error>".
+        raise RuntimeError(first_err)
+    if code != 0:
+        return f"exit {code}, expected 0; stderr: {first_err}"
+    if out != expected:
+        return f"stdout {out!r}, expected {expected!r}"
+    if err:
+        return f"stderr {first_err!r}, expected empty"
+    return None
+
+
+def _selftest_reuse_block() -> List[str]:
+    """Run every _cg_reuse_cases() row. Returns one failure text per failed row
+    ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none — internal, tools checked by the caller
+    Fails with: never raises — an OSError anywhere in a row (creating its temporary
+                directory, a write in it, its removal) becomes
+                'temporary directory unavailable: <error>'; any other exception becomes
+                'exception <error>'
+    Invariants: the working tree is unchanged; no file outlives the call
+    """
+    failures: List[str] = []
+    for case in _cg_reuse_cases():
+        try:
+            detail = _cg_reuse_one(case)
+        except OSError as error:   # the row's temporary directory: creation, a write in it, removal
+            detail = f"temporary directory unavailable: {error}"
+        except Exception as error:  # a self-test must never abort the lint
+            detail = f"exception {error}"
+        if detail:
+            failures.append(f"{case[0]}: {detail}")
+    return failures
+
+
+def _selftest_preflight_block() -> List[str]:
+    """Run every _cg_pre_cases() row. Returns one failure text per failed row
+    ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none — internal, tools checked by the caller
+    Fails with: never raises — an OSError anywhere in a row (creating its temporary
+                directory, a write in it, its removal) becomes
+                'temporary directory unavailable: <error>'; any other exception becomes
+                'exception <error>'
+    Invariants: the working tree is unchanged; no file outlives the call
+    """
+    failures: List[str] = []
+    for case in _cg_pre_cases():
+        try:
+            detail = _cg_pre_one(case)
+        except OSError as error:   # the row's temporary directory: creation, a write in it, removal
+            detail = f"temporary directory unavailable: {error}"
+        except Exception as error:  # a self-test must never abort the lint
+            detail = f"exception {error}"
+        if detail:
+            failures.append(f"{case[0]}: {detail}")
+    return failures
+
+
+def check_cheap_gate_contract(root: Path) -> None:
+    """Check 13 — cheap-gate contract: commands.preflight and commands.reuse_suite
+    are documented in the skill, the template and README; the skill carries both
+    check blocks verbatim, the seven fixed report lines and the rule anchors; both
+    blocks are executed in temporary directories (the reuse block on temporary git
+    repositories).
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed CG_PREFIX
+    Invariants: additive — reads files under root, writes only inside
+                TemporaryDirectory instances, appends to `problems` only, never
+                alters the behaviour of any other check
+    """
+    texts = {rel: _cg_read(root, rel) for rel in CG_KEY_FILES}
+    lines = {rel: text.splitlines() for rel, text in texts.items()}
+    skill, skill_lines = texts[CG_SKILL], lines[CG_SKILL]
+    skill_path = root / CG_SKILL
+
+    # 1. Key mentions.
+    for rel in CG_KEY_FILES:
+        for key in CG_KEYS:
+            if key not in texts[rel]:
+                report(root / rel, 1, CG_PREFIX + f"no mention of '{key}'", root)
+    # 2. Template lines.
+    for entry in CG_TEMPLATE_LINES:
+        if not any(line.rstrip() == entry.rstrip() for line in lines[CG_TEMPLATE]):
+            report(root / CG_TEMPLATE, 1, CG_PREFIX + f"template missing line '{entry}'", root)
+    # 3. Config rows: present in the skill and in README; in the skill, after CG_ROW_BEFORE.
+    before = next((n for n, line in enumerate(skill_lines, start=1)
+                   if line.startswith(CG_ROW_BEFORE)), None)
+    for rel in CG_ROW_FILES:
+        for prefix in CG_ROWS:
+            numbers = [n for n, line in enumerate(lines[rel], start=1) if line.startswith(prefix)]
+            if not numbers:
+                report(root / rel, 1, CG_PREFIX + f"missing config row '{prefix}'", root)
+            elif rel == CG_SKILL:
+                for number in numbers:
+                    if before is None or number <= before:
+                        report(skill_path, number,
+                               CG_PREFIX + f"config row out of place: must follow '{CG_ROW_BEFORE}'",
+                               root)
+    # 4. State row.
+    if not any(line.startswith(CG_STATE_ROW) for line in lines[CG_README]):
+        report(root / CG_README, 1, CG_PREFIX + f"README missing line starting '{CG_STATE_ROW}'", root)
+    # 5. Blocks.
+    for name, block in (("reuse", CG_REUSE_BLOCK), ("preflight", CG_PREFLIGHT_BLOCK)):
+        start, offset = _cg_block_at(skill_lines, block)
+        if start is None:
+            report(skill_path, 1, CG_PREFIX + f"missing block '{name}'", root)
+        elif offset is not None:
+            report(skill_path, start + offset,
+                   CG_PREFIX + f"block '{name}' differs at line {start + offset}", root)
+    # 6. Fixed strings, then 7. anchors.
+    for fixed in CG_LINES:
+        if fixed not in skill:
+            report(skill_path, 1, CG_PREFIX + f"missing fixed string '{fixed}'", root)
+    for anchor in CG_ANCHORS:
+        if anchor not in skill:
+            report(skill_path, 1, CG_PREFIX + f"missing anchor '{anchor}'", root)
+    # 8. Self-tests: each failed row is one problem on this file.
+    lint_path = root / CG_LINT
+    missing = [tool for tool in ("bash", "git") if shutil.which(tool) is None]
+    for tool in missing:
+        report(lint_path, 1, CG_PREFIX + f"self-test: {tool} not found", root)
+    if not missing:
+        for failure in _selftest_reuse_block():
+            report(lint_path, 1, CG_PREFIX + f"reuse self-test {failure}", root)
+        for failure in _selftest_preflight_block():
+            report(lint_path, 1, CG_PREFIX + f"preflight self-test {failure}", root)
 
 
 BA_PREFIX = "backlog-archive contract: "
@@ -2458,6 +2975,7 @@ def main() -> int:
     check_remote_mode_contract(root)
     check_endpoint_keys_contract(root)
     check_gate_output_contract(root)
+    check_cheap_gate_contract(root)
     check_backlog_archive_contract(root)
     for p in problems:
         print(p)

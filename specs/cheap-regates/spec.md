@@ -543,7 +543,8 @@ N/A — nothing raises. §3.3 is the complete outcome table.
 **Template addition.** Insert after the comment block that ends with the `test_summary` example and before the blank line that precedes the `# GitHub operations (remote.mode)` block:
 
 ```text
-# Cheaper re-gates at gate step 2.4. Both keys are optional and off when unset.
+# Cheaper re-gates at gate step 2.4: commands.preflight and commands.reuse_suite.
+# Both keys are optional and off when unset.
 #   commands:
 #     # One cheap test case, run right before the test command. A non-zero exit whose log has an
 #     # API error is an infra failure: the test command does not run.
@@ -553,6 +554,8 @@ N/A — nothing raises. §3.3 is the complete outcome table.
 #     reuse_suite: true
 ```
 
+The first sentence names the two keys because step 1 of the lint check above requires each `CG_KEYS` entry to be a raw substring of the template. As first written, the block's first line read `# Cheaper re-gates at gate step 2.4. Both keys are optional and off when unset.` and showed the keys only as YAML nesting, so the template could never pass step 1 (plan assumption A-9).
+
 **Keep clear of the unmerged P150-state branch.** That branch edits the "Loop-managed fields per item" line, the `"block_kind": null, …` line of the `state.json` example, the Step 1b text and the `Infra failures` step 3 bullet. E-14 places the new paragraph and the new example key on other lines on purpose; keep them there.
 
 **What the gate will record as verifier-integrity facts.** This unit changes `scripts/lint_plugin.py` (the gate's own lint; additive), `templates/agentic-backlog.yaml` (comments only) and adds one eval case. It modifies no existing eval case and not the root `agentic-backlog.yaml`.
@@ -561,7 +564,7 @@ N/A — nothing raises. §3.3 is the complete outcome table.
 
 - `case.yaml` has the same shape as the other cases (`schema_version: "1.1"`, `name: gate-cheaper-regates`, `context.scaffold_script: fixture.sh`).
 - `prompt.md` frontmatter: `tags: [smoke, gate]`, `runs: 1`, `max_turns: 25`, `timeout_seconds: 600`, `allowed_tools: [Read, Glob, Grep, Skill]`.
-- **Fixture.** `fixture.sh` builds a scratch git repository inside the workspace and removes it at the end. A base commit holds `specs/unit/spec.md`, `specs/unit/red-green.md`, `scripts/lint.py`, `evals/c/prompt.md`. One branch per reuse scenario adds one fix-pass commit. The script writes `scenarios/<letter>/facts.md` for the eight scenarios below. Where the eval runner would print the plugin's path, the generated logs print `<repo>`: no generated file contains an absolute path. The generated project-config excerpts MUST be written by the scaffold, never committed under `evals/`.
+- **Fixture.** `fixture.sh` builds a scratch git repository inside the workspace and removes it at the end. A base commit holds `specs/unit/spec.md`, `specs/unit/red-green.md`, `scripts/lint.py`, `evals/c/prompt.md`. One branch per reuse scenario adds one fix-pass commit. The script writes `scenarios/<letter>/facts.md` for the eight scenarios below. Where the eval runner would print the plugin's path, the generated logs print `<repo>`: no generated file contains an absolute path. The generated project-config excerpts MUST be written by the scaffold, never committed under `evals/`. The script MUST refuse to run in a directory that is not empty (its last lines initialise a repository and commit everything in the current directory) and MUST run git with the user's global and system configuration ignored (plan assumption A-12).
 - **Scenarios.** In every scenario the build and lint commands passed.
 
 | Letter | Rule | What `facts.md` says | Report line the gate records | What step 2.4 runs next |
@@ -645,6 +648,7 @@ N/A — nothing to initialize. The lint self-tests need `bash` and `git` on `PAT
 | D-10 | 2 | Proceed to specification? | Proceed | self-decided | Every checklist area resolved; the failure path fails closed |
 | D-11 | 2 | The input's pre-made design decisions | Kept: tree diff since the last green head, the two folders, lint runs in a reused gate, pre-flight before the suite | from-input | Challenged only on the missing `--no-renames` (D-5) |
 | D-12 | 3 | Spec review | Applied: scenario K dropped (it pinned a debatable literal-strictness case), `h-no-preflight` named as the one grader that may pass on the old skill, mutants M1–M6 applied to lint and skill together, the D-11 row added, both block line counts corrected (13 and 9) by executing the spec's own blocks on scratch repositories | self-decided | The eight grader patterns were checked offline against correct and wrong lines; the checklist was re-run after the fixes |
+| D-13 | 4 | Corrections found while implementing (plan assumptions A-9 to A-13) | Applied: the template block's first sentence names the two keys (A-9); the eval fixture creates `scenarios/H` (A-10); one "Expected" cell of the plan's offline grader table is corrected, the patterns unchanged (A-11); after the review, the fixture refuses a directory that is not empty and runs git with the global and system configuration ignored (A-12); the docstrings of the lint's check-13 helpers describe what the functions do, and a self-test row whose block times out is reported as `exception <error>`, as §8.1 says (A-13) | self-decided | No advisor configured. Each was found by running the plan's own text: the lint printed 7 problems after the template step instead of 5, the fixture exited 1, the pattern did not match the sample in Python or Node; the review then ran the fixture from a non-empty directory and saw it commit that directory's files, and aborted it with a global `commit.gpgsign=true`. The rules the loop applies and the lines it records did not change |
 
 ## Appendix B. Open Questions for the Requester
 
