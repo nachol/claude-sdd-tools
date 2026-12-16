@@ -46,6 +46,7 @@ If no outcome is eligible, finish with status `COMPLETE` and `Outcomes delivered
 7. **Red-phase anomalies.** Unexpected passes or tests that cannot be made to fail for the right reason are escalated (Escalation Brief): strengthen the test, adjust the card (deviation), or mark the criterion as already satisfied with evidence.
 8. **Gate 2 (backlog changes).** Write one **Backlog Change Brief** with every proposed change and its rationale from the learnings, consult, and apply only the changes that survive review. Changes to the runway or the north-star are never applied here; list them in the Result field `Map refine recommended` (not under Known issues — a refine recommendation does not affect the outcome status). The same applies when, after Close, no `pending` outcome is eligible.
 9. **Final summary.** Replace the human-facing summary and commit reminder with the [Result](#result) block. The suggested commit message is still produced, inside the Result.
+10. **Scoped verification.** The delivery never runs the full test suite: it runs the lint plus the tests that are new or changed in the unit, and the loop's quality gate runs the only full suite. Wherever `/odd-deliver` runs the full test suite (Green step 2, Scoped Review step 2, Close step 1), run the acceptance tests plus the scoped verification of `${CLAUDE_PLUGIN_ROOT}/skills/agentic-implement/SKILL.md` (section "Scoped verification"), with the Startup baseline sha as its baseline. Launch test-agent at Green in **Scoped verification mode** with that baseline; it still makes the acceptance tests pass. The Delivery Record's `**Tests:**` line names the scoped command. A card Done-when that asks for the full test suite is verified with the scoped verification and reported as `deferred to gate`.
 
 ## Inline roles
 
@@ -79,12 +80,12 @@ If test-agent, review-agent or docs-agent reports an issue it cannot resolve: co
 
 ### Circular Fixes
 
-After **2 iterations** of fix → review → test without converging, consult with the full history, apply the resolution once. If it still does not converge, revert the files touched by this loop to the last state where the full suite and the acceptance tests passed, record the unresolved finding as a known issue (open finding), and continue. The outcome ends `PARTIAL`.
+After **2 iterations** of fix → review → test without converging, consult with the full history, apply the resolution once. If it still does not converge, revert the files touched by this loop to the last state where the scoped verification and the acceptance tests passed, record the unresolved finding as a known issue (open finding), and continue. The outcome ends `PARTIAL`.
 
 ### Outcome status
 
 Each delivered outcome gets one of:
-- `COMPLETE` — Close done, acceptance and full suite green, 0 open findings, no deviations, no self-decided decisions.
+- `COMPLETE` — Close done, acceptance and scoped verification green, 0 open findings, no deviations, no self-decided decisions.
 - `COMPLETE_WITH_DEVIATIONS` — Close done, all green, 0 open findings, but at least one deviation or `self-decided` decision.
 - `PARTIAL` — steps skipped, open findings, or known issues; acceptance may not be fully green. The map status stays `in-progress` and the Delivery Record states what is missing.
 - `BLOCKED` — aborted before Close. Map status is `pending` (if nothing usable was produced and changes were reverted) or `in-progress` (otherwise), stated explicitly.
@@ -107,7 +108,7 @@ End your final response with this block. **Every field is mandatory** — write 
 - **Outcomes remaining:** <O-id — status in map (pending|in-progress) — eligible: yes|no (unmet deps), one per outcome, or "none">
 - **Acceptance green:** yes | no — command: `<exact command>` — <passed>/<total> acceptance tests (<failing test names, or "none">)
 - **Red phase verified:** yes | no — <per outcome: <n> criteria failed for the right reason before implementation>
-- **Tests:** <added> added, <updated> updated — full suite command: `<exact command>` — <passed> passed, <failed> failed, <skipped> skipped
+- **Tests:** <added> added, <updated> updated — scoped command: `<exact command, or none>` — <passed> passed, <failed> failed, <skipped> skipped — lint: `<exact command>` — exit <n> | none
 - **Review findings:** <found> found, <fixed> fixed, <open> open — <one line per open finding: severity, file:line, summary, or "none">
 - **Docs updated:** <files, or "none">
 - **Deviations from card:** <one line each: O-id — what changed — why, or "none">

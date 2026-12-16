@@ -247,6 +247,56 @@ links:
 1. Lint checks the new skill's frontmatter and that agentic-backlog still never writes the backlog file.
 2. A smoke eval with a fixture backlog and state: the skill proposes exactly the done items for archiving (regex grader).
 
+## Cheaper quality gate
+
+```yaml
+id: P150-cheap-gate
+title: Cheaper quality gate
+links:
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Make the loop's quality gate cheaper. Run this before P150-scan and P150-version. Three changes:
+1. **Reuse the last passing suite after a documentation-only fix pass.** When the fix pass changed only `specs/` or `odd/`, gate step 2 runs lint and keeps the previous passing suite run instead of paying for it again. Any change under `skills/`, `agents/`, `evals/`, `scripts/`, `templates/` or `references/` still runs the full suite. The gate report names the commit whose result was reused.
+2. **Stop early on an API error.** Before the full suite, the gate runs the cheapest smoke case once. If that run ends on an API error, the gate reports an `infra` failure and runs nothing else.
+3. **One full suite per unit.** The delivery skills run lint plus the new and changed cases only; the gate keeps the only full run.
+
+**Why.** Each full suite costs about US$5. On P150-state, three fix passes in a row changed only spec and evidence text, and each one re-ran all 19 cases. A suite that fails on a rate limit takes 29 minutes, and the loop tries it three times.
+
+**Success criteria.**
+1. A fix pass that changes only `specs/` or `odd/` ends with a gate report that names the reused commit, and no suite ran in that gate.
+2. A fix pass that changes any file under the listed code paths still runs the full suite.
+3. When the pre-flight case ends on an API error, the gate stops with an `infra` failure before any other case runs.
+4. Lint passes and pins the rule: the path list, the pre-flight step and the report line.
+5. The README explains when a suite result is reused.
+
+## Proportionate gate for text repositories
+
+```yaml
+id: P150-text-gate
+title: Proportionate gate for text repositories
+links:
+  - skills/agentic-backlog/SKILL.md
+  - agents/quality-gate-agent.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Make the loop's quality gate proportionate for repositories that are mostly text: skills, agents, references and documents, plus a few scripts. Run this before P150-version. Two changes:
+1. **Artifact notes are not failures.** In gate step 3, a finding that is only a mismatch inside a governing artifact (spec, plan, card, map or evidence file) is a note, not a FAIL. Examples: a count of cases or graders, a step number, a file list. The gate lists these notes in the PR under **Needs human attention**. A finding still FAILs when shipped text or code (a skill, an agent, a script, a template, an eval case) contradicts the spec, when a declared behaviour has no test or written acceptance, or when the verifier is weakened.
+2. **A text profile for gate step 2.** A project can set a profile for text repositories in its config. Under that profile, a unit that changes only markdown runs the lint plus the eval cases that cover the changed files. The mapping from case to file is declared in the case, not guessed. A unit that changes a script, the lint, an eval fixture or grader, or the project config runs the full suite.
+
+**Why.** On this repository the gate runs 20 to 23 real-model eval cases per attempt, and every unit pays it again after each fix pass. P150-cheap-gate-2 was blocked after three step-3 reviews. Each review rejected it for spec and plan bookkeeping: counts of cases and graders, a plan step number, a file list. None of those findings was a defect in the shipped skills. P150-cheap-gate-1 was blocked on timeouts of cases that its change does not touch.
+
+**Success criteria.**
+1. A step-3 review whose only findings are mismatches inside governing artifacts ends PASS. The PR body lists each finding under **Needs human attention**.
+2. A review that finds shipped text or code contradicting the spec, a declared behaviour with no test or written acceptance, or a weakened verifier still ends FAIL.
+3. With the text profile on, a unit that changes only markdown runs the lint plus exactly the eval cases declared to cover its changed files. A unit that changes a script, the lint, an eval fixture or grader, or the project config runs the full suite.
+4. Lint pins both rules and the case-to-file declaration, and the README documents the profile and how a case declares what it covers.
+5. Eval cases show both sides of each rule. For change 1, a review with only artifact mismatches is a PASS with notes, and a review with a contradicting skill is a FAIL. For change 2, a markdown-only change runs the subset, and a script change runs the full suite.
+
 ## Release 1.5.0
 
 ```yaml
@@ -261,3 +311,57 @@ links:
 
 **Success criteria.**
 1. `plugin.json` version is `1.5.0`; lint passes.
+
+## Leaner loop context
+
+```yaml
+id: P160-context-diet
+title: Leaner loop context
+status: hold
+links:
+  - skills/agentic-backlog/SKILL.md
+  - references/defensive-programming.md
+  - CLAUDE.md
+  - README.md
+```
+
+**Change.** Make the loop and its agents load less text and follow it better. The item is on hold until 1.5.0 ships. Three changes:
+1. **Split the loop skill.** Keep a short core in `skills/agentic-backlog/SKILL.md`: the arguments, the tick algorithm and the Result block. Move what a tick reads only sometimes into `references/` files that it loads when needed: tick-start reconciliation when something is in flight, the GitHub source, and the REST fallbacks.
+2. **Short checklists for the agents.** The long references get a one-page version that the agents load by default. The long version is read only when a step needs it.
+3. **One sentence instead of the lint bullet.** `CLAUDE.md` keeps the lint command and one sentence. The list of lint contracts moves to a reference file.
+
+**Why.** Claude Code's memory documentation says that a longer instruction file costs more context and is followed less, and advises loading a rule only when it applies. The loop skill is loaded whole by every tick and by every eval case that uses it. P150-scan is blocked because the model skipped a rule written in that skill: the case passed 2 of 10 runs. The lint bullet lists every contract in one sentence and conflicted in PR #14 and PR #15.
+
+**Success criteria.**
+1. The core skill file is at most half its 1.5.0 size, and lint fails when it grows past that ceiling.
+2. Each moved section has a lint check that pins when the loop must read its new file.
+3. Every existing eval case still passes, and none is weakened.
+4. The lint bullet in `CLAUDE.md` is one sentence that points to the reference file, and lint checks that the reference file lists every numbered check.
+5. The README maps each moved section to its new file.
+
+## Hook-enforced loop rules
+
+```yaml
+id: P160-hooks
+title: Hook-enforced loop rules
+status: hold
+links:
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Enforce the loop's "never" rules with a `PreToolUse` hook instead of prose alone. The item is on hold until 1.5.0 ships. The plugin ships the hook: one `hooks/hooks.json` and one short script. The script reads the command, prints one line with the rule it applied, and rejects a tool call that would:
+1. force-push, rewrite pushed history, or push to the default branch;
+2. commit or push a change that contains an absolute path under a user's home directory;
+3. commit while `scripts/__pycache__` is staged;
+4. write the human-authored backlog file or the loop's project config while a tick is running.
+
+**Why.** Claude Code's documentation says that instruction files are context, not enforcement, and that a guarantee needs a hook. Today these rules are prose in the loop skill, and the loop operator checks them by hand before every commit. A local path reached a pushed commit on `agent/P150-state` and had to be removed in a later commit.
+
+**Success criteria.**
+1. The hook script has a self-test with one rejected and one allowed command per rule, and lint runs that self-test.
+2. With the hook active, each of the four actions is rejected before anything runs. The tick's own actions still work: create and rename the unit branch, commit, push it, and merge with `--auto-merge`.
+3. A commit whose diff contains a home-directory path is rejected, also when the path is in an evidence file.
+4. The README says what the hook rejects and how to turn it off.
+5. The loop skill names the hook next to each rule it enforces, and lint pins that.

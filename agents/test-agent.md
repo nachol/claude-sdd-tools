@@ -86,6 +86,16 @@ Used by the ODD skills (`odd-deliver`, `agentic-odd-deliver`) before implementat
 6. **The "continue until 100% test pass rate" rule does NOT apply in this mode.** Do not try to make these tests pass. All other Universal Quality Constraints (no simplified tests, mock minimization) still apply.
 7. **Report**: a table `Criterion | Test (path › name) | Result | Failure reason | Right reason? (yes/no)`, the list of stubs added, and the exact command used to run the acceptance tests. Make clear which tests are unexpected passes.
 
+### Scoped verification mode:
+
+Used by the agentic delivery skills (`agentic-implement`, `agentic-odd-deliver`), whose loop runs the full suite once in its quality gate. This mode applies **only when the invoker explicitly requests "Scoped verification mode"**; otherwise the normal workflows above apply.
+
+1. **Input**: the code to test and the baseline commit.
+2. **Write and fix tests** with the normal workflows above and every Universal Quality Constraint.
+3. **Run only** the project's lint (static-analysis) command and the tests that are new or changed since the baseline (`git diff --name-only <baseline>` plus untracked test files), with the test runner restricted to those files or cases. Where the Test Fixing Process says "Run test suite", run these tests.
+4. Never run the full test suite in this mode.
+5. **Report**: the exact scoped test command with its passed, failed and skipped counts, and the exact lint command with its exit status (`none` for a command the project does not have).
+
 ## Implementation Standards:
 
 **Coverage Requirements:**
