@@ -962,13 +962,27 @@ Each agentic skill ends its response with a **Result block** that the invoking a
 |-------|--------------|----------|------------|
 | `agentic-spec-input-check` | `## Agentic Spec Input Check Result` | `OK \| ERROR` | Overall readiness, scores, critical items, recommended next action |
 | `agentic-spec` | `## Agentic Spec Result` | `COMPLETE \| COMPLETE_WITH_ASSUMPTIONS \| BLOCKED` | Spec and plan paths, decisions, open questions, implementation status |
-| `agentic-implement` | `## Agentic Implement Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | `Execution` (`delegated \| inline`), steps, tests (`all passing`), review findings, delivery checklist, deviations, files changed |
+| `agentic-implement` | `## Agentic Implement Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | `Execution` (`delegated \| inline`), steps, tests (`all passing`, `scoped command:` and `lint:` with counts), review findings, delivery checklist, deviations, files changed |
 | `agentic-odd-map` | `## Agentic ODD Map Result` | `COMPLETE \| COMPLETE_WITH_ASSUMPTIONS \| BLOCKED` | Mode (new/refine), map path, outcome counts and next eligible outcome, decisions, open questions, chained delivery status |
-| `agentic-odd-deliver` | `## Agentic ODD Deliver Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | Every field mandatory and evidence-bearing: `Execution` (`delegated \| inline`), outcomes delivered/remaining, acceptance green (with command and counts), red phase verified, tests, review findings, deviations, backlog changes, escalations, known issues, `Map refine recommended`, files changed, suggested commit message |
+| `agentic-odd-deliver` | `## Agentic ODD Deliver Result` | `COMPLETE \| COMPLETE_WITH_DEVIATIONS \| PARTIAL \| BLOCKED` | Every field mandatory and evidence-bearing: `Execution` (`delegated \| inline`), outcomes delivered/remaining, acceptance green (with command and counts), red phase verified, tests (`scoped command:` and `lint:` with counts), review findings, deviations, backlog changes, escalations, known issues, `Map refine recommended`, files changed, suggested commit message |
 | `agentic-backlog` | `## Agentic Backlog Tick Result` | `UNIT_DONE \| WAITING_EXTERNAL \| WAITING_BACKGROUND \| IDLE \| STOPPED \| ERROR` | See [agentic-backlog](#agentic-backlog) |
 | `workflow-status` | `## Workflow Status Result` | `OK \| PARTIAL \| ERROR` | Counts per area, loop health, PRs/CI, needs-human-attention list, inconsistencies, next action |
 
 `agentic-backlog` has no interactive counterpart: it orchestrates the agentic skills above (see [Backlog Loop](#backlog-loop)).
+
+### Who runs what
+
+Each unit the backlog loop delivers runs the full test suite only in the quality gate, once per gate run.
+
+| Who | Runs | When |
+|-----|------|------|
+| `agentic-implement`, `agentic-odd-deliver` (and test-agent in its Scoped verification mode) | The lint plus the tests that are new or changed in the unit, never the full suite. `Tests:` reports `scoped command:` with its counts and `lint:` with its exit status. | After each step (SDD), at Green, after review fixes and at Close (ODD), and at Completion |
+| `agentic-backlog` quality gate, step 2.4 | Build, lint and the full suite, once per gate run | Before any push or PR, and again after each fix pass |
+| `quality-gate-agent` | Nothing: it reads the diff and the tests | Gate step 3 |
+| `implement`, `odd-deliver` (interactive) | The full suite, as before | During delivery |
+| You, when you run an agentic delivery skill outside the loop | The full suite | Before you commit |
+
+A plan or card item that asks for the full suite is reported as `deferred to gate` by the agentic delivery skills.
 
 ### Requirements
 

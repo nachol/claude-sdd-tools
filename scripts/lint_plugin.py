@@ -31,6 +31,9 @@ Checks, with the standard library only:
       the template and README; the skill carries both check blocks verbatim, the seven fixed report
       lines and the rule anchors; both blocks are executed in temporary directories (the reuse
       block on temporary git repositories).
+  14. Scoped-verification contract: both agentic delivery skills carry the scoped-verification
+      sentence and the scoped Tests line and never the full-suite wording; test-agent has the
+      Scoped verification mode; the gate and README carry who runs the full suite.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -441,6 +444,184 @@ def check_docs_sweep_contract(root: Path) -> None:
             report(path, first_docs_agent or 1,
                    DOCS_SWEEP_PREFIX + "no line names docs-agent, the governing artifact, "
                    "references/contract-sweep.md and code-side", root)
+
+
+# --- Scoped-verification contract (spec: specs/one-suite-per-unit/spec.md) ---
+
+SV_PREFIX = "scoped-verification contract: "
+SV_SENTENCE = (
+    "The delivery never runs the full test suite: it runs the lint plus the tests "
+    "that are new or changed in the unit, and the loop's quality gate runs the only full suite."
+)
+# Delivery skill path -> (Result heading, normalized expected Tests line).
+SV_TESTS_LINES: Dict[str, Tuple[str, str]] = {
+    "skills/agentic-implement/SKILL.md": (
+        "Agentic Implement Result",
+        "- Tests: <created/updated count>, all passing: yes | no — scoped command: "
+        "<exact command, or none> — <passed> passed, <failed> failed, <skipped> skipped "
+        "— lint: <exact command> — exit <n> | none",
+    ),
+    "skills/agentic-odd-deliver/SKILL.md": (
+        "Agentic ODD Deliver Result",
+        "- Tests: <added> added, <updated> updated — scoped command: "
+        "<exact command, or none> — <passed> passed, <failed> failed, <skipped> skipped "
+        "— lint: <exact command> — exit <n> | none",
+    ),
+}
+SV_RETIRED = "full suite command"                      # compared lower-case, raw text
+SV_DEFERRED = "deferred to gate"
+SV_IMPLEMENT_HEADING = "## Scoped verification"
+SV_ODD_PINS = ["Scoped verification mode", "skills/agentic-implement/SKILL.md"]
+SV_TEST_AGENT = "agents/test-agent.md"
+SV_TEST_AGENT_HEADING = "### Scoped verification mode:"
+SV_TEST_AGENT_PIN = "Never run the full test suite in this mode."
+SV_BACKLOG = "skills/agentic-backlog/SKILL.md"
+SV_BACKLOG_PINS = [
+    "This is the unit's only full-suite run",
+    "the lint: segment of Tests: reports exit <n> with n ≠ 0",
+]
+SV_README_HEADING = "### Who runs what"
+SV_README_TOKENS = [
+    "agentic-implement", "agentic-odd-deliver", "quality-gate-agent",
+    "full suite", "outside the loop",
+]
+
+
+def _sv_read(root: Path, rel: str) -> Optional[str]:
+    """Read root/rel for the scoped-verification contract; report and return
+    None when the file is missing or unreadable.
+
+    Validates:  none — internal, rel comes from the SV_* constants
+    Fails with: never raises; a missing file becomes one report(...) line
+                '<rel>:1: scoped-verification contract: file does not exist';
+                an unreadable file becomes one 'cannot read file (<error>)' line
+    Invariants: appends to `problems` only
+    """
+    path = root / rel
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        report(path, 1, SV_PREFIX + "file does not exist", root)
+    except (OSError, UnicodeDecodeError) as error:
+        report(path, 1, SV_PREFIX + f"cannot read file ({type(error).__name__})", root)
+    return None
+
+
+def _sv_section(text: str, heading: str) -> Optional[Tuple[int, str]]:
+    """Return (1-based line of `heading`, raw text up to the next heading of
+    level 1, 2 or 3 outside fences) for the first line whose stripped value
+    equals `heading` outside fenced blocks; None when absent.
+
+    Validates:  none — internal, inputs from check_scoped_verification_contract
+    Fails with: never fails
+    Invariants: pure
+    """
+    start = 0
+    body: List[str] = []
+    in_fence = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        fence = bool(FENCE.match(line))
+        if start:
+            m = HEADING.match(line)
+            if not in_fence and not fence and m and len(m.group(1)) <= 3:
+                break
+            body.append(line)
+        elif not in_fence and not fence and line.strip() == heading:
+            start = n
+        if fence:
+            in_fence = not in_fence
+    return (start, "\n".join(body)) if start else None
+
+
+def _sv_tests_line(root: Path, rel: str, text: str, heading: str, expected: str) -> None:
+    """P-1/P-2: inside the fenced Result block, the first line after
+    '## <heading>' whose normalized form starts with '- Tests:' equals
+    `expected`. The heading sits inside the fence, so this is a plain line
+    scan (as in _check_delivery_skill), not _section.
+
+    Validates:  none — internal, inputs from check_scoped_verification_contract
+    Fails with: never raises; one report(...) line per violation
+    Invariants: appends to `problems` only
+    """
+    path = root / rel
+    lines = text.split("\n")
+    at = next((i for i, ln in enumerate(lines) if ln.strip() == f"## {heading}"), None)
+    if at is None:
+        report(path, 1, SV_PREFIX + f"Result block '## {heading}' not found", root)
+        return
+    for i in range(at + 1, len(lines)):
+        if FENCE.match(lines[i]):
+            break
+        norm = normalize(lines[i])
+        if norm.startswith("- Tests:"):
+            if norm != expected:
+                report(path, i + 1, SV_PREFIX + "Result 'Tests:' line differs from the scoped template", root)
+            return
+    report(path, at + 1, SV_PREFIX + "Result block has no '- **Tests:**' line", root)
+
+
+def check_scoped_verification_contract(root: Path) -> None:
+    """Check 14 — scoped-verification contract: both agentic delivery skills carry
+    SV_SENTENCE, the scoped Tests line in their Result block, SV_DEFERRED and never
+    SV_RETIRED; agentic-implement has '## Scoped verification'; agentic-odd-deliver
+    names the mode and the agentic-implement section; test-agent has the mode heading
+    and pin; the backlog gate carries both pins; README has 'Who runs what' with tokens.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; a missing file or each violation becomes one
+                report(...) line prefixed SV_PREFIX
+    Invariants: reads only the files named in the SV_* constants; appends to
+                `problems` only; never alters other checks
+    """
+    for rel, (heading, expected) in SV_TESTS_LINES.items():
+        text = _sv_read(root, rel)
+        if text is None:
+            continue
+        path = root / rel
+        flat = normalize(text)
+        _sv_tests_line(root, rel, text, heading, expected)                      # P-1, P-2
+        for n, line in enumerate(text.split("\n"), start=1):                    # P-3
+            if SV_RETIRED in line.lower():
+                report(path, n, SV_PREFIX + f"names the retired '{SV_RETIRED}'", root)
+                break
+        if SV_SENTENCE not in flat:                                             # P-4
+            report(path, 1, SV_PREFIX + "missing the scoped-verification sentence", root)
+        if SV_DEFERRED not in flat:                                             # P-5
+            report(path, 1, SV_PREFIX + f"missing '{SV_DEFERRED}'", root)
+        if rel == "skills/agentic-implement/SKILL.md":
+            if _section(text, SV_IMPLEMENT_HEADING) is None:                    # P-6
+                report(path, 1, SV_PREFIX + f"no '{SV_IMPLEMENT_HEADING}' section", root)
+        else:
+            for pin in SV_ODD_PINS:                                             # P-6b
+                if pin not in flat:
+                    report(path, 1, SV_PREFIX + f"missing '{pin}'", root)
+
+    text = _sv_read(root, SV_TEST_AGENT)                                        # P-7
+    if text is not None:
+        path = root / SV_TEST_AGENT
+        if _section(text, SV_TEST_AGENT_HEADING) is None:
+            report(path, 1, SV_PREFIX + f"no '{SV_TEST_AGENT_HEADING}' section", root)
+        if SV_TEST_AGENT_PIN not in normalize(text):
+            report(path, 1, SV_PREFIX + f"missing '{SV_TEST_AGENT_PIN}'", root)
+
+    text = _sv_read(root, SV_BACKLOG)                                           # P-8
+    if text is not None:
+        flat = normalize(text)
+        for pin in SV_BACKLOG_PINS:
+            if pin not in flat:
+                report(root / SV_BACKLOG, 1, SV_PREFIX + f"missing pinned text '{pin}'", root)
+
+    text = _sv_read(root, "README.md")                                          # P-9
+    if text is not None:
+        path = root / "README.md"
+        section = _sv_section(text, SV_README_HEADING)
+        if section is None:
+            report(path, 1, SV_PREFIX + f"no '{SV_README_HEADING}' section", root)
+        else:
+            flat = normalize(section[1])
+            for token in SV_README_TOKENS:
+                if token not in flat:
+                    report(path, section[0], SV_PREFIX + f"'Who runs what' does not mention '{token}'", root)
 
 
 # --- Event-log contract (spec: specs/structured-event-log/spec.md) ---
@@ -3256,6 +3437,7 @@ def main() -> int:
     check_result_contract(root)
     check_inline_contract(root)
     check_docs_sweep_contract(root)
+    check_scoped_verification_contract(root)
     check_event_log_contract(root)
     check_test_summary_contract(root)
     check_plugin_version_contract(root)

@@ -464,7 +464,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
 
 1. **Result block validation.** Parse the delivery Result block stored in the item's report: `## Agentic Implement Result` (SDD) or `## Agentic ODD Deliver Result` (ODD). Fail when any of these holds:
    - `Status` is `BLOCKED` or `PARTIAL`;
-   - tests are not all passing. SDD: `Tests: … all passing: no`. ODD: `Tests: … <failed> failed` with failed > 0, `Acceptance green: no`, or `Red phase verified: no`;
+   - tests are not all passing. SDD: `Tests: … all passing: no`. ODD: `Tests: … <failed> failed` with failed > 0, `Acceptance green: no`, or `Red phase verified: no`. Both: the `lint:` segment of `Tests:` reports `exit <n>` with n ≠ 0 (a `Tests:` field without a `lint:` segment, as written by 1.4.x and earlier, does not fail on this);
    - open review findings > 0;
    - `Status` is `COMPLETE*` but evidence is missing: no test count, or no files changed.
 
@@ -473,7 +473,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
    **`Execution` field** (`delegated | inline`): absent means `delegated` — Result blocks written by 1.4.0 and earlier have no such field. `inline` never fails step 1. When it is `inline`, add this line to the PR body under **Needs human attention**: "Delivered with inline roles (the delivery session could not launch agents); quality gate ran delegated." Any other value is treated as `inline` for this note.
 
    **After a fix pass**, the original Result's `Status` is no longer authoritative. Ignore it and re-derive step 1 from the fresh step 2 run plus the fix agents' reports. Fail only if a fix agent reports an unresolved blocker or open findings.
-2. **Up-to-date, fresh build + lint + full test suite.** Do not trust the delivery skill's report.
+2. **Up-to-date, fresh build + lint + full test suite.** Do not trust the delivery skill's report. This is the unit's only full-suite run: the delivery skills run the lint plus the tests that are new or changed in the unit (`scoped command:` in `Tests:`).
    1. **Catch up with the default branch.** If a remote exists, `git fetch`. If `git merge-base --is-ancestor origin/<default> HEAD` is false, run `git merge --no-edit origin/<default>`. This is a merge, never a rebase. The gate therefore always judges the code as it will land, even if another PR merged in the meantime.
       - **On conflicts, leave the merge in progress**: do not abort. Record the conflicting paths (`git diff --name-only --diff-filter=U`) and run a **conflict fix pass** — it stays inside stage `gate-build` in `inflight`, and counts as a `code-test` failure ([Failure handling](#failure-handling) step 1):
         1. Launch `implement-agent` with the conflicting paths, both sides' intent (the unit's governing artifacts, and the default-branch commits that touched those paths), and the instruction to resolve the conflict markers only, without other changes, and not to commit.
