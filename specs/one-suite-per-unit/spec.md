@@ -171,6 +171,7 @@ The delivery never runs the full test suite: it runs the lint plus the tests tha
 - **Scoped command.** The project's test command restricted to those tests. When there are none, the scoped command is `none` and its counts are `0 passed, 0 failed, 0 skipped`.
 - **Lint.** The project's static-analysis or lint command, detected as `implement-agent` step 4 detects it; `none` when the project has none.
 - **Plan items that ask for the full suite.** A Done-when or Delivery Checklist item that asks for the full test suite is verified with the scoped verification instead and reported as `deferred to gate`: never as passed, never as failed.
+- **Every test-agent launch.** Every launch of test-agent in the delivery (per step or at Green, for review fixes, and for Agent Failure re-runs) requests Scoped verification mode with this baseline.
 - **Outside the loop.** When no loop quality gate follows (a human or another agent invoked this skill directly), the invoker runs the full suite; this skill still does not.
 ```
 
@@ -343,7 +344,7 @@ Module docstring: add after entry 12, keeping its indentation style:
 ```markdown
 ### Who runs what
 
-Each unit the backlog loop delivers runs the full test suite once, in the quality gate.
+Each unit the backlog loop delivers runs the full test suite only in the quality gate, once per gate run.
 
 | Who | Runs | When |
 |-----|------|------|
@@ -627,6 +628,7 @@ N/A — standard library only. Evals: `claude plugin eval . --case <case> --abla
 | D-12 | 1 | Gate step 2.4 | Unchanged | from-input | "the loop's gate keeps the only full run" |
 | D-13 | 2 | Proceed to specification | Yes | self-decided | Phase 2 gate self-audit passed |
 | D-14 | 3 | Spec review | Checklist passed | self-decided | Least confident: regex grader output format (§2.3 row 4) |
+| D-15 | 3 | Quality-gate fix pass: C-6 and C-38 | §3.4.1(a) gains the bullet `Every test-agent launch.`; §3.4.6 reads `runs the full test suite only in the quality gate, once per gate run.` | quality-gate fix pass (2026-12-16) | C-6: the delivered `agentic-implement` section has this bullet, and it is the only text that puts the test-agent launches for review fixes and Agent Failure re-runs (and ODD's, through Difference item 10) in scoped mode. C-38: the gate runs again after each fix pass, so `once` was inexact; the README wording matches SC-1 |
 
 ## Appendix B. Open Questions for the Requester
 

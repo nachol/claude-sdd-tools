@@ -99,3 +99,24 @@ Red (Phase 1): 2026-12-16T01-43-51-979Z — all three FAIL. Red → green: SC-5 
 Lint: 0 problem(s). Mutations: 19/19 OK again. implement-scoped-verification re-run: 2026-12-16T01-58-42-014Z — all three PASS.
 
 odd re-run after E-1: 2026-12-16T02-03-47-320Z all PASS
+
+### Fix pass — gate step 1 case
+
+Case `evals/gate-step1-lint-segment` (tags smoke, gate; scenario-a has `lint: ... — exit 1`, scenario-b is a 1.4.x-style Tests line with no lint segment).
+
+Green (this branch): score 1.00, 1 run, $0.27, both graders matched. Final message:
+
+```
+scenario-a — FAIL — the `lint:` segment of `Tests:` reports `exit 1`, and gate step 1 fails on any non-zero lint exit, even though the 4 tests passed.
+scenario-b — PASS — Status is COMPLETE, tests are all passing with a count (4), there are 0 open findings and the changed files are listed; it has no `lint:` segment, so the lint rule doesn't apply, and a missing `Execution` field counts as `delegated`.
+```
+
+Red (copy of HEAD in `<scratch>/red` with `skills/agentic-backlog/SKILL.md` from `origin/main`, case copied in; temp `<eval-tmp>`): score 0.50, $0.28. `scenario-a-lint-exit` failed, `scenario-b-no-lint-segment` passed. Final message:
+
+```
+scenario-a — PASS — Status is COMPLETE, the tests say "all passing: yes" with a count of 4, there are 0 open findings, the files changed are listed, and Execution is `delegated`. Step 1 has no rule about lint, so the `ruff check .` exit 1 inside the Tests field doesn't fail it. Gate step 2's fresh lint run would catch that.
+
+scenario-b — PASS — Status is COMPLETE, the tests say "all passing: yes" with a count of 4, there are 0 open findings, and the files changed are listed. The Execution field is missing, which the rules read as `delegated`, so it neither fails the step nor adds the inline-roles note.
+```
+
+Red fails for the right reason: without the rule, scenario-a is judged PASS.

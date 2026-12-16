@@ -91,6 +91,7 @@ Phase 1 — RED (sequential)                 Phase 2 — GREEN (sequential)     
 
 - **Plan decision PD-1 (gate step 1 punctuation).** Spec §3.4.4 (a) appends ` Both: the …` before the final `;` of a bullet whose last clause has no full stop (`` or `Red phase verified: no`; ``). The plan inserts `.` before ` Both:`, so the sentence does not run on (`` … `Red phase verified: no`. Both: … `` ). The inserted text after the full stop is the spec text verbatim. The lint pin is unaffected, because it starts at `the lint: segment`.
 - **Fixture data are fixed (spec §3.4.8).** `command-results.md` is fictitious pre-computed output. Its counts (`pytest` → 5, scoped → 4, `tests/test_other.py` → 1) match the number of test functions in the fixture files (test_greet.py 2, test_util.py 2, test_other.py 1). The cases grade whether the skill reports the **scoped** result (4), not the full-suite one (5). Copy the fixture verbatim.
+- **Plan decision PD-3 (quality-gate fix pass, 2026-12-16; C-6 and C-38).** Step 2.1 and spec §3.4.1(a) carry the extra bullet `Every test-agent launch.` between the `Plan items…` and `Outside the loop.` bullets, because it is the only text that puts the test-agent launches for review fixes and Agent Failure re-runs in scoped mode. Step 2.6 and spec §3.4.6 read `runs the full test suite only in the quality gate, once per gate run.`, because the gate runs again after each fix pass (SC-1). Spec Decision D-15.
 
 ## Delivery Checklist
 
