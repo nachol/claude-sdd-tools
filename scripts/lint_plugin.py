@@ -3604,6 +3604,99 @@ def check_loop_state_contract(root: Path) -> None:
                 report(readme, 1, LS_PREFIX + f"README does not mention '{needle}'", root)
 
 
+# --- Backlog header-scan contract (map: odd/P150-scan/map.md, card O-01) ---
+
+BSCAN_PREFIX = "backlog-scan contract: "
+BSCAN_SKILL = "skills/agentic-backlog/SKILL.md"
+BSCAN_FILE_SECTION = "### File source"
+BSCAN_STEP3_SECTION = "### Step 3 — Start the next ready item"
+# Pinned lines in normalize()d form (backticks and '*' dropped, whitespace collapsed).
+BSCAN_FILE_RULE = (
+    "Header scan. eligible_items() finds items with one Grep on the backlog file, never a Read: "
+    "pattern ^(## |id:|status:), output_mode: content, -n: true, head_limit: 0 (the complete result; "
+    "the default truncates). Lines before the first ## header are ignored; each ## header pairs with "
+    "the id: and status: lines that follow it up to the next ## header, and this Grep result is "
+    "authoritative for eligibility."
+)
+BSCAN_INVALID_RULE = (
+    "Invalid item. A ## header with no id: line before the next ## header is skipped without any Read "
+    "and named in the tick's response text, before the Result block, as invalid backlog item skipped: "
+    "<header title> (line <n>): no id (an item without an id has no report file, and the Result fields "
+    "are pinned); it is never eligible."
+)
+BSCAN_STEP3_RULE = (
+    'File source: do not Read the backlog file to select. Run one Grep on it (pattern ^(## '
+    '|id:|status:), output_mode: content, -n: true, head_limit: 0) and decide eligibility from that '
+    'result and state.json only, as in [File source](#file-source); an invalid item is skipped and named '
+    "in the tick report, and only the selected item's prose is read (Read with offset/limit, its header "
+    'line up to the next ## header), when triaging it.'
+)
+
+
+def _bscan_section(text: str, heading: str) -> Optional[Tuple[int, List[str]]]:
+    """Return (1-based line of `heading`, the lines after it up to, but excluding,
+    the next level-1..3 heading outside fences); None when no line outside a
+    fence has the stripped value `heading`.
+
+    Validates:  none — internal, inputs from check_backlog_scan_contract
+    Fails with: never fails
+    Invariants: pure
+    """
+    start = 0
+    body: List[str] = []
+    in_fence = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        fence = bool(FENCE.match(line))
+        if start:
+            m = HEADING.match(line)
+            if not in_fence and not fence and m and len(m.group(1)) <= 3:
+                break
+            body.append(line)
+        elif not in_fence and not fence and line.strip() == heading:
+            start = n
+        if fence:
+            in_fence = not in_fence
+    return (start, body) if start else None
+
+
+def check_backlog_scan_contract(root: Path) -> None:
+    """Backlog-scan contract (odd/P150-scan, O-01): the
+    File source section of BSCAN_SKILL has lines containing BSCAN_FILE_RULE and
+    BSCAN_INVALID_RULE, and its Step 3 section has a line containing
+    BSCAN_STEP3_RULE, compared after normalize().
+
+    Validates:  root → an existing directory (guaranteed by main()); SKILL.md → readable UTF-8 text
+    Fails with: never raises; SKILL.md unreadable → one problem "file does not exist", then return;
+                a missing section → one problem for it, and its rule row is skipped;
+                a pinned line missing in a present section → one problem at the section heading line
+    Invariants: additive — reads files under root only, writes nothing, appends to `problems` only,
+                never alters the existing checks; at most one problem per row; exactly 0 problems when
+                all three pinned lines are present in their sections
+    """
+    path = root / BSCAN_SKILL
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        report(path, 1, BSCAN_PREFIX + "file does not exist", root)
+        return
+    file_section = _bscan_section(text, BSCAN_FILE_SECTION)
+    if file_section is None:
+        report(path, 1, BSCAN_PREFIX + f"missing section '{BSCAN_FILE_SECTION}'", root)
+    else:
+        line, body = file_section
+        normalized = [normalize(item) for item in body]
+        if not (any(BSCAN_FILE_RULE in item for item in normalized)
+                and any(BSCAN_INVALID_RULE in item for item in normalized)):
+            report(path, line, BSCAN_PREFIX + "File source has no header-scan rule lines", root)
+    step3_section = _bscan_section(text, BSCAN_STEP3_SECTION)
+    if step3_section is None:
+        report(path, 1, BSCAN_PREFIX + f"missing section '{BSCAN_STEP3_SECTION}'", root)
+    else:
+        line, body = step3_section
+        if not any(BSCAN_STEP3_RULE in normalize(item) for item in body):
+            report(path, line, BSCAN_PREFIX + "Step 3 has no header-scan selection line", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -3624,6 +3717,7 @@ def main() -> int:
     check_backlog_archive_contract(root)
     check_artifact_notes_contract(root)
     check_loop_state_contract(root)
+    check_backlog_scan_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
