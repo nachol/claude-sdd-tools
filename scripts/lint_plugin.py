@@ -34,6 +34,10 @@ Checks, with the standard library only:
   14. Scoped-verification contract: both agentic delivery skills carry the scoped-verification
       sentence and the scoped Tests line and never the full-suite wording; test-agent has the
       Scoped verification mode; the gate and README carry who runs the full suite.
+  15. Loop-state contract: the agentic-backlog File and GitHub source sections name the PR
+      state block marker and agent:unblocked; the skill carries the /unblock form, the trust
+      rule, the loop-PR filter, five Remote-operations rows and the state block example keys;
+      workflow-status has the handoff summary and the /goal line, which README also carries.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -3429,6 +3433,177 @@ def check_artifact_notes_contract(root: Path) -> None:
         report(root / "scripts" / "lint_plugin.py", 1, AN_PREFIX + message, root)
 
 
+# --- Loop-state contract (spec: specs/loop-state-in-pr/spec.md) ---
+
+LS_PREFIX = "loop-state contract: "
+LS_SKILL = "skills/agentic-backlog/SKILL.md"
+LS_STATUS_SKILL = "skills/workflow-status/SKILL.md"
+LS_README = "README.md"
+LS_FILE_HEADING = "### File source"
+LS_GITHUB_HEADING = "### GitHub source"
+LS_MARKER = "<!-- agentic-backlog-state "
+LS_LABEL = "agent:unblocked"
+LS_SECTION_STRINGS: Tuple[str, ...] = (LS_MARKER, LS_LABEL)        # in BOTH sections, report order
+LS_EXAMPLE_START = LS_MARKER + '{"'                                 # the File source example line
+LS_EXAMPLE_END = " -->"
+LS_BLOCK_KEYS: Tuple[str, ...] = (
+    "version", "item", "status", "method", "artifacts", "outcome", "branch", "pr",
+    "attempts", "block_kind", "blocked_at", "guidance", "refine_pending", "failed_stage",
+)
+LS_SKILL_STRINGS: Tuple[str, ...] = (                               # raw substrings of LS_SKILL, report order
+    "/unblock <guidance>",
+    "`OWNER`, `MEMBER` or `COLLABORATOR`",
+    "isCrossRepository",
+    "Reconstruction reads the PR state block first",
+    "never read from a comment",
+    "pr-state-block",
+    "pr-label-remove",
+)
+LS_REMOTE_ROWS: Tuple[str, ...] = (                                 # line prefixes; the line must also contain LS_REST
+    "| Loop PRs |", "| PR body |", "| Edit PR body |", "| PR labels and comments |", "| Labels on a PR |",
+)
+LS_REST = "gh api"
+LS_HANDOFF_HEADING = "### 8. Handoff summary"                       # a LS_STATUS_SKILL line whose strip() equals it
+LS_GOAL = ("/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, "
+           "STOPPED or ERROR, or stop after 30 turns")
+LS_STATUS_STRINGS: Tuple[str, ...] = (LS_GOAL, "isCrossRepository")  # raw substrings of LS_STATUS_SKILL
+LS_README_STRINGS: Tuple[str, ...] = (LS_GOAL, "/unblock <guidance>", LS_MARKER)
+
+
+def _ls_read(path: Path) -> Optional[str]:
+    """Return the UTF-8 text of path, or None when it cannot be read (A-5).
+
+    Validates:  none — internal, path built by check_loop_state_contract from root
+    Fails with: never raises — OSError/UnicodeDecodeError → None
+    Invariants: read-only
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _ls_section(text: str, heading: str) -> Optional[Tuple[int, List[Tuple[int, str]]]]:
+    """Return (1-based line of `heading`, [(line number, line), ...] up to the next
+    heading of level <= 3 outside fences) for the first line outside fences whose
+    strip() equals `heading`; None when absent (spec §3.3, A-4). The body excludes
+    the heading line and includes fence lines and fenced content.
+
+    Validates:  none — internal, inputs are module constants and text from _ls_read
+    Fails with: never fails
+    Invariants: pure
+    """
+    start = 0
+    body: List[Tuple[int, str]] = []
+    in_fence = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        fence = bool(FENCE.match(line))
+        if start:
+            m = HEADING.match(line)
+            if not in_fence and not fence and m and len(m.group(1)) <= 3:
+                break
+            body.append((n, line))
+        elif not in_fence and not fence and line.strip() == heading:
+            start = n
+        if fence:
+            in_fence = not in_fence
+    return (start, body) if start else None
+
+
+def _ls_check_example(root: Path, path: Path, start: int, body: List[Tuple[int, str]]) -> None:
+    """Rows 4–6 of spec §3.3 for the File source section (A-2): the first body line
+    containing LS_EXAMPLE_START exists, its payload is a JSON object, and its keys in
+    order equal LS_BLOCK_KEYS. Called only when the section contains LS_MARKER.
+
+    Validates:  none — internal, inputs from check_loop_state_contract
+    Fails with: never raises; at most one report(...) with LS_PREFIX:
+                no line     → "'### File source' section has no state block example line containing
+                               '<!-- agentic-backlog-state {\"'" at `start`
+                not object  → "state block example is not a JSON object" at that line
+                keys differ → "state block example keys (<k1, k2, …>) do not equal (<LS_BLOCK_KEYS>)" at that line
+    Invariants: read-only; appends to `problems` only
+    """
+    example = next(((n, line) for n, line in body if LS_EXAMPLE_START in line), None)
+    if example is None:
+        report(path, start, LS_PREFIX + f"'{LS_FILE_HEADING}' section has no state block "
+               f"example line containing '{LS_EXAMPLE_START}'", root)
+        return
+    number, line = example
+    payload = line.split(LS_MARKER, 1)[1]
+    end = payload.rfind(LS_EXAMPLE_END)
+    if end != -1:
+        payload = payload[:end]
+    try:
+        obj = json.loads(payload)
+    except ValueError:
+        obj = None
+    if not isinstance(obj, dict):
+        report(path, number, LS_PREFIX + "state block example is not a JSON object", root)
+        return
+    keys = tuple(obj)
+    if keys != LS_BLOCK_KEYS:
+        report(path, number, LS_PREFIX + f"state block example keys ({', '.join(keys)}) "
+               f"do not equal ({', '.join(LS_BLOCK_KEYS)})", root)
+
+
+def check_loop_state_contract(root: Path) -> None:
+    """Check 15 — loop-state contract (spec §3.2–§3.3): both source sections of the
+    agentic-backlog skill name LS_MARKER and LS_LABEL; the File source has a state
+    block example with exactly LS_BLOCK_KEYS; the skill carries LS_SKILL_STRINGS and
+    the LS_REMOTE_ROWS rows with a REST fallback; workflow-status has the
+    LS_HANDOFF_HEADING line and LS_STATUS_STRINGS; README carries LS_README_STRINGS.
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line prefixed
+                LS_PREFIX (messages and locations: spec §3.3 rows 1–11; order: A-1)
+    Invariants: additive — reads files under root only, writes nothing, appends to
+                `problems` only, never alters checks 1–12; an unreadable file reports
+                row 1 and skips the remaining checks of that file only
+    """
+    skill = root / LS_SKILL
+    text = _ls_read(skill)
+    if text is None:
+        report(skill, 1, LS_PREFIX + "file does not exist", root)
+    else:
+        for heading in (LS_FILE_HEADING, LS_GITHUB_HEADING):
+            section = _ls_section(text, heading)
+            if section is None:
+                report(skill, 1, LS_PREFIX + f"no '{heading}' section", root)
+                continue
+            start, body = section
+            joined = "\n".join(line for _, line in body)
+            for needle in LS_SECTION_STRINGS:
+                if needle not in joined:
+                    report(skill, start, LS_PREFIX + f"'{heading}' section does not mention '{needle}'", root)
+            if heading == LS_FILE_HEADING and LS_MARKER in joined:
+                _ls_check_example(root, skill, start, body)
+        for needle in LS_SKILL_STRINGS:
+            if needle not in text:
+                report(skill, 1, LS_PREFIX + f"missing fixed string '{needle}'", root)
+        lines = text.split("\n")
+        for row in LS_REMOTE_ROWS:
+            if not any(l.startswith(row) and LS_REST in l for l in lines):
+                report(skill, 1, LS_PREFIX + f"Remote operations has no '{row}' row with a REST fallback ('{LS_REST}')", root)
+    status = root / LS_STATUS_SKILL
+    status_text = _ls_read(status)
+    if status_text is None:
+        report(status, 1, LS_PREFIX + "file does not exist", root)
+    else:
+        if not any(l.strip() == LS_HANDOFF_HEADING for l in status_text.split("\n")):
+            report(status, 1, LS_PREFIX + f"no '{LS_HANDOFF_HEADING}' heading", root)
+        for needle in LS_STATUS_STRINGS:
+            if needle not in status_text:
+                report(status, 1, LS_PREFIX + f"missing fixed string '{needle}'", root)
+    readme = root / LS_README
+    readme_text = _ls_read(readme)
+    if readme_text is None:
+        report(readme, 1, LS_PREFIX + "file does not exist", root)
+    else:
+        for needle in LS_README_STRINGS:
+            if needle not in readme_text:
+                report(readme, 1, LS_PREFIX + f"README does not mention '{needle}'", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -3448,6 +3623,7 @@ def main() -> int:
     check_cheap_gate_contract(root)
     check_backlog_archive_contract(root)
     check_artifact_notes_contract(root)
+    check_loop_state_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
