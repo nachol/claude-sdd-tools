@@ -49,6 +49,7 @@ Phase 1 — RED (sequential)                 Phase 2 — GREEN (sequential)     
 - **Files this unit changes.** Only these:
   - `scripts/lint_plugin.py`, `skills/agentic-implement/SKILL.md`, `skills/agentic-odd-deliver/SKILL.md`, `agents/test-agent.md`, `skills/agentic-backlog/SKILL.md`, `README.md`, `CLAUDE.md`;
   - the new folders `evals/implement-scoped-verification/`, `evals/odd-deliver-scoped-verification/`, `evals/gate-step1-lint-segment/`, `evals/implement-scoped-verification-fails/` and `evals/odd-deliver-scoped-verification-fails/` (PD-4);
+- **PD-5 (merge with main, 2026-12-16).** PR #26 took lint check 13 on main; this unit's check is renumbered to 14 in the lint and in CLAUDE.md (spec D-17). "Check 13" elsewhere in this plan means this check as numbered before the merge.
   - `specs/one-suite-per-unit/red-green.md`, the committed evidence file (PD-4).
 - **Files this unit never touches:**
   - the interactive skills `skills/spec-implement/SKILL.md` and `skills/odd-deliver/SKILL.md` (spec §1.1, hard);

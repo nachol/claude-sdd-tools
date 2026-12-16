@@ -75,6 +75,8 @@ The tick algorithm talks to the backlog only through this contract, so it is sou
 
 Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-review | done | blocked | needs-input | split`), `method` (`SDD | ODD`), `artifacts` (spec + plan path, or map path), `outcome` (current ODD outcome ID), `branch`, `pr`, `attempts`, `report`, `triage` (the Triage Result block), `refine_pending` (ODD only: the refine recommendations to apply before the next outcome, or empty), `block_kind` (set when blocked: `code-test` | `refine` | `artifact` | `infra` — see [Failure handling](#failure-handling)), `guidance` (written by the human when unblocking: free text the loop passes to the resumed unit), `infra_attempts` (environment-failure retries of the current unit; never counted in `attempts`), `failed_stage` (set with `block_kind: infra`: the stage to relaunch when unblocked). Also keep, globally: `consecutive_blocked` (for the circuit breaker), `inflight` (the write-ahead record of the stage being run — see [Inflight registry](#inflight-registry)), and `tick` (the current tick id — see [Event log](#event-log)).
 
+One more loop-managed field per item is `suite_head`: the full object id of the commit at which the unit's test command last passed in [Quality gate](#quality-gate) step 2, or `null` when it never passed, failed since, or the unit is new. Only the gate writes it; a state file or state block without the field is read as `null`.
+
 ### File source
 
 - **`backlog.md`** (or `--source file:<path>`) is **human-authored input only**. Each item is a level-2 section (`## <title>`) whose first fenced `yaml` block holds `id`, `title`, `links` (optional list) and `status: ready | hold` (optional; missing = `ready`). The prose under the block is the item description. See `${CLAUDE_PLUGIN_ROOT}/templates/backlog.md`. **The loop never writes this file**, so item branches never touch it and never conflict on it.
@@ -93,7 +95,7 @@ Loop-managed fields per item: `status` (`ready | triaged | in-progress | in-revi
         "status": "in-review", "method": "ODD", "artifacts": "odd/<slug>/map.md",
         "outcome": "O-02", "branch": "agent/<id>-O-02", "pr": "https://...",
         "block_kind": null, "guidance": null, "refine_pending": "",
-        "attempts": 0, "infra_attempts": 0, "failed_stage": null, "report": ".agentic-backlog/reports/<id>.md",
+        "attempts": 0, "infra_attempts": 0, "failed_stage": null, "suite_head": null, "report": ".agentic-backlog/reports/<id>.md",
         "triage": "<Triage Result block>"
       }
     },
@@ -133,6 +135,8 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `infra.max_failures` | `3` | The unit is blocked `infra` when `infra_attempts` reaches this number |
 | `commands.allow_narrowing` | `false` | Allow a narrowed test command (e.g. a deliberate `-k "not slow"`); a warning is still written to every report |
 | `commands.test_summary` | unset (summary rule off) | Gate step 2.4, for test runners whose exit status does not reflect failures. A Python `re` pattern with named groups `passed` and `failed` (`skipped` optional), single-quoted in YAML. When set, it applies to the test command's captured output, also when the test command is auto-detected; see [Quality gate](#quality-gate) step 2.4. It is not a command: the masking and narrowing check skips `commands.test_summary`. Validated at [tick start](#tick-start--reconciliation-and-preconditions) step 3 |
+| `commands.preflight` | unset (no pre-flight) | Gate step 2.4: one cheap test case, run right before the test command. When it exits non-zero and its log has an API error, the gate fails `infra` there and the test command does not run. Checked for masks like every gate command, never for narrowing: it names one case by design |
+| `commands.reuse_suite` | `false` | Gate step 2.4 ([Suite reuse](#quality-gate)). Only the literal `true` turns it on: when nothing outside `specs/` and `odd/` changed since the unit's last passing test run, the test command is not run again |
 | `ci.watch_timeout_s` | `540` | Bounded wait for CI or a human merge per `/goal` turn (max 570, the Bash tool limit minus a margin) |
 | `locks.wait_s` | `1800` | How long a locked command waits for the lock |
 | `inflight.stale_after_s` | `7200` | Only for an owner on another host: an `inflight` entry whose heartbeat is older than this is treated as dead |
@@ -142,7 +146,7 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 
 Reserved keys are read by later versions and ignored now, without a warning: `max_parallel`, `conflict_keys`, `gate_steps`, `routing`.
 
-**Locks.** Lock files live in `<git common dir>/agentic-backlog/locks/` (`git rev-parse --git-common-dir`), so every session working in this repository — in this checkout or in one of its worktrees — shares them. Separate clones do not; do not run two loops on separate clones of the same repository on one machine if they must share heavy resources. **Running project commands.** Every project command the loop runs (`pre_gate`, build, lint, test) runs as `bash -o pipefail -c "$CMD"`, with the command passed in a variable so quotes inside it survive, and with `pipefail` so a pipe cannot hide a failing exit status. A locked command runs as `flock -E 75 -w <locks.wait_s> <lock file> bash -o pipefail -c "$CMD"`, so a whole `a && b` chain runs under the lock. Exit status **75** means the lock wait timed out: that is an `infra` failure, never a test failure. When `flock` is not available, run without the lock and note it in the report.
+**Locks.** Lock files live in `<git common dir>/agentic-backlog/locks/` (`git rev-parse --git-common-dir`), so every session working in this repository — in this checkout or in one of its worktrees — shares them. Separate clones do not; do not run two loops on separate clones of the same repository on one machine if they must share heavy resources. **Running project commands.** Every project command the loop runs (`pre_gate`, build, lint, `preflight`, test) runs as `bash -o pipefail -c "$CMD"`, with the command passed in a variable so quotes inside it survive, and with `pipefail` so a pipe cannot hide a failing exit status. A locked command runs as `flock -E 75 -w <locks.wait_s> <lock file> bash -o pipefail -c "$CMD"`, so a whole `a && b` chain runs under the lock. Exit status **75** means the lock wait timed out: that is an `infra` failure, never a test failure. When `flock` is not available, run without the lock and note it in the report.
 
 ## Remote operations
 
@@ -320,7 +324,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    - read the [project config](#project-config);
    - GitHub source: retry `pending_sync` writes.
 
-   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines. If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
+   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` included, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
 
    Then **validate the test summary pattern**. If the config on `origin/<default>` sets `commands.test_summary`, copy the pattern by hand from the YAML value into a quoted heredoc: a single-quoted scalar is copied without its quotes and `''` becomes `'`; no other YAML escape is interpreted. Run:
 
@@ -415,7 +419,7 @@ Go to [End of tick](#end-of-tick).
 
 Pick the first ODD item whose state is `triaged` with an existing map and whose previous outcome PR is merged (no stacked PRs: never start the next outcome while the previous outcome's PR is open).
 
-1. Create the working branch `agent/<id>-next-<n>` from the updated default branch. Set state `in-progress`, `branch`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
+1. Create the working branch `agent/<id>-next-<n>` from the updated default branch. Set state `in-progress`, `branch`, `suite_head: null`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
 2. **Refine first, if pending.** If `refine_pending` or `guidance` is non-empty, run stage `refine`: invoke `agentic-odd-map <map path> --then none` (refine mode), appending `guidance` to its input; clear `guidance` afterwards. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a map-level block is not retried). Clear `refine_pending` and make the `refine` [stage commit](#stage-commits). The refined map is part of this unit's PR.
 3. **Eligibility.** If the map now has no `pending` outcome with all dependencies `delivered`:
    - if the refine changed the map → rename the branch to `agent/<id>-refine-<n>` (the map change is already in its `refine` stage commit), push (named exception to the gate — see [Git policy](#git-policy--scoped-exception); gate steps 1–3 are not applicable to a map-only diff), open a PR titled `docs(<id>): refine outcome map`, set `status: in-review`. Advancing it after merge re-evaluates eligibility.
@@ -436,12 +440,12 @@ Take the first item of `eligible_items()`. If there is none, go to Step 4.
    - **`NEEDS_INPUT`** → `status: needs-input`; write the missing-input questions to the report (GitHub: as an issue comment + label). End the tick (not a blocked unit).
    - **`SPLIT`** → `create_children(...)` from the split proposal (file source: in `state.json` `children` as `<parent>-1`, `<parent>-2`, … — never edit `backlog.md`; GitHub: child issues with the source label), parent `status: split` with pointers to the children. End the tick.
    - **`SDD`** →
-     1. Branch `agent/<id>` from the updated default branch; `status: in-progress`, `method: SDD`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
+     1. Branch `agent/<id>` from the updated default branch; `status: in-progress`, `method: SDD`, `suite_head: null`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
      2. Stage `spec`: invoke `agentic-spec` with the item (write the item's title + description + links to `.agentic-backlog/inputs/<id>.md` and pass that path) and `--then plan`. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a spec-level block is not retried; see there). Record `artifacts` (spec + plan paths) and make the `spec` [stage commit](#stage-commits).
      3. Stage `implement`: invoke `agentic-implement` with the plan folder from the spec Result, **directly** (not via `--then implement`), so you receive the full `## Agentic Implement Result` block. Store it in the item's report, then make the `implement` stage commit.
      4. Run the [Quality gate](#quality-gate). On pass → [Push and PR](#push-and-pr). One PR per SDD item.
    - **`ODD`** →
-     1. Working branch `agent/<id>-next-<n>` from the updated default branch; `status: in-progress`, `method: ODD`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
+     1. Working branch `agent/<id>-next-<n>` from the updated default branch; `status: in-progress`, `method: ODD`, `suite_head: null`. From here on every stage is recorded in [`inflight`](#inflight-registry) before it starts.
      2. Stage `map`: invoke `agentic-odd-map` with the item input file and `--out odd/<id>/ --then none`. Wait for its Result. If `BLOCKED` → [Failure handling](#failure-handling) (a map-level block is not retried). Take the map path from the Result's `Map:` field (the skill may choose a different folder), record it in `artifacts`, and make the `map` [stage commit](#stage-commits).
      3. Stage `deliver`: invoke `agentic-odd-deliver <map path> --next` **directly** (not via `--then deliver-next`), so you receive the full `## Agentic ODD Deliver Result` block. Map creation and the walking-skeleton outcome are one unit.
      4. Exactly as in Step 2 item 5: set `outcome` and `refine_pending`, store the Result in the report, make the `deliver` stage commit, then rename the branch to `agent/<id>-O-NN`.
@@ -484,7 +488,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
           - the tokens `--passWithNoTests`, `-k`, `-t`, `--testNamePattern`, `--grep`, `-run`, `--lf`, `--last-failed`, `--onlyChanged`, `--only-changed`, `--findRelatedTests`;
           - or an argument that names a single test **file**, by test-file naming: `*_test.go`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `*Test.java`, `*Tests.cs`.
 
-          A directory or `.` is not narrowing. Narrowing is allowed when `commands.allow_narrowing: true`.
+          A directory or `.` is not narrowing. Narrowing is allowed when `commands.allow_narrowing: true`. The pre-flight command (`commands.preflight`) is checked for masks like any gate command and never for narrowing: it names one case by design.
         - **Inside the gate**, a unit whose diff introduces a mask or a narrowing into a file that defines gate commands (`Makefile`, `package.json` scripts, CI workflows) is recorded as a verifier-integrity fact, below.
         - **Limitation:** the check reads the literal command string only. Narrowing hidden behind a `make` target is caught only when the unit changes that target.
       - **Verifier configuration changed.** The diff touches a file that decides what counts as passing. That includes:
@@ -504,7 +508,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
         - each skip, focus or disable marker the diff adds, matched as a call or annotation, not a substring: `it.skip(`/`describe.skip(`/`test.skip(`, `xit(`, `fit(`, `.only(`, `@Disabled`, `@pytest.mark.skip`, `pytest.skip(`, `t.Skip(`, `#[ignore]`.
 
         A deleted test file that the spec/plan or card does not name as removed → FAIL.
-      - **Nothing ran.** Applies only when `commands.test_summary` is unset; when it is set, rule e of step 2.4 replaces this check. After step 2.4, FAIL when the **total** number of tests executed is zero. Read it from the runner's summary with whole-number matches: `\b0 passed\b` with no other passed count, `no tests ran`, `Tests:\s+0 total`, `running 0 tests` on every target, `ok .* \[no test files\]` on every package. A summary such as `120 passed` never matches.
+      - **Nothing ran.** Applies only when `commands.test_summary` is unset; when it is set, rule e of step 2.4 replaces this check. After step 2.4, FAIL when the **total** number of tests executed is zero. Read it from the runner's summary with whole-number matches: `\b0 passed\b` with no other passed count, `no tests ran`, `Tests:\s+0 total`, `running 0 tests` on every target, `ok .* \[no test files\]` on every package. A summary such as `120 passed` never matches. The check does not apply in a reused gate, which has no test run to read.
 
       Pass every recorded fact to `quality-gate-agent` in step 3 under **Verifier-integrity facts**. It rules on each one:
       - a fact that does not loosen what passes PASSes with a stated reason (a new dependency, a new test target, a false match);
@@ -520,7 +524,9 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
 
       Run them under the `gate` lock unless `locks.gate: false`, plus any matching `locks.commands`. Run long commands with the Bash tool's timeout raised to its maximum (600000 ms); if a command needs longer, run it with `run_in_background` and wait for its completion notification within the same tick, refreshing `heartbeat_at` while waiting.
 
-      **Gate logs and summary.** Every command of steps 2.3 and 2.4 writes its full output to a log file, and a helper prints a bounded summary of that log. The names are `pre_gate-<i>` (the i-th `pre_gate` command, counting from 1), `build`, `lint` and `test`; each configured command runs as one command under its own name. Naming never changes which commands run, their grouping or their lock. An auto-detected chain is not split: it runs as one command, as today, and is logged as `test`. When `commands.test_summary` is set, step 2.4 already splits an auto-detected chain and only its test part runs in step 2.4.1; the remaining non-test part stays one chain and is logged as `build`. A command the project does not have gets no log.
+      **Order of step 2.4.** Build, then lint, then the [suite reuse check](#quality-gate). When the check does not reuse the test run, or reuse is off, the [pre-flight](#quality-gate) runs when one is configured, and then the test command. A reused gate ends step 2 after the reuse check.
+
+      **Gate logs and summary.** Every command of steps 2.3 and 2.4 writes its full output to a log file, and a helper prints a bounded summary of that log. The names are `pre_gate-<i>` (the i-th `pre_gate` command, counting from 1), `build`, `lint`, `preflight` and `test`; each configured command runs as one command under its own name. Naming never changes which commands run, their grouping or their lock. An auto-detected chain is not split: it runs as one command, as today, and is logged as `test`. When `commands.test_summary` is set, step 2.4 already splits an auto-detected chain and only its test part runs in step 2.4.1; the remaining non-test part stays one chain and is logged as `build`. A command the project does not have gets no log.
       1. Before the first command of step 2.3 or 2.4, run `mkdir -p .agentic-backlog/gate`. Then run each command under its locks with the redirection outside the whole wrapper (`flock` included), so the exit status is the command's own, exit 75 included. Replace `<item>` and `<name>` before running it:
 
          ```bash
@@ -537,7 +543,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
 
          It prints one `gate summary:` line, at most 10 `gate failure:` lines (log lines that match its `file:line` pattern) and, when the exit status is not 0, the last 10 log lines as `gate tail:` lines.
       3. The gate summary never decides pass or fail. Each command's exit status, the `commands.test_summary` rule, the "Nothing ran" check and the infra classification decide as before, and they read the log file, never the summary. Gate summary lines are display only: they are never the reason line of a verdict. A failure of `agentic_gate_summary.py` (exit 2, exit 4 when it cannot read the log, any other non-zero exit, 124 from `timeout`, no `python3`) never changes the verdict and is not `infra`: record `gate summary unavailable: <name>` and give the log path only. A failure of the `commands.test_summary` helper stays governed by step 2.4.5.
-      4. When step 2 ends, print the line `GATE_EXIT=<n>` and record it in the report under gate step 2, also when step 2 fails before any command runs (for example a step 2.1 merge conflict or a step 2.2 verifier-integrity FAIL). `<n>` is 0 only when step 2 passes; otherwise it is the first non-zero exit status among the logged commands (`pre_gate-<i>`, `build`, `lint`, `test`), in command order (`git`, `grep`, `mkdir`, `timeout` and both helpers never count), or 1 when step 2 failed with no non-zero command (for example the `commands.test_summary` rule or the "Nothing ran" check).
+      4. When step 2 ends, print the line `GATE_EXIT=<n>` and record it in the report under gate step 2, also when step 2 fails before any command runs (for example a step 2.1 merge conflict or a step 2.2 verifier-integrity FAIL). `<n>` is 0 only when step 2 passes; otherwise it is the first non-zero exit status among the logged commands (`pre_gate-<i>`, `build`, `lint`, `preflight`, `test`), in command order (`git`, `grep`, `mkdir`, `timeout`, both helpers and the check blocks never count), or 1 when step 2 failed with no non-zero command (for example the `commands.test_summary` rule or the "Nothing ran" check).
 
       **Test summary (`commands.test_summary` set).** Some runners exit 0 even when tests fail. When the key is set, the test command (configured or auto-detected; an auto-detected `build && lint && test` chain is split, and only its test part runs here) runs alone and the helper judges its output:
       1. Run `mkdir -p .agentic-backlog/gate`, then run the test command under the same locks as above, with the redirection outside the whole wrapper (`flock` included): `bash -o pipefail -c "$TEST_CMD" > .agentic-backlog/gate/<item>-test.log 2>&1`.
@@ -565,17 +571,64 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
 
       **Format requirement.** The runner must print both counts on every run, green runs included; a runner that omits a zero count is not supported. One pattern may span lines with the two characters `\n` inside the regex, never with a literal newline. **Known limitation:** a runner that dies after printing earlier green summary lines and still exits 0 passes. When `commands.test_summary` is unset, this step is unchanged: exit status plus the "Nothing ran" heuristics.
 
-   Fail on any non-zero exit. First classify the failure ([Infra failures](#infra-failures)): an environment cause is `infra`, anything else is `code-test`.
+      **Suite reuse (`commands.reuse_suite: true`).** Reuse is off unless the project config sets `commands.reuse_suite` to exactly `true`: only the literal `true` turns it on. The item's state field `suite_head` is the full object id of the commit at which the unit's test command last passed in this gate ([State and sources](#state-and-sources)). When reuse is on, run the **reuse check** right after the build and lint commands passed (those the project has) and before anything of the test command runs: copy this block to the Bash tool from the repository root, replacing `<suite_head>` with the item's `suite_head`, and only with a value that is a full object id (40 lowercase hexadecimal characters, 64 in a SHA-256 repository); any other value is written as empty. The block prints one line; copy it verbatim to the report under gate step 2. If it prints anything but exactly one line, the test command runs.
+
+      ```bash
+      base="<suite_head>"
+      head="$(git rev-parse HEAD)"
+      all="$(git diff --no-renames --name-only "$base"..HEAD 2>/dev/null)" && all_ok=1 || all_ok=0
+      outside="$(git diff --no-renames --name-only "$base"..HEAD -- . ':!specs' ':!odd' 2>/dev/null)" && out_ok=1 || out_ok=0
+      if [ -z "$base" ]; then
+        echo "Suite not reused: no passing test run is recorded"
+      elif [ "$all_ok$out_ok" != "11" ]; then
+        echo "Suite not reused: git cannot diff $base..HEAD"
+      elif [ -z "$outside" ]; then
+        echo "Suite reused: $base (gate head $head) - $(printf '%s\n' "$all" | grep -c .) changed path(s) since, all under specs/ or odd/"
+      else
+        echo "Suite not reused: $(printf '%s\n' "$outside" | grep -c .) path(s) outside specs/ and odd/ since $base (first: $(printf '%s\n' "$outside" | head -n 1))"
+      fi
+      ```
+
+      - `Suite reused: …`: the test command does not run, and neither does the pre-flight, because the tree outside `specs/` and `odd/` is identical to the tree that passed. The `commands.test_summary` rule and the "Nothing ran" check do not apply. Step 2 ends with `GATE_EXIT=0`.
+      - `Suite not reused: …`: the test command runs as in every other gate, after the pre-flight when one is configured.
+      - Nothing reuses a test run except an empty second list from two `git diff` commands that both exited 0. The diffs take no notice of renames: renames are not followed, so a file moved from a code folder into `specs/` or `odd/` still shows as its deleted code path. `':!specs' ':!odd'` exclude exactly those two folders: `docs/specs/`, `specx/` or `oddx/` do not match.
+      - The lines are `Suite reused: <suite_head> (gate head <head>) - <n> changed path(s) since, all under specs/ or odd/`; `Suite not reused: no passing test run is recorded`; `Suite not reused: git cannot diff <suite_head>..HEAD`; `Suite not reused: <k> path(s) outside specs/ and odd/ since <suite_head> (first: <path>)`.
+
+      **Writing `suite_head`.** The field changes only when the test command runs: write `git rev-parse HEAD` to it when the run passes (exit 0, or the `commands.test_summary` PASS), and `null` when the run fails, whatever the class of the failure. A reused gate leaves it unchanged. Persist the field with the report line, before step 3. A new unit starts with `suite_head: null`.
+
+      **Pre-flight (`commands.preflight` set).** When the project config sets `commands.preflight`, run that command once right before the test command, never in a gate that reused the test run: under the same locks as the test command, with the capture line of **Gate logs and summary** (`<name>` is `preflight`, so the log is `.agentic-backlog/gate/<item>-preflight.log`), then the same gate summary helper. It is one more command of step 2.4 for `heartbeat_at`, the logs and `GATE_EXIT`.
+
+      1. Exit status 75 (the lock wait timed out) is `infra` as for every locked command. The pre-flight command did not run, so no `Pre-flight:` line is written.
+      2. Otherwise copy this block to the Bash tool, replacing `<item>` and `<preflight exit status>` (the command's own exit status). It prints one line; copy it verbatim to the report under gate step 2. If it prints anything but exactly one line, go on to the test command.
+
+         ```bash
+         status=<preflight exit status>
+         log=".agentic-backlog/gate/<item>-preflight.log"
+         if [ "$status" -eq 0 ]; then
+           echo "Pre-flight: exit 0"
+         elif grep -q -F -e 'API Error:' -e 'ended on an API error' "$log"; then
+           echo "Pre-flight: exit $status, infra (API error) - the test command did not run"
+         else
+           echo "Pre-flight: exit $status, not infra - the test command runs and decides"
+         fi
+         ```
+
+      - `Pre-flight: exit 0` and `… not infra …`: the pre-flight never decides the gate. A failing case is part of what the full run decides: go on to the test command.
+      - `… infra (API error) …`: the gate stops there with an `infra` failure ([Infra failures](#infra-failures)). The test command did not run, `GATE_EXIT` is the pre-flight's exit status, and the stage is retried or blocked like any `infra` failure.
+      - An **API error** is a non-zero exit together with a log line that contains `API Error:` or `ended on an API error`: fixed strings, case-sensitive (the model client's error prefix and the eval runner's summary line). Any other non-zero exit is not an API error, even when the log mentions a rate limit in other words.
+      - The lines are `Pre-flight: exit 0`; `Pre-flight: exit <n>, infra (API error) - the test command did not run`; `Pre-flight: exit <n>, not infra - the test command runs and decides`.
+
+   Fail on any non-zero exit, except a pre-flight whose line says `not infra`: there the test command decides. First classify the failure ([Infra failures](#infra-failures)): an environment cause is `infra`, anything else is `code-test`.
 
    **Fix-pass handoff.** For a `code-test` failure of step 2, the fix agent gets, for each command whose log decided the failure (a non-zero exit, the `commands.test_summary` rule, the "Nothing ran" check), the gate summary lines recorded for it by the latest run of step 2, verbatim (**Gate logs and summary** item 2 in step 2.4), or the line `gate summary unavailable: <name>` in their place, followed by the fixed line `Full gate log: <path> (read it by line ranges)`. `<path>` is that command's log, `.agentic-backlog/gate/<item>-<name>.log`, as in the `log=` field of its `gate summary:` line. When the `commands.test_summary` rule failed the unit, the `check` line comes first; a runner that exited 0 has no `gate tail:` lines. The fix agent never gets the log body in its prompt: give it no other log line, and it reads the log file itself, by line ranges. A failure of a step 2.2 rule other than the "Nothing ran" check has no command log and is handed over with its gate report; the step 2.1 conflict fix pass keeps its own handoff (step 2.1).
 3. **`quality-gate-agent`.** Launch it with:
    - the base ref `origin/<default>` (just fetched; never the local default branch, which may be behind and would show other people's merged changes as scope creep) and the head ref (unit branch);
    - the governing artifacts: for SDD the spec + plan folder, for ODD the map + the outcome card;
    - the defensive baseline path `${CLAUDE_PLUGIN_ROOT}/references/defensive-programming.md`;
-   - the note that gate step 2 already ran the build and the full suite and passed;
+   - the note that gate step 2 passed: the build and lint ran at this head, and the test run is this head's own or, when the report has a `Suite reused:` line, the run recorded at `suite_head`, reused because nothing outside `specs/` and `odd/` changed since (copy that line);
    - the **Verifier-integrity facts** from step 2.2, or "none".
 
-   **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`. This thread always launches `quality-gate-agent` itself, whatever the delivery's `Execution` value.
+   **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`. Copy each entry of the `Artifact notes` item to the PR body under **Needs human attention**; artifact notes never fail the gate. On PASS, copy the notes of the latest step-3 run; a note never starts a fix pass. A Result block without an `Artifact notes` item, or with `none`, has no notes. This thread always launches `quality-gate-agent` itself, whatever the delivery's `Execution` value.
 4. **PR CI.** After the PR is opened, CI is the final gate. Later ticks service it in Step 1; a red CI is a gate failure of that unit (see [CI failures](#ci-failures)).
 
 ## Commit message
@@ -592,7 +645,7 @@ After gate steps 1–3 pass (the unit is already committed locally), run stage `
    - **Criteria covered:** the spec success criteria or the card's acceptance criteria, each with the test that verifies it (from the gate report).
    - **Delivery result:** a summary of the delivery Result block (status, tests, review findings, deviations).
    - **Quality gate:** results of steps 1–3.
-   - **Needs human attention:** assumptions, deviations, self-decided escalations, known issues, and the inline-roles line of [gate step 1](#quality-gate) when the delivery's `Execution` is `inline` — or "none".
+   - **Needs human attention:** assumptions, deviations, self-decided escalations, known issues, the inline-roles line of [gate step 1](#quality-gate) when the delivery's `Execution` is `inline`, and the artifact notes of gate step 3 — or "none".
    - For GitHub sources: `Refs #<issue>` (not `Closes`, so an ODD item with remaining outcomes stays open; close the issue when the item becomes `done`).
 3. `set_state(id, status: in-review, pr: <url>, attempts: 0, infra_attempts: 0)` (GitHub: `agent:in-review`); remove the `inflight` entry; reset `consecutive_blocked` to 0; append the PR link to the report.
 
@@ -634,6 +687,7 @@ A failure is `infra` only when the failing output shows an environment cause:
 - a stage killed by a signal or by the OOM killer;
 - a `flock` wait timeout;
 - a test-summary helper failure at [Quality gate](#quality-gate) step 2.4 (the helper exited outside its contract, timed out, or `python3` is missing);
+- a pre-flight run that ended on an API error ([Quality gate](#quality-gate) step 2.4);
 - a stage that died three times ([Reconciliation](#tick-start--reconciliation-and-preconditions));
 - a CI job that failed before any project step ran (runner setup, checkout, cancelled run).
 
@@ -750,7 +804,7 @@ Status rules:
 - Never write the human-authored backlog file.
 - Never run spec, plan or map creation again as a retry. The only re-runs are a map **refine** (requested by a delivery Result or a `refine` block) and resuming an `artifact` block after a human added guidance.
 - Never stack PRs: the next ODD outcome waits for the previous outcome's PR to merge.
-- Never trust a delivery skill's self-assessment — the gate re-runs the build/tests and the quality-gate-agent never sees the delivery conclusions.
+- Never trust a delivery skill's self-assessment — the gate runs the build and lint itself and runs the test command, skipping it only when the [reuse check](#quality-gate) proves that nothing outside `specs/` and `odd/` changed since the unit's last passing run, and the quality-gate-agent never sees the delivery conclusions.
 - **Delivery skills run in this thread.** Invoke `agentic-spec`, `agentic-implement`, `agentic-odd-map` and `agentic-odd-deliver` with the Skill tool in the loop's own thread, never inside a subagent, so they can launch their role agents. `quality-gate-agent` is always launched by this thread, never run inline.
 - Always end the tick on the default branch (it starts elsewhere only to reconcile a dead stage), and always end with the Result block.
 - All written artifacts (reports, PR bodies, commit messages) in English. Result blocks are bilingual-safe: field names and enumerated values (statuses, verdicts, `block_kind`, failure classes) are always English so parsers never break; free-text values may follow the language of the invoking prompt.
