@@ -628,7 +628,7 @@ Runs after the delivery stage is committed and **before any push or PR**, in thi
    - the note that gate step 2 passed: the build and lint ran at this head, and the test run is this head's own or, when the report has a `Suite reused:` line, the run recorded at `suite_head`, reused because nothing outside `specs/` and `odd/` changed since (copy that line);
    - the **Verifier-integrity facts** from step 2.2, or "none".
 
-   **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`. This thread always launches `quality-gate-agent` itself, whatever the delivery's `Execution` value.
+   **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`. Copy each entry of the `Artifact notes` item to the PR body under **Needs human attention**; artifact notes never fail the gate. On PASS, copy the notes of the latest step-3 run; a note never starts a fix pass. A Result block without an `Artifact notes` item, or with `none`, has no notes. This thread always launches `quality-gate-agent` itself, whatever the delivery's `Execution` value.
 4. **PR CI.** After the PR is opened, CI is the final gate. Later ticks service it in Step 1; a red CI is a gate failure of that unit (see [CI failures](#ci-failures)).
 
 ## Commit message
@@ -645,7 +645,7 @@ After gate steps 1–3 pass (the unit is already committed locally), run stage `
    - **Criteria covered:** the spec success criteria or the card's acceptance criteria, each with the test that verifies it (from the gate report).
    - **Delivery result:** a summary of the delivery Result block (status, tests, review findings, deviations).
    - **Quality gate:** results of steps 1–3.
-   - **Needs human attention:** assumptions, deviations, self-decided escalations, known issues, and the inline-roles line of [gate step 1](#quality-gate) when the delivery's `Execution` is `inline` — or "none".
+   - **Needs human attention:** assumptions, deviations, self-decided escalations, known issues, the inline-roles line of [gate step 1](#quality-gate) when the delivery's `Execution` is `inline`, and the artifact notes of gate step 3 — or "none".
    - For GitHub sources: `Refs #<issue>` (not `Closes`, so an ODD item with remaining outcomes stays open; close the issue when the item becomes `done`).
 3. `set_state(id, status: in-review, pr: <url>, attempts: 0, infra_attempts: 0)` (GitHub: `agent:in-review`); remove the `inflight` entry; reset `consecutive_blocked` to 0; append the PR link to the report.
 

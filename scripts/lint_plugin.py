@@ -32,6 +32,12 @@ Checks, with the standard library only:
       lines and the rule anchors; both blocks are executed in temporary directories (the reuse
       block on temporary git repositories).
 
+  Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
+  its FAIL sentences and the Artifact notes Result item between the claims table
+  and the fix list; contract-sweep names the exception; gate step 3 of the
+  agentic-backlog skill copies notes under Needs human attention and the PR body
+  bullet names them; README states the rule; self-tested on every run.
+
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
 
@@ -47,7 +53,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 KNOWN_TOOLS = {
     "Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent", "Skill",
@@ -2960,6 +2966,288 @@ def check_backlog_archive_contract(root: Path) -> None:
                 report(root / BA_SKILL, 1, BA_PREFIX + f"skill missing '{phrase}'", root)
 
 
+# Artifact-notes contract (spec: specs/artifact-notes/spec.md).
+# AN_PREFIX: prefix of every finding of the artifact-notes contract check.
+#   Validates:  n/a (constant)
+#   Fails with: n/a
+#   Invariants: every report(...) line of check_artifact_notes_contract starts
+#               with this text; it carries no check number
+AN_PREFIX = "artifact-notes contract: "
+
+AN_QGA = "agents/quality-gate-agent.md"
+AN_SWEEP = "references/contract-sweep.md"
+AN_SKILL = "skills/agentic-backlog/SKILL.md"
+AN_README = "README.md"
+
+AN_HEADING = "## Artifact notes"                     # exact stripped line, outside fences
+AN_QGA_PINS: Tuple[str, ...] = (
+    "An artifact note is not a FAIL.",                                         # P-Q1
+    "Shipped text or code that contradicts the governing artifact is a FAIL.",  # P-Q2
+    "A declared behaviour with no test or written acceptance is a FAIL.",       # P-Q3
+    "A weakened verifier is a FAIL.",                                           # P-Q4
+)
+AN_OUTPUT = "## Output"                              # section that holds the Result template
+AN_ITEM_CLAIMS = "**Contract claims**"
+AN_ITEM_NOTES = "- **Artifact notes:**"
+AN_ITEM_FIXES = "- **Failures for fix pass:**"
+AN_SWEEP_PIN = "except the artifact notes that quality-gate-agent defines"    # P-S1
+AN_STEP3_START = "3. **`quality-gate-agent`.**"     # line prefix: gate step 3 heading line
+AN_STEP4_START = "4. **PR CI.**"                     # line prefix: gate step 4 line
+AN_STEP3_PIN = ("Copy each entry of the `Artifact notes` item to the PR body under "
+                "**Needs human attention**; artifact notes never fail the gate.")  # P-B1
+AN_PR_LINE = "**Needs human attention:**"            # the Push and PR body bullet
+AN_PR_PIN = "the artifact notes of gate step 3"      # P-B2
+AN_README_PIN = "An artifact note is not a FAIL."    # P-R1
+
+# Finding label -> repo-relative file the finding is reported against.
+AN_LABELS: Dict[str, str] = {
+    "quality-gate-agent": AN_QGA,
+    "contract-sweep": AN_SWEEP,
+    "agentic-backlog": AN_SKILL,
+    "README": AN_README,
+}
+
+
+def _an_read(root: Path, rel: str) -> Tuple[str, Optional[str]]:
+    """Read root/rel for the artifact-notes contract.
+
+    Returns (text, None) on success and ("", "cannot read <rel>") when the file
+    is missing or cannot be read or decoded as UTF-8.
+
+    Validates:  none — internal, root from main(), rel from the AN_* constants
+                (or the self-test's absent path)
+    Fails with: never raises; FileNotFoundError, OSError, UnicodeDecodeError
+                -> the "cannot read <rel>" message
+    Invariants: read-only; never calls report()
+    """
+    try:
+        return (root / rel).read_text(encoding="utf-8"), None
+    except (OSError, UnicodeDecodeError):
+        return "", f"cannot read {rel}"
+
+
+def _an_result_order_ok(qga: str) -> bool:
+    """True when the first fenced block of the Output section lists the claims,
+    notes and fix-list items in that order.
+
+    Validates:  none — internal, called by _an_findings
+    Fails with: never raises
+    Invariants: pure
+    """
+    output = _section(qga, AN_OUTPUT)
+    if output is None:
+        return False
+    block: List[str] = []
+    in_block = False
+    closed = False
+    for line in output[1].split("\n"):
+        if FENCE.match(line):
+            if in_block:
+                closed = True
+                break
+            in_block = True
+        elif in_block:
+            block.append(line)
+    if not closed:
+        return False
+    positions = []
+    for item in (AN_ITEM_CLAIMS, AN_ITEM_NOTES, AN_ITEM_FIXES):
+        found = [i for i, line in enumerate(block) if item in line]
+        if not found:
+            return False
+        positions.append(found[0])
+    return positions[0] < positions[1] < positions[2]
+
+
+def _an_findings(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
+    """Pure: returns one message per violated pin (spec §3.6); [] when all hold.
+
+    Messages carry no AN_PREFIX and start with a key of AN_LABELS:
+      "quality-gate-agent missing '## Artifact notes'"
+      "quality-gate-agent missing '<pin>'"            for each of AN_QGA_PINS
+      "quality-gate-agent Result item order"
+      "contract-sweep missing '<AN_SWEEP_PIN>'"
+      "agentic-backlog step 3 missing '<AN_STEP3_PIN>'"
+      "agentic-backlog PR body missing '<AN_PR_PIN>'"
+      "README missing '<AN_README_PIN>'"
+
+    Validates:  inputs are file texts ("" when a file is missing)
+    Fails with: never raises
+    Invariants: pure and deterministic; messages come in the order of the
+                rules above; reads nothing from disk
+    """
+    found: List[str] = []
+    if _section(qga, AN_HEADING) is None:
+        found.append(f"quality-gate-agent missing '{AN_HEADING}'")
+    for pin in AN_QGA_PINS:
+        if pin not in qga:
+            found.append(f"quality-gate-agent missing '{pin}'")
+    if not _an_result_order_ok(qga):
+        found.append("quality-gate-agent Result item order")
+    if AN_SWEEP_PIN not in sweep:
+        found.append(f"contract-sweep missing '{AN_SWEEP_PIN}'")
+    lines = skill.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith(AN_STEP3_START)), None)
+    end = None
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i].startswith(AN_STEP4_START)), None)
+    if start is None or end is None or AN_STEP3_PIN not in "\n".join(lines[start:end]):
+        found.append(f"agentic-backlog step 3 missing '{AN_STEP3_PIN}'")
+    if not any(AN_PR_LINE in line and AN_PR_PIN in line for line in lines):
+        found.append(f"agentic-backlog PR body missing '{AN_PR_PIN}'")
+    if AN_README_PIN not in readme:
+        found.append(f"README missing '{AN_README_PIN}'")
+    return found
+
+
+def _an_order_mutant(qga: str) -> str:
+    """Move the first Artifact notes item line directly after the first fix-list
+    item line; remove the notes item when either line is absent.
+
+    Validates:  none — internal, called by _an_mutant_failures
+    Fails with: never raises
+    Invariants: pure
+    """
+    lines = qga.split("\n")
+    notes = next((i for i, line in enumerate(lines) if AN_ITEM_NOTES in line), None)
+    fixes = next((i for i, line in enumerate(lines) if AN_ITEM_FIXES in line), None)
+    if notes is None or fixes is None:
+        return qga.replace(AN_ITEM_NOTES, "")
+    moved = lines.pop(notes)
+    if fixes > notes:
+        fixes -= 1
+    lines.insert(fixes + 1, moved)
+    return "\n".join(lines)
+
+
+def _an_mutant_failures(qga: str, sweep: str, skill: str, readme: str,
+                        findings: Callable[[str, str, str, str], List[str]]) -> List[str]:
+    """Run every mutant case of the table below through `findings` and return
+    "<label>" for each case whose expected message is absent from the result
+    (or whose call raised; then "<label> (<ExceptionName>)").
+
+    Validates:  none — internal, called by _selftest_artifact_notes only
+    Fails with: never raises; an exception inside a case is caught and
+                returned as a failed label
+    Invariants: pure apart from calling `findings`; same case order on every
+                run; does not include the read case or the baseline
+    """
+    cases: List[Tuple[str, Callable[[], Tuple[Tuple[str, str, str, str], str]]]] = [
+        ("heading", lambda: ((qga.replace(AN_HEADING, ""), sweep, skill, readme),
+                             f"quality-gate-agent missing '{AN_HEADING}'")),
+    ]
+    for number, pin in enumerate(AN_QGA_PINS, start=1):
+        cases.append((f"P-Q{number}", lambda pin=pin: (
+            (qga.replace(pin, ""), sweep, skill, readme),
+            f"quality-gate-agent missing '{pin}'")))
+    step3 = f"agentic-backlog step 3 missing '{AN_STEP3_PIN}'"
+    pr_body = f"agentic-backlog PR body missing '{AN_PR_PIN}'"
+    cases += [
+        ("order", lambda: ((_an_order_mutant(qga), sweep, skill, readme),
+                           "quality-gate-agent Result item order")),
+        ("P-S1", lambda: ((qga, sweep.replace(AN_SWEEP_PIN, ""), skill, readme),
+                          f"contract-sweep missing '{AN_SWEEP_PIN}'")),
+        ("P-B1 removed", lambda: ((qga, sweep, skill.replace(AN_STEP3_PIN, ""), readme), step3)),
+        ("P-B1 moved", lambda: ((qga, sweep,
+                                 skill.replace(AN_STEP3_PIN, "") + "\n" + AN_STEP3_PIN + "\n",
+                                 readme), step3)),
+        ("P-B2 removed", lambda: ((qga, sweep, skill.replace(AN_PR_PIN, ""), readme), pr_body)),
+        ("P-B2 moved", lambda: ((qga, sweep,
+                                 skill.replace(AN_PR_PIN, "") + "\n" + AN_PR_PIN + "\n",
+                                 readme), pr_body)),
+        ("P-R1", lambda: ((qga, sweep, skill, readme.replace(AN_README_PIN, "")),
+                          f"README missing '{AN_README_PIN}'")),
+    ]
+    failed: List[str] = []
+    for label, build in cases:
+        try:
+            texts, expected = build()
+            if expected not in findings(*texts):
+                failed.append(label)
+        except Exception as error:  # a broken case must fail the self-test, not the lint
+            failed.append(f"{label} ({type(error).__name__})")
+    return failed
+
+
+def _selftest_artifact_notes(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
+    """For each pin, removes it from the corresponding real text and asserts
+    _an_findings reports at least one finding; also asserts the unmodified
+    texts give []. Returns one message per self-test failure.
+
+    Each mutant must yield its expected message (which is at least one
+    finding). Mutants: heading, each AN_QGA_PINS entry, order, P-S1,
+    P-B1 removed, P-B1 moved, P-B2 removed, P-B2 moved, P-R1; plus the read
+    case: _an_read on an absent path gives "cannot read <path>"; plus the
+    meta case: _an_mutant_failures with a stub findings function that always
+    returns [] must report every mutant label (so a self-test that cannot
+    detect anything is itself detected).
+
+    Validates:  none — internal, texts read by check_artifact_notes_contract
+    Fails with: never raises; a mutant that does not yield its expected
+                message -> "self-test: <label> not detected"; an exception in
+                a case -> "self-test: <label> not detected (<ExceptionName>)";
+                unmodified texts with findings -> "self-test: baseline not clean";
+                the stub run missing any label -> "self-test: meta not detected"
+    Invariants: writes no file; the read case uses a path inside a fresh
+                tempfile.TemporaryDirectory() that it never creates
+    """
+    failures: List[str] = []
+    try:
+        if _an_findings(qga, sweep, skill, readme):
+            failures.append("self-test: baseline not clean")
+    except Exception:  # a broken case must fail the self-test, not the lint
+        failures.append("self-test: baseline not clean")
+    for label in _an_mutant_failures(qga, sweep, skill, readme, _an_findings):
+        name, _, detail = label.partition(" (")
+        failures.append(f"self-test: {name} not detected" + (f" ({detail}" if detail else ""))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            if _an_read(Path(tmp), "absent.md") != ("", "cannot read absent.md"):
+                failures.append("self-test: read not detected")
+    except Exception as error:  # a broken case must fail the self-test, not the lint
+        failures.append(f"self-test: read not detected ({type(error).__name__})")
+    calls: List[int] = []
+
+    def stub(*texts: str) -> List[str]:
+        calls.append(1)
+        return []
+
+    try:
+        stubbed = _an_mutant_failures(qga, sweep, skill, readme, stub)
+        if not calls or len(stubbed) != len(calls):
+            failures.append("self-test: meta not detected")
+    except Exception:  # a broken case must fail the self-test, not the lint
+        failures.append("self-test: meta not detected")
+    return failures
+
+
+def check_artifact_notes_contract(root: Path) -> None:
+    """Reads the four files, reports every _an_findings message and every
+    self-test failure with AN_PREFIX; never alters other checks.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed AN_PREFIX: "cannot read <path>" at that path, line 1;
+                an _an_findings message at the AN_LABELS file of its label,
+                line 1; a self-test failure at scripts/lint_plugin.py, line 1
+    Invariants: reads AN_QGA, AN_SWEEP, AN_SKILL and AN_README only; appends
+                to `problems` only; never alters other checks; called from
+                main() after the existing checks
+    """
+    texts: List[str] = []
+    for rel in (AN_QGA, AN_SWEEP, AN_SKILL, AN_README):
+        text, error = _an_read(root, rel)
+        texts.append(text)
+        if error is not None:
+            report(root / rel, 1, AN_PREFIX + error, root)
+    for message in _an_findings(texts[0], texts[1], texts[2], texts[3]):
+        label = next(key for key in AN_LABELS if message.startswith(key))
+        report(root / AN_LABELS[label], 1, AN_PREFIX + message, root)
+    for message in _selftest_artifact_notes(texts[0], texts[1], texts[2], texts[3]):
+        report(root / "scripts" / "lint_plugin.py", 1, AN_PREFIX + message, root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -2977,6 +3265,7 @@ def main() -> int:
     check_gate_output_contract(root)
     check_cheap_gate_contract(root)
     check_backlog_archive_contract(root)
+    check_artifact_notes_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
