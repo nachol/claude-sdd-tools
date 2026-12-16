@@ -5,7 +5,7 @@ This phase observes every acceptance test passing on the changed tree and record
 - SC-5: the green eval runs;
 - the scope of the change (spec §1.1).
 
-Everything is appended to `$JOB_TMP/red-green.md` under `## Green` and relayed into the delivery's final report. Nothing in this phase is committed.
+Everything is appended to `$JOB_TMP/red-green.md` under `## Green` and relayed into the delivery's final report. Nothing in this phase is committed, except `specs/one-suite-per-unit/red-green.md` (PD-4: the loop copies it in with paths scrubbed).
 
 This phase changes no repository file unless a run fails (see each step's notes). A failing run is fixed in the skill or agent text, within the exact strings of spec §3. It is never fixed by loosening a grader, the prompt, or a lint pin.
 
@@ -32,7 +32,7 @@ Defensive contract: n/a. This is a verification step and exposes no symbol.
 - Run the lint twice and compare `git status --porcelain` before and after. The lint must not write files.
 - Expected `git status --porcelain` entries:
   - modified: `CLAUDE.md`, `README.md`, `agents/test-agent.md`, `scripts/lint_plugin.py`, `skills/agentic-backlog/SKILL.md`, `skills/agentic-implement/SKILL.md`, `skills/agentic-odd-deliver/SKILL.md`;
-  - untracked: `evals/implement-scoped-verification/`, `evals/odd-deliver-scoped-verification/`;
+  - untracked: the five new eval folders `evals/implement-scoped-verification/`, `evals/odd-deliver-scoped-verification/`, `evals/gate-step1-lint-segment/`, `evals/implement-scoped-verification-fails/` and `evals/odd-deliver-scoped-verification-fails/`, and `specs/one-suite-per-unit/red-green.md` (PD-4);
   - untracked folders that existed before the unit, such as `specs/one-suite-per-unit/`.
   
   `evals/results/` is git-ignored. Anything else is out of scope: revert it, or explain it in the report. Files changed later by docs-agent inside the delivery are acceptable only if they are among the entries above.
@@ -120,7 +120,7 @@ Defensive contract: n/a. This is a scratch verification script and exposes no sy
 
 ## Step 3.3 — Green eval runs (SC-1, SC-2, SC-5)
 
-**Goal:** Each new eval case passes all three graders on the changed skills. Together with the red runs of Phase 1, this demonstrates SC-5.
+**Goal:** Each of the two original eval cases passes all three graders (for the cases added by fix passes, see PD-4) on the changed skills. Together with the red runs of Phase 1, this demonstrates SC-5.
 
 **File(s):** `$JOB_TMP/red-green.md` (append `### Eval implement-scoped-verification` and `### Eval odd-deliver-scoped-verification` under `## Green`)
 

@@ -160,3 +160,11 @@ Red (copy of `origin/main` via `git archive` in `<scratch>/red`, case folder cop
 ```
 
 Both cases fail on main for the new fields (lint segment, scoped counts) and pass on this branch.
+
+### Fix pass — all-passing-no grader
+
+Added `evals/implement-scoped-verification-fails/graders/all-passing-no.md` (`type: regex`, pattern `all passing:\**\s*no\b`). Spec §3.3 row 1 and EC-11 require `all passing: no`, and no other grader asserted it. The case now has 4 graders.
+
+Green (this branch, `--case implement-scoped-verification-fails --runs 1 --threshold 1`, temp `<eval-tmp>`, scratch `<scratch>`): score 1.00, 1 run, $0.13. All four graders matched: `all-passing-no`, `lint-segment`, `scoped-counts`, `status-partial`. The trace was removed with the eval temp directory, so the final message is not preserved; its `Tests:` line matched `all passing: no`, `3 passed, 1 failed, 0 skipped` and `lint: ruff check . — exit 1`, and its `Status:` line matched `PARTIAL`.
+
+Red on main, recomputed from the recorded run above (final message `- **Tests:** 3, all passing: no`): `status-partial` and `all-passing-no` pass, `lint-segment` and `scoped-counts` fail, so red is 2 of 4 graders. `all-passing-no` is a guard that passes on main, not a red signal. No new red run was made.
