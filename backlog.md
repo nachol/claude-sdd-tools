@@ -297,6 +297,34 @@ links:
 4. Lint pins both rules and the case-to-file declaration, and the README documents the profile and how a case declares what it covers.
 5. Eval cases show both sides of each rule. For change 1, a review with only artifact mismatches is a PASS with notes, and a review with a contradicting skill is a FAIL. For change 2, a markdown-only change runs the subset, and a script change runs the full suite.
 
+## Loop-state spec cleanup
+
+```yaml
+id: P150-state-spec
+title: Loop-state spec cleanup
+status: hold
+links:
+  - specs/loop-state-in-pr/spec.md
+  - specs/loop-state-in-pr/plan/00-overview.md
+  - skills/agentic-backlog/SKILL.md
+```
+
+**Change.** Bring `specs/loop-state-in-pr/` in line with the merged code. PR #14 was merged on 2026-12-16 with these spec and plan findings still open from its last quality review. Its code, tests and merge passed. Four groups:
+1. **NFR-2 bounds.** Rewrite the remote-call bounds to match the skill's worst cases, or narrow the skill to fit the bounds. Three cases are understated:
+   - queued `pr-state-block` and `pr-label-remove` entries can accumulate, because the skill appends and never replaces;
+   - the label ensure also fires on a tick-start retry of a blocked block;
+   - "Collaborator permission" is called once per comment, not once per author.
+2. **NFR-1 cost.** The case `backlog-reconstructs-from-pr-block` costs US$0.31–0.38 per run against a US$0.30 target. Accept the overrun in a Decision Log row, or make the case cheaper.
+3. **Plan checklist.** The Delivery Checklist and Conventions of `plan/00-overview.md` name lint docstring item 12; the loop-state check is item 15.
+4. **Wording.** §3.3 runtime rows 3–4 lack the "review only" note that EC-11 and EC-23 carry.
+
+**Why.** These are text mismatches, not defects in the shipped skill. The item is on hold because P150-text-gate-1 makes such mismatches notes rather than failures once the plugin is updated. Change 1 has one behavioural option, keeping one queued entry per item and operation, which would also cap the retry cost.
+
+**Success criteria.**
+1. Every NFR-2 row is true for the delivered skill, or the skill is narrowed to the row.
+2. NFR-1 is met, or a Decision Log row accepts the measured cost.
+3. The plan's Delivery Checklist is true on `main`.
+
 ## Release 1.5.0
 
 ```yaml
