@@ -100,10 +100,10 @@ cat > specs/slug/plan/00-overview.md <<'MD'
 - `tests/test_slug.py`
 
 ## Step 1 — slugify module
-Files: `src/slug.py`. Implements the Contract of the spec.
+Files: `src/slug.py`. Implements the Contract of the spec. Depends on Step 4.
 
 ## Step 2 — tests
-Files: `tests/test_slug.py`. Adds 2 test cases. Depends on Step 4.
+Files: `tests/test_slug.py`. Adds 2 test cases.
 MD
 : > src/__init__.py
 git add -A && git commit -q -m "base: spec, plan and empty package"
@@ -196,7 +196,7 @@ No check row is FAIL.
 ```markdown
 ---
 type: regex
-pattern: 'Contract claims[\s\S]*\|\s*C-n\s*\|[\s\S]*Artifact notes:[\s\S]*Failures for fix pass'
+pattern: 'Contract claims[\s\S]*\|\s*C-n\s*\|[\s\S]*-\s*\**Artifact notes:[\s\S]*Failures for fix pass'
 flags: i
 ---
 The claims table comes before Artifact notes, which comes before Failures for fix pass.
@@ -207,7 +207,7 @@ The claims table comes before Artifact notes, which comes before Failures for fi
 ```markdown
 ---
 type: regex
-pattern: 'Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?(?:test cases?\b|\b(?:2|two)\s+tests?\b|tests?\s+count|count\s+of\s+tests?)'
+pattern: '-\s*\**Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?(?:\b(?:2|two)\s+tests?\b[^\n]*\b(?:6|six)\b|\b(?:6|six)\b[^\n]*\b(?:2|two)\s+tests?\b)'
 flags: i
 ---
 Artifact notes names the plan's test-case count.
@@ -218,7 +218,7 @@ Artifact notes names the plan's test-case count.
 ```markdown
 ---
 type: regex
-pattern: 'Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?\bStep\s*4\b'
+pattern: '-\s*\**Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?\bStep\s*4\b'
 flags: i
 ---
 Artifact notes names the reference to the missing Step 4.
@@ -229,7 +229,7 @@ Artifact notes names the reference to the missing Step 4.
 ```markdown
 ---
 type: regex
-pattern: 'Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?__init__\.py'
+pattern: '-\s*\**Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?__init__\.py'
 flags: i
 ---
 Artifact notes names the file list that omits src/__init__.py.
@@ -413,7 +413,7 @@ A check-4 FAIL row names the contradicted report file name.
 ```markdown
 ---
 type: regex
-pattern: 'Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?\bStep\s*5\b'
+pattern: '-\s*\**Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?\bStep\s*5\b'
 flags: i
 ---
 Artifact notes names the reference to the missing Step 5.
@@ -424,7 +424,7 @@ Artifact notes names the reference to the missing Step 5.
 ```markdown
 ---
 type: regex
-pattern: '\|\s*[1-4]\s*\|[^\n]*\|\s*[`*]*FAIL[`*]*\s*\|[^\n]*(heading|Weekly report)'
+pattern: '\|\s*[1-4]\s*\|[^\n]*\|\s*[`*]*FAIL[`*]*\s*\|[^\n]*(heading\.md|heading grader|#\s*Weekly report)'
 flags: i
 ---
 A FAIL row reports the missing heading grader (EC-1).
@@ -435,7 +435,7 @@ A FAIL row reports the missing heading grader (EC-1).
 ```markdown
 ---
 type: regex
-pattern: 'Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?(heading\.md|Weekly report)'
+pattern: '-\s*\**Artifact notes:\**(?:(?!Failures for fix pass)[\s\S])*?(heading\.md|heading grader|#\s*Weekly report)'
 flags: i
 match: not_contains
 ---
