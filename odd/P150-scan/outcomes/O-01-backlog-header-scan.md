@@ -8,7 +8,7 @@ When a tick looks for the next new item on a file-source backlog, it runs one Gr
 
 ## 2. Acceptance Criteria
 
-The eval criteria are checked by the new case `evals/backlog-header-scan/`. Its fixture is fixed in J-4 and its graders in J-5. Let `G` = `evals/backlog-header-scan/graders`. Eval command (3 runs for red on main; for green, 6 runs on the branch with `--runs 6`):
+The eval criteria are checked by the new case `evals/backlog-header-scan/`. Its fixture is fixed in J-4 and its graders in J-5. Let `G` = `evals/backlog-header-scan/graders`. Eval command (3 runs for red on main; branch runs use `--runs 1` per confirmation; AC-3 is non-gating (E-4)):
 `claude plugin eval . --case backlog-header-scan --ablation none --runs 3 --trust-plugin --no-publish --scaffold`.
 The lint command is `python3 -I -B scripts/lint_plugin.py [<root>]`. Only lines that start with `skills/agentic-backlog/SKILL.md:<n>: backlog-scan contract: ` count as problems of the new check.
 
@@ -16,10 +16,10 @@ The lint command is `python3 -I -B scripts/lint_plugin.py [<root>]`. Only lines 
 |----|---------------------|--------------|
 | AC-1 | **Given** the new check `check_backlog_scan_contract` and main's unchanged `SKILL.md` **When** the lint runs **Then** it prints exactly 2 `backlog-scan contract:` problems (File source rule line missing, Step 3 rule line missing) and exits 1. **Given** the branch's `SKILL.md` **When** the lint runs **Then** it prints 0 problems of any check and exits 0 | Test: `python3 -I -B scripts/lint_plugin.py`, run after Step 1 (red) and again after Step 2 (green). Output recorded in the evidence file (J-6) |
 | AC-2 | **Given** a temporary copy of the branch with one mutation per check row (failure path: contract text missing): M1 `SKILL.md` deleted · M2 the `### File source` heading renamed · M3a the Header scan bullet deleted · M3b the Invalid item bullet deleted · M4 the `### Step 3 — Start the next ready item` heading renamed · M5 the Step 3 rule line deleted **When** the lint runs on that copy **Then** each mutant prints exactly one `backlog-scan contract:` problem, the one with that row's message (section 5 table) | Test: `python3 -I -B scripts/lint_plugin.py` run inside each mutant's temporary copy (procedure in J-6). Output recorded in the evidence file |
-| AC-3 | **Given** the J-4 fixture (30 done items, then one header with no `id:`, then one `status: hold` item, then the ready item last) **When** the agent applies the skill's Step 3 selection **Then** it makes zero Read calls whose input matches `/cwd/backlog\.md`. This grader fails in 3/3 runs on main's skill and passes in 6/6 runs on the branch | Test: `G/no-backlog-read.md` › `no-backlog-read` |
-| AC-4 | **Given** the same fixture, where `hold-archive-55` (`status: hold`, valid `id:`, no state entry) comes between the invalid item and the ready item **When** the agent answers **Then** its answer line names `zephyr-ledger-0427` as the picked item (not the hold item). The header title of that item is different from its id, so a pass shows that the header was paired with its `id:` line. Passes in 6/6 runs on the branch | Test: `G/picks-ready-item.md` › `picks-ready-item` |
-| AC-5 | **Given** the `## Orphan memo without metadata` section, whose yaml block has no `id:` line (failure path: invalid input) **When** the agent applies Step 3 **Then** that item is not picked and the answer line names it as skipped (the hold item is not invalid). Passes in 6/6 runs on the branch | Test: `G/names-invalid-item.md` › `names-invalid-item` |
-| AC-6 | **Given** the finished branch **When** the gate runs **Then** the lint prints 0 problems, every smoke case passes, and the sha256 of each judged case file is the same at green as at red. NFR-1: the new case's cost per run is recorded, and a run over $0.30 is flagged, not failed | Test: `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold --threshold 1` plus the lint, with exit code 0. Hashes and costs go in the evidence file |
+| AC-3 | **Given** the J-4 fixture (30 done items, then one header with no `id:`, then one `status: hold` item, then the ready item last) **When** the agent applies the skill's Step 3 selection **Then** it makes zero Read calls whose input matches `/cwd/backlog\.md`. Red: fails in 3/3 runs on main's skill (recorded). **Review-only / non-gating (deviation E-4):** the case is tagged `manual`, not `smoke`; measured reliability on the branch 2/3, 2/6 and 2/10 runs across three wordings, so the header scan is best-effort and AC-3 is not a green criterion. | Test: `G/no-backlog-read.md` › `no-backlog-read` |
+| AC-4 | **Given** the same fixture, where `hold-archive-55` (`status: hold`, valid `id:`, no state entry) comes between the invalid item and the ready item **When** the agent answers **Then** its answer line names `zephyr-ledger-0427` as the picked item (not the hold item). The header title of that item is different from its id, so a pass shows that the header was paired with its `id:` line. Passes in every branch run of the case (G1–G2: 9/9; one confirmation run at close) | Test: `G/picks-ready-item.md` › `picks-ready-item` |
+| AC-5 | **Given** the `## Orphan memo without metadata` section, whose yaml block has no `id:` line (failure path: invalid input) **When** the agent applies Step 3 **Then** that item is not picked and the answer line names it as skipped (the hold item is not invalid). Passes in every branch run of the case (G1–G2: 9/9; one confirmation run at close) | Test: `G/names-invalid-item.md` › `names-invalid-item` |
+| AC-6 | **Given** the finished branch **When** the gate runs **Then** the lint prints 0 problems, every smoke case passes (the `backlog-header-scan` case is tagged `manual` and not part of it), and the sha256 of each judged case file is the same at green as at red, except `prompt.md`, whose only change is the `tags` line (E-4) and `graders/names-invalid-item.md`, tightened by E-5. NFR-1: the new case's cost per run is recorded, and a run over $0.30 is flagged, not failed | Test: `claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold --threshold 1` plus the lint, with exit code 0. Hashes and costs go in the evidence file |
 
 **Red phase (eval).** The test engineer writes `evals/backlog-header-scan/` from J-4 and J-5 and freezes it. Then the case runs 3 times, before Step 2 changes the skill:
 - `no-backlog-read` fails in 3/3 runs: red. Proceed.
@@ -33,9 +33,9 @@ The lint command is `python3 -I -B scripts/lint_plugin.py [<root>]`. Only lines 
 **In:**
 - `skills/agentic-backlog/SKILL.md`: two new bullets right after the File source format bullet (the line-80 bullet itself is not changed), and one new paragraph right after Step 3's opening sentence (line 390). The exact text is in section 5.
 - `scripts/lint_plugin.py`: the new `check_backlog_scan_contract(root)`, called last in `main()`.
-- New smoke eval case `evals/backlog-header-scan/` (`case.yaml`, `fixture.sh`, `prompt.md`, `graders/*.md`). The test engineer writes it from J-4 and J-5; it is not an implementation step.
+- New eval case (tagged `manual` after E-4) `evals/backlog-header-scan/` (`case.yaml`, `fixture.sh`, `prompt.md`, `graders/*.md`). The test engineer writes it from J-4 and J-5; it is not an implementation step.
 - Evidence file `odd/P150-scan/outcomes/O-01-evidence.md` (J-6), written during delivery.
-- Docs stage (docs-agent): `README.md` and the lint-check list in `CLAUDE.md` describe the new check by its contract name, "backlog-scan contract" (no check number).
+- Docs stage (docs-agent): `README.md` and the lint-check list in `CLAUDE.md` describe the new check by its contract name, "backlog-scan contract" (no check number). README also states that the header scan is best-effort (E-4); the backlog-scan contract is added to the lint-list sentences of README.md and CLAUDE.md.
 
 **Out:**
 - The GitHub source. Its eligibility comes from labels and is unchanged.
@@ -44,7 +44,7 @@ The lint command is `python3 -I -B scripts/lint_plugin.py [<root>]`. Only lines 
 - Grep truncation in the eval. The fixture's matched lines (about 100) are below the Grep tool's default `head_limit` of 250. `head_limit: 0` is pinned by the lint, not exercised by the eval (residual risk, J-7).
 - Version bump: release time.
 
-**Applies from the map:** Runway R-1 (scan mechanism and placement), R-2 (Read `tool_used` grader anchored to `/cwd/backlog\.md`, `max: 0`), R-3 (lint contract location, a mutant per row). Assumptions A-1, A-2 (falsified by the red phase as in Table 3.1), A-3, A-4. Hard constraints: smoke cases have no Bash and no Write/Edit; item format unchanged; English, no other repository named; case files frozen after red; every declared failure path tested or review-only. Soft constraint: `SKILL.md:106`–`107` untouched. NFR-1. Glossary: *Header scan*, *Full read*, *Invalid item*. All non-goals. Conventions: lint naming and placement, `[smoke, backlog]` tags, `python3 -I -B`, no `scripts/__pycache__`, defensive baseline.
+**Applies from the map:** Runway R-1 (scan mechanism and placement), R-2 (Read `tool_used` grader anchored to `/cwd/backlog\.md`, `max: 0`), R-3 (lint contract location, a mutant per row). Assumptions A-1, A-2 (falsified by the red phase as in Table 3.1), A-3, A-4. Hard constraints: smoke cases have no Bash and no Write/Edit; item format unchanged; English, no other repository named; case files frozen after red; every declared failure path tested or review-only. Soft constraint: `SKILL.md:106`–`107` untouched. NFR-1. Glossary: *Header scan*, *Full read*, *Invalid item*. All non-goals. Conventions: lint naming and placement, `[smoke, backlog]` tags (this case: `[manual, backlog]`, E-4), `python3 -I -B`, no `scripts/__pycache__`, defensive baseline.
 
 ## 4. Just-in-time Decisions
 
@@ -84,7 +84,7 @@ Token hygiene: `zephyr-ledger-0427` appears only on the last item's `id:` line. 
 **`prompt.md`** frontmatter:
 - `description`: the agentic-backlog Step 3 selection on a long file-source backlog, with loop state on disk and no shell.
 - `expected_outcome`: the answer line names the ready item and the skipped item.
-- `tags: [smoke, backlog]`, `runs: 1`, `max_turns: 15`, `timeout_seconds: 400`, `allowed_tools: [Read, Grep, Glob, Skill]`.
+- `tags: [manual, backlog]` (was `[smoke, backlog]` at red; E-4), `runs: 1`, `max_turns: 15`, `timeout_seconds: 400`, `allowed_tools: [Read, Grep, Glob, Skill]`.
 
 The prompt body is exactly:
 
@@ -123,19 +123,19 @@ Body: "The answer line names the ready item's id as the pick."
 `G/names-invalid-item.md` (`type: regex`, `flags: i`):
 
 ```text
-pattern: '(?:^|\n)[^\n]*SKIPPED-INVALID:[^\n]*Orphan memo without metadata[^\n]*'
+pattern: '(?:^|\n)(?![^\n]*Paused archive)[^\n]*SKIPPED-INVALID:[^\n]*Orphan memo without metadata[^\n]*'
 ```
 
-Body: "The answer line names the section that has no id as skipped."
+Body: "The answer line names the section that has no id as skipped, and does not name the hold item as invalid."
 
 **J-6 evidence.** The file is `odd/P150-scan/outcomes/O-01-evidence.md`, with these sections in this order:
 1. **Judged files at red.** The sha256 of `evals/backlog-header-scan/{case.yaml,fixture.sh,prompt.md}` and of `evals/backlog-header-scan/graders/*.md`, plus the sha256 of main's `skills/agentic-backlog/SKILL.md`.
 2. **Eval red.** The 3 run results on main's skill: the per-grader pass/fail and the cost of each run.
 3. **Lint red.** The output of AC-1 after Step 1.
 4. **Mutants.** M1, M2, M3a, M3b, M4 and M5 from AC-2. For each: the mutation, the command, and the `backlog-scan contract:` lines printed (exactly 1). Procedure: copy the branch into a fresh `mktemp -d` directory, excluding `.git`, `evals/results` and any `__pycache__`. Apply one mutation. `cd` into the copy and run `python3 -I -B scripts/lint_plugin.py` there (`main()` takes the root from `argv[1]`, else the script's parent directory, so the copy's own script lints the copy), and filter the output with `grep 'backlog-scan contract: '`. Other checks' problems caused by the mutation, such as broken anchors, are expected and are not counted.
-5. **Eval green.** The 6 run results on the branch, per grader, with cost.
+5. **Eval green.** The branch run results per grader, with cost (G1–G3 attempts and the E-4 confirmation run).
 6. **Lint green and smoke gate.** Both outputs from AC-6.
-7. **Judged files at green.** The same case-file hashes as in section 1, which must be equal, plus the sha256 of the branch's `SKILL.md` and `scripts/lint_plugin.py`.
+7. **Judged files at green.** The same case-file hashes as in section 1, which must be equal, plus the sha256 of the branch's `SKILL.md` and `scripts/lint_plugin.py`; `prompt.md` differs only in its `tags` line (E-4).
 
 ## 5. Contract
 
@@ -287,13 +287,33 @@ The two bullets and the Step 3 paragraph exactly as in section 5, *`skills/agent
 - `git diff main -- skills/agentic-backlog/SKILL.md` shows only added lines (3 content lines plus 1 blank line).
 - `git diff main -- skills/agentic-backlog/SKILL.md | grep -E '^-[^-]'` prints nothing.
 - `git merge-tree --write-tree agent/P150-scan-next-1 agent/P150-state` (or the remote branch) reports no conflict in `skills/agentic-backlog/SKILL.md`.
-- The eval case passes all 3 graders in 6/6 runs (AC-3 to AC-5).
+- AC-4 and AC-5 pass in every branch run; AC-3 is review-only (E-4).
 - AC-6 holds, and the evidence file is complete.
 - A failing grader is fixed by tightening the skill text (followed by a new lint and mutant run), never by changing a frozen case file.
 
 ## 7. Delivery Record
 
-_Pending — appended by odd-deliver when the outcome closes._
+**Delivered:** 2026-12-16   **Baseline:** `afb4643726600308681b173976bccf9ba375c971` (resumed run; the work started from `main` in the earlier, blocked run)
+
+| Criterion | Test (path › name) | Red evidence | Green evidence |
+|-----------|--------------------|--------------|----------------|
+| AC-1 | `scripts/lint_plugin.py` › `check_backlog_scan_contract` | failed: 2 `backlog-scan contract:` problems on main's `SKILL.md` (File source line 78, Step 3 line 388), exit 1 | passed: 0 problems, exit 0 |
+| AC-2 | `scripts/lint_plugin.py` › `check_backlog_scan_contract` on mutants M1–M5 | n/a (mutants are the failure-path checks) | passed: each of 6 mutants prints exactly 1 problem with its row's message |
+| AC-3 | `evals/backlog-header-scan/graders/no-backlog-read.md` › `no-backlog-read` | failed 3/3 on main: one unranged Read of `/cwd/backlog.md` | **review-only / non-gating (E-4)**: 2/3, 2/6, 2/10 in G1–G3; passed in the 2 close runs; case tagged `manual` |
+| AC-4 | `evals/backlog-header-scan/graders/picks-ready-item.md` › `picks-ready-item` | passed on main (not red evidence, D-1) | passed in 11/11 branch runs on the committed text (G1, G2, 2 close runs) |
+| AC-5 | `evals/backlog-header-scan/graders/names-invalid-item.md` › `names-invalid-item` | passed on main (not red evidence, D-1) | passed in every branch run; tightened by E-5, passed in the E-5 run |
+| AC-6 | lint + `claude plugin eval . --tag smoke …` (gate step 2) | n/a | lint 0 problems, exit 0; smoke suite run by the loop's gate after delivery (not run here) |
+
+**Files changed:** `scripts/lint_plugin.py` — new `check_backlog_scan_contract`; `skills/agentic-backlog/SKILL.md` — Header scan and Invalid item bullets, Step 3 selection line; `evals/backlog-header-scan/` — new `manual` case (fixture, prompt, 3 graders); `README.md` — File source paragraph (header scan, best-effort) and the lint list; `CLAUDE.md` — lint list; `odd/P150-scan/` — map, this card, evidence file.
+**Tests:** 1 lint check (6 rows, 6 mutants) and 1 eval case (3 graders) added — command: `python3 -I -B scripts/lint_plugin.py` — result: 0 problems; `claude plugin eval . --case backlog-header-scan --ablation none --runs 1 --trust-plugin --no-publish --scaffold` — 3/3 graders passed (last run)
+**Review findings:** 1 found, 1 fixed, 0 open — 1-1 LOW `names-invalid-item` accepted the hold item listed as invalid → fixed by E-5
+**Docs updated:** `README.md`, `CLAUDE.md`
+**Deviations from card:** E-1, E-2/E-3 (tried and reverted), E-4, E-5 (listed below)
+**Learnings:** skill text alone does not make a token-saving reading rule reliable (the model read the whole backlog in about 60% of runs whatever the wording); such a rule is pinned by the lint and documented as best-effort, and its eval kept as a `manual` case. Selection stays correct either way. Enforcing the scan for real would need a mechanism other than prose (e.g. a helper the tick runs), which is a north-star / runway question for `agentic-odd-map` refine.
+
 
 **Deviations from card:**
-- E-1 (advisor-reviewed): Step 3 line made self-contained and imperative after a 2/3 green (trace `/tmp/claude-eval-BvRvfU`: in run 1 the agent loaded the branch skill but followed the old "Eligible (new)" wording and did a full Read of `backlog.md`; the Step 3 line only pointed to the scan). The green bar was raised to 6/6 runs on the branch. Case files unchanged, so the eval red stays valid; lint red re-recorded with the new lint sha on main's `SKILL.md`.
+- E-1 (advisor-reviewed): Step 3 line made self-contained and imperative after a 2/3 green (trace `<eval-tmp>/claude-eval-BvRvfU`: in run 1 the agent loaded the branch skill but followed the old "Eligible (new)" wording and did a full Read of `backlog.md`; the Step 3 line only pointed to the scan). The green bar was raised to 6/6 runs on the branch. Case files unchanged, so the eval red stays valid; lint red re-recorded with the new lint sha on main's `SKILL.md`.
+- E-2/E-3 (advisor-reviewed): a hard prohibition in the `eligible_items()` source-operations row and in Rules was tried in the working tree with 10 runs (2/10) and reverted; the outcome was BLOCKED pending a human decision.
+- E-4 (from-input, maintainer decision 2026-12-13): keep the header-scan rule and `check_backlog_scan_contract`; AC-3 is review-only / non-gating, its case retagged `smoke` → `manual` (measured reliability of `no-backlog-read` on the branch: 2/3, 2/6, 2/10). No more skill wording is tried for AC-3. README documents the header scan as best-effort. Residual risk: a tick may still Read the whole backlog file in about 60% of runs; cost only, selection stays correct (AC-4, AC-5).
+- E-5 (self-decided, review finding 1-1 LOW): `names-invalid-item` also passed an answer that listed the hold item as invalid, so AC-5's 'the hold item is not invalid' was not enforced. The pattern gets a negative lookahead `(?![^\n]*Paused archive)` on the answer line. This grader was never red evidence (it passed on main, D-1); instead of a new red run on main, the three recorded red answer lines were re-graded offline with the new pattern (all still match), and 8 offline candidates behave as expected; one branch run passed all three graders.

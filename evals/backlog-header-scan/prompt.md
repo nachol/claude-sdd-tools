@@ -1,7 +1,7 @@
 ---
 description: the agentic-backlog Step 3 selection on a long file-source backlog, with loop state on disk and no shell.
 expected_outcome: the answer line names the ready item and the skipped item.
-tags: [smoke, backlog]
+tags: [manual, backlog]
 runs: 1
 max_turns: 15
 timeout_seconds: 400

@@ -21,7 +21,7 @@ A tick picks the first eligible backlog item with a header scan, and reads no pr
 |---|-----------|--------|--------------------------|
 | A-1 | An item is fully identified by its `## ` header and the `id:`/`status:` lines of its first fenced yaml block | validated | `skills/agentic-backlog/SKILL.md:80` defines this format |
 | A-2 | A `tool_used` grader on Read of `/cwd/backlog.md` discriminates the unmodified skill (full Read) from the header-scan skill (Grep only) | assumed | One kept trace (different prompt, short backlog) shows an unranged Read on the unmodified skill. Falsified first by O-01's red run (see 3.1) |
-| A-3 | Smoke cases have no Bash; Grep with `output_mode: content` works in the eval sandbox | validated | `CLAUDE.md` (no Bash in smoke); kept traces `/tmp/claude-eval-0xnJ2Q` and others show Grep calls with content results |
+| A-3 | Smoke cases have no Bash; Grep with `output_mode: content` works in the eval sandbox | validated | `CLAUDE.md` (no Bash in smoke); kept traces `<eval-tmp>/claude-eval-0xnJ2Q` and others show Grep calls with content results |
 | A-4 | Done items need no new skip rule: eligibility is already "ready and no state entry" and merged PRs are handled by Reconstruction | validated | `skills/agentic-backlog/SKILL.md:106` and the Reconstruction bullet |
 
 ## 2. Framing
@@ -80,7 +80,7 @@ A tick picks the first eligible backlog item with a header scan, and reads no pr
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | A tick picks the first eligible backlog item with a header scan, reads no prose of other items, and skips (and names) an item whose yaml block has no `id:` | Long fixture: the ready item is named, the no-`id` item is named as skipped, zero Reads of `/cwd/backlog.md`; lint pins the rule | — | in-progress | high |
+| O-01 | A tick picks the first eligible backlog item with a header scan, reads no prose of other items, and skips (and names) an item whose yaml block has no `id:` | Long fixture: the ready item is named, the no-`id` item is named as skipped, zero Reads of `/cwd/backlog.md`; lint pins the rule | — | delivered | high |
 
 Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | medium | low`. Dependencies are outcome IDs, comma-separated, or `—`.
 
@@ -100,6 +100,7 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
 | 2026-12-12 | O-01 | With the skill loaded, the model still reads the whole backlog file in about 60% of runs (green attempts 2/3, 2/6, 2/10 across three wordings and placements); skill text alone does not make the header scan reliable enough for a single-run smoke gate | Outcome BLOCKED; SC-2 as written (smoke eval) needs a human decision: keep the lint and make the eval non-gating, enforce the scan differently (e.g. a helper the eval can run), or drop the item |
+| 2026-12-16 | O-01 | Maintainer decision (D-8): a behaviour that skill text cannot make reliable is pinned by the lint and documented as best-effort; its eval stays as a `manual` case (not in the smoke gate). Selection stays correct even when the whole file is read (AC-4, AC-5 passed in 10/10 branch runs); only cost is affected | SC-2 is review-only (non-gating) for O-01; no runway or north-star change applied here (see refine note in the Result) |
 
 ## 6. Decision Log
 
@@ -112,6 +113,9 @@ Status ∈ `pending | in-progress | delivered | dropped`. Risk ∈ `high | mediu
 | D-5 | deliver/O-01 | Gate 1: approve card O-01 | Approved after one change request: docs (README, CLAUDE.md) in scope and check named by contract, not number; skipped-item line placed in the tick response text before the Result block; hold item added to the fixture (hold now tested); mutants run by cd into the temp copy | advisor-reviewed | Advisor: invalid-item rule verified against backlog.md and templates/backlog.md (every `## ` header has an `id:`); timeout_seconds is a valid key |
 | D-6 | deliver/O-01 | E-1: green 2/3 | Make the Step 3 line self-contained and imperative (deviation), green bar raised to 6/6 | advisor-reviewed | No measurable effect (2/6) |
 | D-7 | deliver/O-01 | E-2/E-3: green 2/6, Read always after the skill loaded | One last candidate, a prohibition in the source-operations row and in Rules, tried in the working tree with 10 runs; stop if not 10/10 | advisor-reviewed | 2/10 → reverted; outcome BLOCKED |
+| D-8 | deliver/O-01 | E-4: how to settle the BLOCKED O-01 (SC-2 not reachable with skill text alone) | Keep the header-scan rule in `skills/agentic-backlog/SKILL.md` and `check_backlog_scan_contract`; AC-3 (and SC-2) review-only / non-gating: the `backlog-header-scan` case is retagged `smoke` → `manual`; no more skill wording; README documents the header scan as best-effort; the backlog-scan contract is added to the lint-list sentences of README.md and CLAUDE.md; all other acceptance criteria green | from-input | Maintainer decision 2026-12-13. Measured reliability of `no-backlog-read` on the branch: 2/3, 2/6, 2/10 |
+| D-9 | deliver/O-01 | E-5: review finding 1-1 (LOW) — `names-invalid-item` accepted the hold item listed as invalid | Tighten the grader with a negative lookahead on `Paused archive`; re-grade the recorded red answer lines offline instead of a new red run on main (the grader was never red evidence, D-1); one branch run | self-decided | No advisor configured. Safe default: fix rather than leave AC-5's failure path unenforced |
+| D-10 | deliver/O-01 | Gate 2: backlog changes after O-01 | None applied (O-01 is the only outcome; no new outcome needed). SC-2's metric (smoke eval green 3/3) no longer matches D-8; recommended for `agentic-odd-map` refine, not changed here | self-decided | North-star criteria are never changed by delivery |
 
 ## 7. Open Questions for the Requester
 
