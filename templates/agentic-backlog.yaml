@@ -53,6 +53,15 @@ inflight:
 # interpreted. An invalid pattern stops the loop at tick start. Example for cargo:
 #   commands:
 #     test_summary: 'test result: \w+\. (?P<passed>[0-9]+) passed; (?P<failed>[0-9]+) failed'
+# Cheaper re-gates at gate step 2.4: commands.preflight and commands.reuse_suite.
+# Both keys are optional and off when unset.
+#   commands:
+#     # One cheap test case, run right before the test command. A non-zero exit whose log has an
+#     # API error is an infra failure: the test command does not run.
+#     preflight: "pytest tests/smoke -q"
+#     # Only the literal true turns it on. When nothing outside specs/ and odd/ changed since the
+#     # unit's last passing test run, the test command is not run again (build and lint still run).
+#     reuse_suite: true
 
 # GitHub operations (remote.mode). auto (default): the gh subcommand first, then its REST
 # (gh api) fallback once. rest: REST forms only, for REST-only environments such as cloud
