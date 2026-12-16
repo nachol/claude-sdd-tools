@@ -272,6 +272,31 @@ links:
 4. Lint passes and pins the rule: the path list, the pre-flight step and the report line.
 5. The README explains when a suite result is reused.
 
+## Proportionate gate for text repositories
+
+```yaml
+id: P150-text-gate
+title: Proportionate gate for text repositories
+links:
+  - skills/agentic-backlog/SKILL.md
+  - agents/quality-gate-agent.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Make the loop's quality gate proportionate for repositories that are mostly text: skills, agents, references and documents, plus a few scripts. Run this before P150-version. Two changes:
+1. **Artifact notes are not failures.** In gate step 3, a finding that is only a mismatch inside a governing artifact (spec, plan, card, map or evidence file) is a note, not a FAIL. Examples: a count of cases or graders, a step number, a file list. The gate lists these notes in the PR under **Needs human attention**. A finding still FAILs when shipped text or code (a skill, an agent, a script, a template, an eval case) contradicts the spec, when a declared behaviour has no test or written acceptance, or when the verifier is weakened.
+2. **A text profile for gate step 2.** A project can set a profile for text repositories in its config. Under that profile, a unit that changes only markdown runs the lint plus the eval cases that cover the changed files. The mapping from case to file is declared in the case, not guessed. A unit that changes a script, the lint, an eval fixture or grader, or the project config runs the full suite.
+
+**Why.** On this repository the gate runs 20 to 23 real-model eval cases per attempt, and every unit pays it again after each fix pass. P150-cheap-gate-2 was blocked after three step-3 reviews. Each review rejected it for spec and plan bookkeeping: counts of cases and graders, a plan step number, a file list. None of those findings was a defect in the shipped skills. P150-cheap-gate-1 was blocked on timeouts of cases that its change does not touch.
+
+**Success criteria.**
+1. A step-3 review whose only findings are mismatches inside governing artifacts ends PASS. The PR body lists each finding under **Needs human attention**.
+2. A review that finds shipped text or code contradicting the spec, a declared behaviour with no test or written acceptance, or a weakened verifier still ends FAIL.
+3. With the text profile on, a unit that changes only markdown runs the lint plus exactly the eval cases declared to cover its changed files. A unit that changes a script, the lint, an eval fixture or grader, or the project config runs the full suite.
+4. Lint pins both rules and the case-to-file declaration, and the README documents the profile and how a case declares what it covers.
+5. Eval cases show both sides of each rule. For change 1, a review with only artifact mismatches is a PASS with notes, and a review with a contradicting skill is a FAIL. For change 2, a markdown-only change runs the subset, and a script change runs the full suite.
+
 ## Release 1.5.0
 
 ```yaml
