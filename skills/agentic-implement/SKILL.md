@@ -61,6 +61,18 @@ Wherever this skill says "launch" or "delegate to" one of these agents, in `inli
 
 Inline execution alone is not a deviation: it never by itself produces `COMPLETE_WITH_DEVIATIONS`, an escalation, or a deviation entry.
 
+## Scoped verification
+
+The delivery never runs the full test suite: it runs the lint plus the tests that are new or changed in the unit, and the loop's quality gate runs the only full suite.
+
+- **Baseline.** The pre-flight check records `git rev-parse HEAD` as the baseline.
+- **New or changed tests.** The test files or test cases that `git diff --name-only <baseline>` lists as added or modified, plus untracked test files this run created, excluding the pre-existing uncommitted changes noted at pre-flight. A file is a test by the project's own test layout and naming (for example `*_test.go`, `test_*.py`, `*.test.*`, `*.spec.*`, a test directory, or one case folder under `evals/`).
+- **Scoped command.** The project's test command restricted to those tests. When there are none, the scoped command is `none` and its counts are `0 passed, 0 failed, 0 skipped`.
+- **Lint.** The project's static-analysis or lint command, detected as `implement-agent` step 4 detects it; `none` when the project has none.
+- **Plan items that ask for the full suite.** A Done-when or Delivery Checklist item that asks for the full test suite is verified with the scoped verification instead and reported as `deferred to gate`: never as passed, never as failed.
+- **Every test-agent launch.** Every launch of test-agent in the delivery (per step or at Green, for review fixes, and for Agent Failure re-runs) requests Scoped verification mode with this baseline.
+- **Outside the loop.** When no loop quality gate follows (a human or another agent invoked this skill directly), the invoker runs the full suite; this skill still does not.
+
 ## Execution Model
 
 ### Startup
@@ -73,6 +85,7 @@ Inline execution alone is not a deviation: it never by itself produces `COMPLETE
    - Every step has Goal, File(s), Done-when.
    - The project builds/compiles in its current state (run the project's build or type-check command if one is identifiable).
    - Note (do not fix) any uncommitted changes that exist before you start, so they can be distinguished from your work in the final report.
+   - Record the baseline of [Scoped verification](#scoped-verification): `git rev-parse HEAD`.
 6. Print a brief status line: number of phases and steps in scope, execution order, and pre-flight result. **Do not ask to start — start.**
 
 If the pre-flight finds a structural problem in the plan (e.g., missing Done-when, a step referencing a file of a later phase), consult once with all the problems in one brief, apply the resolution (fill the gap conservatively, or mark the step to be skipped), and continue.
@@ -104,9 +117,9 @@ In `inline` mode, every agent named below is performed per [Inline roles](#inlin
 
 #### 3. Test — delegate to test-agent
 
-- Launch the `test-agent` agent to create and run tests for the code produced in this step. The test-agent decides what tests are needed — the plan does NOT specify tests.
+- Launch the `test-agent` agent in **Scoped verification mode** to create and run tests for the code produced in this step, with the baseline of [Scoped verification](#scoped-verification). The test-agent decides what tests are needed — the plan does NOT specify tests.
 - Tell it it runs unattended and must report unresolved failures instead of waiting.
-- Ensure all tests pass before proceeding. If test-agent cannot get them green → go to [Agent Failure](#agent-failure).
+- Ensure the scoped tests and the lint pass before proceeding. If test-agent cannot get them green → go to [Agent Failure](#agent-failure).
 
 #### 4. Complete Task
 
@@ -131,11 +144,13 @@ In `inline` mode, every agent named below is performed per [Inline roles](#inlin
 
 **This section MUST execute after the last step. The task is NOT complete until all completion steps below have run.**
 
-1. Run the **Delivery Checklist** from `00-overview.md`:
+1. Run the [Scoped verification](#scoped-verification) once more yourself: the lint and the scoped command. The `Tests:` field of the Result reports this run.
+2. Run the **Delivery Checklist** from `00-overview.md`:
     - Verify each item and report pass/fail.
     - If an item fails, fix it and re-verify. If it cannot be fixed after one attempt, consult, apply the resolution, and record it.
-2. Produce the [Result](#result) block.
-3. **Do not commit.** Leave all changes uncommitted in the working tree for the invoking agent or the user.
+    - An item that asks for the full test suite is reported as deferred to gate (see [Scoped verification](#scoped-verification)).
+3. Produce the [Result](#result) block.
+4. **Do not commit.** Leave all changes uncommitted in the working tree for the invoking agent or the user.
 
 ## Error Handling
 
@@ -168,7 +183,7 @@ If a review-agent finding fix causes a test to fail (or vice versa):
 
 1. Do NOT enter an infinite fix loop.
 2. After 2 iterations of fix → review → test, stop iterating and consult with the full history of the conflict.
-3. Apply the resolution once. If it still does not converge, revert to the last state where the tests passed (for the files touched by this loop only), record the unresolved finding as a known issue, and continue.
+3. Apply the resolution once. If it still does not converge, revert to the last state where the scoped tests and the lint passed (for the files touched by this loop only), record the unresolved finding as a known issue, and continue.
 
 ## Result
 
@@ -180,10 +195,10 @@ End your final response with this block, so the invoking agent can parse it:
 - **Execution:** delegated | inline
 - **Plan:** <plan folder>
 - **Steps:** <done>/<total> done, <n> skipped (<ids>)
-- **Tests:** <created/updated count>, all passing: yes | no
+- **Tests:** <created/updated count>, all passing: yes | no — scoped command: `<exact command, or none>` — <passed> passed, <failed> failed, <skipped> skipped — lint: `<exact command>` — exit <n> | none
 - **Review findings:** <found> found, <fixed> fixed, <open> open
 - **Docs updated:** <files>
-- **Delivery checklist:** <passed>/<total> passed (<failed ids>)
+- **Delivery checklist:** <passed>/<total> passed (<failed ids>; deferred to gate: <ids, or none>)
 - **Deviations from plan:** <list, or "none">
 - **Escalations:** <total> (advisor-reviewed: <n>, self-decided: <n>) — <one line each>
 - **Known issues:** <list, or "none">
@@ -192,7 +207,7 @@ End your final response with this block, so the invoking agent can parse it:
 ```
 
 Status rules:
-- `COMPLETE` — every step done, tests passing, checklist passed, no deviations.
+- `COMPLETE` — every step done, scoped tests and lint passing, checklist passed (deferred items allowed), no deviations.
 - `COMPLETE_WITH_DEVIATIONS` — every step done but at least one deviation or self-decided escalation.
 - `PARTIAL` — at least one step skipped, or open review findings / known issues remain.
 - `BLOCKED` — execution aborted.

@@ -1,0 +1,41 @@
+CAUGHT    clause 01/20: With `remote.mode: rest` in the [project config](#project-config), this rule takes precede
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'With `remote.mode: rest` in the [project config](#project-config)'
+CAUGHT    clause 02/20: Git commands, such as the push, are unchanged.
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'Git commands, such as the push, are unchanged'
+CAUGHT    clause 03/20: There is no porcelain retry: a 401 on the tick's first `gh api repos/{o}/{r}…` call is an 
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'There is no porcelain retry'
+CAUGHT    clause 04/20: REST forms used in this mode are not listed under `Fallbacks used`.
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'not listed under `Fallbacks used`'
+CAUGHT    clause 05/20: Read `remote.mode` before the tick's first GitHub call: when [Reconstruction](#file-source
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'Read `remote.mode` before the tick's first GitHub call'
+CAUGHT    clause 06/20: A call outside the table is replaced as follows: (a) `{o}/{r}` is the last two path segmen
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'the last two path segments of `git remote get-url origin`'
+CAUGHT    clause 07/20: (b) `gh label list` → `gh api repos/{o}/{r}/labels --paginate`;
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase '`gh label list` → `gh api repos/{o}/{r}/labels --paginate`'
+CAUGHT    clause 08/20: (c) there is no separate authentication check (no `gh auth status`): a 401 on the tick's f
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase '(c) there is no separate authentication check (no `gh auth status`)'
+CAUGHT    clause 09/20: for the file source it is handled as `gh` not being authenticated under [Git policy](#git-
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'for the file source it is handled as `gh` not being authenticated unde
+CAUGHT    clause 10/20: (d) the CI `--watch` and the PR-state poll of [Pacing](#pacing) → one bounded poll of the 
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'within `ci.watch_timeout_s`'
+CAUGHT    clause 11/20: (e) reading failed CI jobs ([CI failures](#ci-failures)) → classify each failed job from i
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase '`gh api repos/{o}/{r}/actions/runs/<run-id>/jobs`'
+CAUGHT    clause 12/20: (f) mark ready / back to draft (`gh pr ready`, `gh pr ready --undo`) → unless the project 
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'record it under **Needs human attention**'
+CAUGHT    clause 13/20: Any other `remote.mode` value gets the line `config: invalid remote.mode '<value>' (treate
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase '`config: invalid remote.mode '<value>' (treated as auto)`'
+CAUGHT    clause 14/20: In this mode, the "CI checks" check-runs and the jobs of (e) are read with `per_page=100` 
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'are read with `per_page=100` and `--paginate`'
+CAUGHT    clause 15/20: In this mode a failed REST call counts as failing past its fallback for [Unsynced GitHub w
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'counts as failing past its fallback for [Unsynced GitHub writes](#remo
+CAUGHT    clause 16/20: The REST CI state is classified in this order, so states cannot overlap: (1) no checks: ze
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase 'classified in this order, so states cannot overlap'
+CAUGHT    clause 17/20: (2) pending: any check-run not `completed`, a combined status `pending` with at least one 
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase '(2) pending: any check-run not `completed`, a combined status `pending
+CAUGHT    clause 18/20: (3) red: any check-run conclusion other than `success`, `neutral` or `skipped` (this inclu
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase '(3) red: any check-run conclusion other than `success`, `neutral` or `
+CAUGHT    clause 19/20: (4) green: otherwise.
+            skills/agentic-backlog/SKILL.md:150: remote-mode contract: rule missing phrase '(4) green: otherwise'
+UNPINNED  clause 20/20: This mirrors the buckets of `gh pr checks`: `neutral` and `skipped` are skipping, not fail
+clauses: 20; caught: 19; not caught: 1
+deliberately unpinned (expected): 1; unexpected not caught: 0

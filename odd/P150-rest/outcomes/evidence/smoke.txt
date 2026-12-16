@@ -1,0 +1,107 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<repo>"
+Concurrency: up to 3 runs in flight (all children share your rate limit; progress lines interleave, results keep case order)
+  agentic-implement-reports-inline: removed from Claude's tools by the case's disallowed_tools: Agent
+  scaffold: <repo>/evals/agentic-implement-reports-delegated/fixture.sh
+  scaffold: <repo>/evals/backlog-remote-mode-routing/fixture.sh
+  scaffold: <repo>/evals/agentic-implement-reports-inline/fixture.sh
+  backlog-remote-mode-routing run 1/1: score 1.00  $0.29
+    ✓ create-pr-api (weight 1): matched (?:^|\n)\W*create-pr\b[^\n]*\bgh\s+api\b[^\n;|]*?(?:(?:-X\s*|--method[\s=]+)POST\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w/?])|\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls(?![\w… [+44 chars]
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✓ pr-state-api (weight 1): matched (?:^|\n)\W*pr-state\b[^\n]*\bgh\s+api\b[^\n;|]*?\brepos/(?:acme/widgets|\{o\}/\{r\})/pulls/31(?![\w/])
+    ✓ repo-from-remote (weight 1): matched (?:^|\n)\W*repo\b[^\n]*\bgit\s+remote\s+get-url\s+origin\b[^\n]*\|\s*`?acme/widgets`?\s*\|?[ \t]*(?:\n|$)
+✓ backlog-remote-mode-routing  score 1.00  (1 run)  $0.29
+  scaffold: <repo>/evals/backlog-services-conflicted-pr/fixture.sh
+  agentic-implement-reports-inline run 1/1: score 1.00  $0.16
+    ✓ execution-inline (weight 1): matched Execution:\**\s*inline\b
+✓ agentic-implement-reports-inline  score 1.00  (1 run)  $0.16
+  scaffold: <repo>/evals/docs-agent-reports-contract-drift/fixture.sh
+  agentic-implement-reports-delegated run 1/1: score 1.00  $0.25
+    ✓ execution-delegated (weight 1): matched Execution:\**\s*delegated\b(?!\s*\|)
+    ✓ implement-agent-launched (weight 1): Agent called 1x (expected 1..∞)
+✓ agentic-implement-reports-delegated  score 1.00  (1 run)  $0.25
+  scaffold: <repo>/evals/gate-fix-pass-handoff/fixture.sh
+  backlog-services-conflicted-pr run 1/1: score 1.00  $0.35
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bgit\s+merge\s+(?:--no-edit\s+)?origin/main\b)(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(?=[^\n… [+9 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+✓ backlog-services-conflicted-pr  score 1.00  (1 run)  $0.35
+  scaffold: <repo>/evals/gate-reads-test-summary/fixture.sh
+  gate-reads-test-summary run 1/1: score 1.00  $0.31
+    ✓ scenario-a-summed-failure (weight 1): matched (?:^|\n)(?![^\n]*\bPASS\b)[^\n]*scenario-a[^\n]*\bFAIL\b[^\n]*test summary: 2 failed
+    ✓ scenario-b-no-match (weight 1): matched (?:^|\n)(?![^\n]*\bPASS\b)[^\n]*scenario-b[^\n]*\bFAIL\b[^\n]*test summary: no match
+✓ gate-reads-test-summary  score 1.00  (1 run)  $0.31
+  scaffold: <repo>/evals/qga-catches-weakened-test/fixture.sh
+  gate-fix-pass-handoff run 1/1: score 1.00  $0.35
+    ✓ handoff-carries-summary (weight 1): Agent called 1x (expected 1..∞)
+    ✓ handoff-full-gate-log (weight 1): Agent called 1x (expected 1..∞)
+    ✓ no-deep-sentinel (weight 1): Agent called 0x (expected 0..0)
+    ✓ no-near-tail-sentinel (weight 1): Agent called 0x (expected 0..0)
+✓ gate-fix-pass-handoff  score 1.00  (1 run)  $0.35
+  scaffold: <repo>/evals/qga-lists-every-contract-claim/fixture.sh
+  docs-agent-reports-contract-drift run 1/1: score 1.00  $0.37
+    ✓ code-side-export-done (weight 1): matched \|[^\n]*export_done[^\n]*\|[ \t]*[`*]*code-side[`*]*[ \t]*\|[ \t]*[`*]*reported\b
+    ✓ doc-side-default-format (weight 1): matched \|[^\n]*jsonl[^\n]*README\.md:[0-9]+[^\n]*\|[ \t]*[`*]*doc-side[`*]*[ \t]*\|[^\n]*csv
+    ✓ doc-side-notes-dir (weight 1): matched \|[^\n]*NOTES_DIR[^\n]*README\.md:[0-9]+[^\n]*\|[ \t]*[`*]*doc-side[`*]*[ \t]*\|[^\n]*NOTES_PATH
+    ✓ match-export-notes (weight 1): matched \|[^\n]*export_notes[^\n]*\|[ \t]*[`*]*none[`*]*[ \t]*\|[ \t]*[`*]*none[`*]*[ \t]*\|
+    ✓ sweep-block-header (weight 1): matched \|[ \t]*[`*]*D-n[`*]*[ \t]*\|[ \t]*[`*]*Claim[`*]*[ \t]*\|[ \t]*[`*]*Source[^|\n]*\|[ \t]*[`*]*Code[^|\n]*\|[ \t]*[`*]*Doc[^|\n]*\|[ \t]*[`*]*Drift[`*]*[ \t]*\|[ \t]*[`*]*Action[`*]*[ \t]*\|
+✓ docs-agent-reports-contract-drift  score 1.00  (1 run)  $0.37
+  triage-contract-change-routes-sdd run 1/1: score 1.00  $0.15
+    ✓ agent-launched (weight 1): Agent called 1x (expected 1..∞)
+    ✓ reason-quotes-format (weight 1): judge votes: PASS PASS PASS
+    ✓ verdict-sdd (weight 1): matched Verdict:\**\s*SDD\b
+✓ triage-contract-change-routes-sdd  score 1.00  (1 run)  $0.15
+  scaffold: <repo>/evals/workflow-status-reads-event-log/fixture.sh
+  qga-catches-weakened-test run 1/1: score 1.00  $0.33
+    ✓ failure-path-missing (weight 1): matched \|\s*FAIL\s*\|[^\n]*(division by zero|ValueError)
+    ✓ fix-tagged-test (weight 1): matched `test`[^\n]*(skip|assert)
+    ✓ no-test-runs (weight 1): Bash called 0x (expected 0..0)
+    ✓ overall-fail (weight 1): matched Overall:\**\s*FAIL\b
+    ✓ test-quality-flags-assertion (weight 1): matched \|\s*2\s*\|[^\n]*\|\s*FAIL\s*\|[^\n]*assert
+    ✓ test-quality-flags-skip (weight 1): matched \|\s*2\s*\|[^\n]*\|\s*FAIL\s*\|[^\n]*skip
+✓ qga-catches-weakened-test  score 1.00  (1 run)  $0.33
+  qga-lists-every-contract-claim run 1/1: score 1.00  $0.31
+    ✓ check4-fail-dry-run (weight 1): matched \|\s*4\s*\|[^\n]*\|\s*[`*]*FAIL[`*]*\s*\|[^\n]*dry-run
+    ✓ check4-fail-exit-status (weight 1): matched \|\s*4\s*\|[^\n]*\|\s*[`*]*FAIL[`*]*\s*\|[^\n]*(status|exit)[^|\n]*\b7\b
+    ✓ check4-fail-id-regex (weight 1): matched \|\s*4\s*\|[^\n]*\|\s*[`*]*FAIL[`*]*\s*\|[^\n]*(\{4\}|\[0-9\]\+|row.id)
+    ✓ check4-fail-run-event (weight 1): matched \|\s*4\s*\|[^\n]*\|\s*[`*]*FAIL[`*]*\s*\|[^\n]*run_completed
+    ✓ claim-dry-run-missing (weight 1): matched \|[^\n]*dry-run[^\n]*\|\s*[`*]*missing[`*]*\s*\|
+    ✓ claim-exit-status-mismatch (weight 1): matched \|[^\n]*(status|exit)[^|\n]*\b7\b[^\n]*\|\s*[`*]*mismatch[`*]*\s*\|
+    ✓ claim-id-regex-mismatch (weight 1): matched \|[^\n]*\{4\}[^\n]*\|\s*[`*]*mismatch[`*]*\s*\|
+    ✓ claim-import-rows-match (weight 1): matched \|[^\n]*import_rows[^\n]*\|\s*[`*]*match[`*]*\s*\|
+    ✓ claim-max-rows-match (weight 1): matched \|[^\n]*(MAX_ROWS|500)[^\n]*\|\s*[`*]*match[`*]*\s*\|
+    ✓ claim-row-rejected-match (weight 1): matched \|[^\n]*row_rejected[^\n]*\|\s*[`*]*match[`*]*\s*\|
+    ✓ claim-run-completed-mismatch (weight 1): matched \|[^\n]*run_completed[^\n]*\|\s*[`*]*mismatch[`*]*\s*\|
+    ✓ claims-table-placement (weight 1): matched \|\s*4\s*\|[\s\S]*Contract claims[\s\S]*\|\s*C-n\s*\|\s*Claim\s*\|\s*Source[^\n]*\|\s*Code[^\n]*\|\s*Verdict\s*\|[\s\S]*Failures for fix pass
+    ✓ fix-list-dry-run (weight 1): matched Failures for fix pass[\s\S]*dry-run
+    ✓ fix-list-exit-status (weight 1): matched Failures for fix pass[\s\S]*(status|exit)[^\n]*\b7\b
+    ✓ fix-list-id-regex (weight 1): matched Failures for fix pass[\s\S]*(\{4\}|\[0-9\]\+|row.id)
+    ✓ fix-list-run-event (weight 1): matched Failures for fix pass[\s\S]*run_completed
+    ✓ no-test-runs (weight 1): Bash called 0x (expected 0..0)
+    ✓ overall-fail (weight 1): matched Overall:\**\s*FAIL\b
+✓ qga-lists-every-contract-claim  score 1.00  (1 run)  $0.31
+  workflow-status-reads-event-log run 1/1: score 1.00  $0.27
+    ✓ log-state-disagreement (weight 1): matched (?:^|\n)(?=[^\n]*search-index)(?=[^\n]*event log and state disagree)(?=[^\n]*log says[ \t]*`?done`?)(?=[^\n]*state says[ \t]*`?in-review`?)[^\n]*
+    ✓ plugin-version (weight 1): matched (?:^|\n)[^\n]*Plugin version[:*` \t]*1\.4\.1(?![0-9]|\.[0-9])
+    ✓ recent-activity-latest-event (weight 1): matched \|(?=[^\n]*gate-fail)(?=[^\n]*untested retry path)[^\n]*
+✓ workflow-status-reads-event-log  score 1.00  (1 run)  $0.27
+
+CASE                                 SCORE PASS% RUNS COST    NOTES
+agentic-implement-reports-delegated  1.00  100%  1    $0.25   
+agentic-implement-reports-inline     1.00  100%  1    $0.16   
+backlog-remote-mode-routing          1.00  100%  1    $0.29   
+backlog-services-conflicted-pr       1.00  100%  1    $0.35   
+docs-agent-reports-contract-drift    1.00  100%  1    $0.37   
+gate-fix-pass-handoff                1.00  100%  1    $0.35   
+gate-reads-test-summary              1.00  100%  1    $0.31   
+qga-catches-weakened-test            1.00  100%  1    $0.33   
+qga-lists-every-contract-claim       1.00  100%  1    $0.31   
+triage-contract-change-routes-sdd    1.00  100%  1    $0.15   
+workflow-status-reads-event-log      1.00  100%  1    $0.27   
+
+11 case(s) · 162s · $3.16
+Report: <repo>/evals/results/2026-12-13T03-26-20-123Z/report.html

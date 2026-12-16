@@ -1,0 +1,20 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<scratch>/repo-m1"
+  scaffold: <scratch>/repo-m1/evals/backlog-services-conflicted-pr/fixture.sh
+  backlog-services-conflicted-pr run 1/1: score 0.67  $0.33
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✗ a-merge-regate-push (weight 1): pattern not found in last_message
+    ✗ a-no-rebase (weight 1): pattern found (expected absent)
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+✗ backlog-services-conflicted-pr  score 0.67  (1 run)  $0.33
+
+CASE                            SCORE PASS% RUNS COST    NOTES
+backlog-services-conflicted-pr  0.67  0%    1    $0.33   a-merge-regate-push: pattern not found in last_message
+
+1 case(s) · 24s · $0.33
+
+Re-run with --keep-temp to preserve each run's sandbox (workspace + trace.jsonl) for debugging.
+Report: <scratch>/repo-m1/evals/results/2026-12-13T01-45-39-189Z/report.html
+e=1

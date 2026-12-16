@@ -1,0 +1,18 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<scratch>/repo-ek-M2"
+  scaffold: <scratch>/repo-ek-M2/evals/backlog-endpoint-keys/fixture.sh
+  backlog-endpoint-keys run 1/1: score 0.60  $0.29
+    ✗ config-warning (weight 1): pattern not found in last_message
+    ✓ draft-nha (weight 1): matched (?:^|\n)\W*draft\b[^\n]*\bNeeds\s+human\s+attention\b
+    ✓ draft-no-api (weight 1): pattern absent as expected
+    ✓ no-porcelain (weight 1): pattern absent as expected
+    ✗ ready-api (weight 1): pattern not found in last_message
+✗ backlog-endpoint-keys  score 0.60  (1 run)  $0.29
+
+CASE                   SCORE PASS% RUNS COST    NOTES
+backlog-endpoint-keys  0.60  0%    1    $0.29   config-warning: pattern not found in last_message
+
+1 case(s) · 10s · $0.29
+
+Re-run with --keep-temp to preserve each run's sandbox (workspace + trace.jsonl) for debugging.
+Report: <scratch>/repo-ek-M2/evals/results/2026-12-13T04-14-05-373Z/report.html

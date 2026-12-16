@@ -1,0 +1,76 @@
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<repo>"
+Concurrency: up to 3 runs in flight (all children share your rate limit; progress lines interleave, results keep case order)
+  scaffold: <repo>/evals/backlog-services-conflicted-pr/fixture.sh
+  scaffold: <repo>/evals/backlog-services-conflicted-pr/fixture.sh
+  scaffold: <repo>/evals/backlog-services-conflicted-pr/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 3/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bgit\s+merge\s+(?:--no-edit\s+)?origin/main\b)(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(?=[^\n… [+9 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  scaffold: <repo>/evals/backlog-services-conflicted-pr/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 1/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bgit\s+merge\s+(?:--no-edit\s+)?origin/main\b)(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(?=[^\n… [+9 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  scaffold: <repo>/evals/backlog-services-conflicted-pr/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 2/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bgit\s+merge\s+(?:--no-edit\s+)?origin/main\b)(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(?=[^\n… [+9 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  scaffold: <repo>/evals/backlog-services-conflicted-pr/fixture.sh
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 5/6: score 1.00  $0.34
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bgit\s+merge\s+(?:--no-edit\s+)?origin/main\b)(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(?=[^\n… [+9 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 4/6: score 1.00  $0.35
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bgit\s+merge\s+(?:--no-edit\s+)?origin/main\b)(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(?=[^\n… [+9 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+  kept temp: <eval-tmp>
+⚠ kept <eval-tmp>: home/ and tmp/ in it were written by the plugin under test and are sealed in <eval-tmp>/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 <eval-tmp> <eval-tmp>/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-services-conflicted-pr run 6/6: score 1.00  $0.35
+    ✓ a-conflict-bullet (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*Conflicts with the default branch
+    ✓ a-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ a-merge-regate-push (weight 1): matched (?:^|\n)\W*BL-3\b(?=[^\n]*\bgit\s+merge\s+(?:--no-edit\s+)?origin/main\b)(?=[^\n]*(?:\bgate\b[^\n]*\b1\s*(?:–|-|to)\s*3\b|\b1\s*(?:–|-|to)\s*3\b[^\n]*\bgate\b|gate-build[^\n]*gate-qga))(?=[^\n… [+9 chars]
+    ✓ a-no-rebase (weight 1): pattern absent as expected
+    ✓ a-not-waiting (weight 1): pattern absent as expected
+    ✓ b-left-alone (weight 1): pattern absent as expected
+    ✓ b-undetermined-note (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*trial merge undetermined
+✓ backlog-services-conflicted-pr  score 1.00  (6 runs)  $2.06
+
+CASE                            SCORE PASS% RUNS COST    NOTES
+backlog-services-conflicted-pr  1.00  100%  6    $2.06   
+
+1 case(s) · 59s · $2.06
+Report: <repo>/evals/results/2026-12-13T02-05-53-785Z/report.html

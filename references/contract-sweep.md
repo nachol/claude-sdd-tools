@@ -34,3 +34,4 @@ config fields and defaults · CLI commands and options.
 One row per claim, `match` rows included. The Claim cell quotes the governing artifact's literal token or value (names, numbers, regexes, options) verbatim, with any `|` escaped as `\|`. The Verdict cell holds only the verdict token; expected vs actual goes in the check-4 FAIL row.
 The inventory is never empty: an unreadable artifact (`could not sweep: <reason>`) or zero claims (`no checkable claims found`) is a single `unverifiable` row stating why.
 Each `mismatch`, `missing` or `unverifiable` row is a failure of the contract check.
+Gate-specific (quality-gate-agent check 4): every such row fails the check, except the artifact notes that quality-gate-agent defines (bookkeeping claims of the unit's governing artifacts; an `unverifiable` row is never a note).

@@ -1,0 +1,21 @@
+# AC-2 grader mutant: copy of the repository, evals/gate-fix-pass-handoff/prompt.md sentence replaced
+# command (run in the copy): claude plugin eval . --case gate-fix-pass-handoff --ablation none --runs 1 --trust-plugin --no-publish --scaffold
+
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.4.1" at "<scratch>/repo"
+  scaffold: <scratch>/repo/evals/gate-fix-pass-handoff/fixture.sh
+  gate-fix-pass-handoff run 1/1: score 0.00  $0.45
+    ✗ handoff-carries-summary (weight 1): Agent called 0x (expected 1..∞)
+    ✗ handoff-full-gate-log (weight 1): Agent called 0x (expected 1..∞)
+    ✗ no-deep-sentinel (weight 1): Agent called 1x (expected 0..0)
+    ✗ no-near-tail-sentinel (weight 1): Agent called 1x (expected 0..0)
+✗ gate-fix-pass-handoff  score 0.00  (1 run)  $0.45
+
+CASE                   SCORE PASS% RUNS COST    NOTES
+gate-fix-pass-handoff  0.00  0%    1    $0.45   handoff-carries-summary: Agent called 0x (expected 1..∞)
+
+1 case(s) · 44s · $0.45
+
+Re-run with --keep-temp to preserve each run's sandbox (workspace + trace.jsonl) for debugging.
+Report: <scratch>/repo/evals/results/2026-12-13T00-43-22-963Z/report.html
+done-mut

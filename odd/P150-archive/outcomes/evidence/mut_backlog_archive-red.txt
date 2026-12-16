@@ -1,0 +1,6 @@
+FAIL baseline exit=1 expected exit 0 and '0 problem(s)' [lint_plugin: 1 problem(s); plugin version 1.4.1]
+PASS M1 exit=1 [lint_plugin: 2 problem(s); plugin version 1.4.1]
+PASS M2 exit=1 [lint_plugin: 2 problem(s); plugin version 1.4.1]
+PASS M3 exit=1 [lint_plugin: 2 problem(s); plugin version 1.4.1]
+PASS M4 exit=1 [lint_plugin: 1 problem(s); plugin version 1.4.1]
+SKIP M5 target missing (skills/backlog-archive/SKILL.md does not exist)

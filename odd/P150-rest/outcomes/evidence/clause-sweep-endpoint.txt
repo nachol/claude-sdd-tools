@@ -1,0 +1,29 @@
+CAUGHT    clause 01/14: The [project config](#project-config) keys `remote.mark_ready` and `remote.mark_draft` eac
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'The [project config](#project-config) keys `remote.mark_ready` 
+CAUGHT    clause 02/14: Each key is checked on its own when the project config is read: it is valid only if it is 
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'Each key is checked on its own when the project config is read'
+CAUGHT    clause 03/14: A missing `method` or `path`, a lower-case method, a `path` that does not start with a let
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'A missing `method` or `path`, a lower-case method, a `path` tha
+CAUGHT    clause 04/14: the general rule that an unknown key is ignored does not apply inside these keys.
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'the general rule that an unknown key is ignored does not apply 
+CAUGHT    clause 05/14: An invalid key gets the line `config: invalid remote.mark_ready (treated as unset)` or `co
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase '`config: invalid remote.mark_ready (treated as unset)`'
+CAUGHT    clause 06/14: When a key is set and valid, this paragraph takes precedence over the "Mark ready / back t
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'this paragraph takes precedence over the "Mark ready / back to 
+CAUGHT    clause 07/14: The loop substitutes `{o}`, `{r}` (as in (a) of the rule above) and `{n}` itself before th
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'The loop substitutes `{o}`, `{r}` (as in (a) of the rule above)
+CAUGHT    clause 08/14: With `remote.mode: rest` it runs directly, as the REST request of (f) in the rule above;
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'With `remote.mode: rest` it runs directly, as the REST request 
+CAUGHT    clause 09/14: under `auto` it is the REST fallback when `gh pr ready` fails for a reason other than auth
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'under `auto` it is the REST fallback when `gh pr ready` fails f
+CAUGHT    clause 10/14: If the configured request fails, leave the PR as it is and record it under **Needs human a
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'If the configured request fails, leave the PR as it is and reco
+CAUGHT    clause 11/14: this is not an `infra` failure.
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'this is not an `infra` failure'
+CAUGHT    clause 12/14: Any failure counts, including a 401, `gh` reporting that it is not logged in, and a rate l
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'Any failure counts, including a 401, `gh` reporting that it is 
+CAUGHT    clause 13/14: a real authentication failure is caught on the next tick (by (c) in `rest` mode, by the [R
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'a real authentication failure is caught on the next tick (by (c
+CAUGHT    clause 14/14: When a key is unset or invalid, the table row and (f) apply unchanged.
+            skills/agentic-backlog/SKILL.md:153: endpoint-keys contract: paragraph missing phrase 'When a key is unset or invalid, the table row and (f) apply unc
+clauses: 14; caught: 14; not caught: 0; timeouts: 0

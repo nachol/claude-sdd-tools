@@ -24,6 +24,26 @@ Checks, with the standard library only:
       helper self-tests.
   11. Plugin-version contract: both parsed Result blocks end with a Plugin version line equal
       to plugin.json; a plugin-version*.md eval grader encodes it; mismatch message; README.
+  12. Backlog-archive contract: the agentic-backlog skill keeps both "never writes the
+      backlog file" pins and never names backlog-archive; skills/backlog-archive/SKILL.md
+      exists and carries its five rule phrases.
+  13. Cheap-gate contract: commands.preflight and commands.reuse_suite are documented in the skill,
+      the template and README; the skill carries both check blocks verbatim, the seven fixed report
+      lines and the rule anchors; both blocks are executed in temporary directories (the reuse
+      block on temporary git repositories).
+  14. Scoped-verification contract: both agentic delivery skills carry the scoped-verification
+      sentence and the scoped Tests line and never the full-suite wording; test-agent has the
+      Scoped verification mode; the gate and README carry who runs the full suite.
+  15. Loop-state contract: the agentic-backlog File and GitHub source sections name the PR
+      state block marker and agent:unblocked; the skill carries the /unblock form, the trust
+      rule, the loop-PR filter, five Remote-operations rows and the state block example keys;
+      workflow-status has the handoff summary and the /goal line, which README also carries.
+
+  Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
+  its FAIL sentences and the Artifact notes Result item between the claims table
+  and the fix list; contract-sweep names the exception; gate step 3 of the
+  agentic-backlog skill copies notes under Needs human attention and the PR body
+  bullet names them; README states the rule; self-tested on every run.
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -33,12 +53,14 @@ Usage: python3 -I scripts/lint_plugin.py [repo root, default: script's parent]
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 KNOWN_TOOLS = {
     "Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent", "Skill",
@@ -428,7 +450,186 @@ def check_docs_sweep_contract(root: Path) -> None:
                    "references/contract-sweep.md and code-side", root)
 
 
+# --- Scoped-verification contract (spec: specs/one-suite-per-unit/spec.md) ---
+
+SV_PREFIX = "scoped-verification contract: "
+SV_SENTENCE = (
+    "The delivery never runs the full test suite: it runs the lint plus the tests "
+    "that are new or changed in the unit, and the loop's quality gate runs the only full suite."
+)
+# Delivery skill path -> (Result heading, normalized expected Tests line).
+SV_TESTS_LINES: Dict[str, Tuple[str, str]] = {
+    "skills/agentic-implement/SKILL.md": (
+        "Agentic Implement Result",
+        "- Tests: <created/updated count>, all passing: yes | no — scoped command: "
+        "<exact command, or none> — <passed> passed, <failed> failed, <skipped> skipped "
+        "— lint: <exact command> — exit <n> | none",
+    ),
+    "skills/agentic-odd-deliver/SKILL.md": (
+        "Agentic ODD Deliver Result",
+        "- Tests: <added> added, <updated> updated — scoped command: "
+        "<exact command, or none> — <passed> passed, <failed> failed, <skipped> skipped "
+        "— lint: <exact command> — exit <n> | none",
+    ),
+}
+SV_RETIRED = "full suite command"                      # compared lower-case, raw text
+SV_DEFERRED = "deferred to gate"
+SV_IMPLEMENT_HEADING = "## Scoped verification"
+SV_ODD_PINS = ["Scoped verification mode", "skills/agentic-implement/SKILL.md"]
+SV_TEST_AGENT = "agents/test-agent.md"
+SV_TEST_AGENT_HEADING = "### Scoped verification mode:"
+SV_TEST_AGENT_PIN = "Never run the full test suite in this mode."
+SV_BACKLOG = "skills/agentic-backlog/SKILL.md"
+SV_BACKLOG_PINS = [
+    "This is the unit's only full-suite run",
+    "the lint: segment of Tests: reports exit <n> with n ≠ 0",
+]
+SV_README_HEADING = "### Who runs what"
+SV_README_TOKENS = [
+    "agentic-implement", "agentic-odd-deliver", "quality-gate-agent",
+    "full suite", "outside the loop",
+]
+
+
+def _sv_read(root: Path, rel: str) -> Optional[str]:
+    """Read root/rel for the scoped-verification contract; report and return
+    None when the file is missing or unreadable.
+
+    Validates:  none — internal, rel comes from the SV_* constants
+    Fails with: never raises; a missing file becomes one report(...) line
+                '<rel>:1: scoped-verification contract: file does not exist';
+                an unreadable file becomes one 'cannot read file (<error>)' line
+    Invariants: appends to `problems` only
+    """
+    path = root / rel
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        report(path, 1, SV_PREFIX + "file does not exist", root)
+    except (OSError, UnicodeDecodeError) as error:
+        report(path, 1, SV_PREFIX + f"cannot read file ({type(error).__name__})", root)
+    return None
+
+
+def _sv_section(text: str, heading: str) -> Optional[Tuple[int, str]]:
+    """Return (1-based line of `heading`, raw text up to the next heading of
+    level 1, 2 or 3 outside fences) for the first line whose stripped value
+    equals `heading` outside fenced blocks; None when absent.
+
+    Validates:  none — internal, inputs from check_scoped_verification_contract
+    Fails with: never fails
+    Invariants: pure
+    """
+    start = 0
+    body: List[str] = []
+    in_fence = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        fence = bool(FENCE.match(line))
+        if start:
+            m = HEADING.match(line)
+            if not in_fence and not fence and m and len(m.group(1)) <= 3:
+                break
+            body.append(line)
+        elif not in_fence and not fence and line.strip() == heading:
+            start = n
+        if fence:
+            in_fence = not in_fence
+    return (start, "\n".join(body)) if start else None
+
+
+def _sv_tests_line(root: Path, rel: str, text: str, heading: str, expected: str) -> None:
+    """P-1/P-2: inside the fenced Result block, the first line after
+    '## <heading>' whose normalized form starts with '- Tests:' equals
+    `expected`. The heading sits inside the fence, so this is a plain line
+    scan (as in _check_delivery_skill), not _section.
+
+    Validates:  none — internal, inputs from check_scoped_verification_contract
+    Fails with: never raises; one report(...) line per violation
+    Invariants: appends to `problems` only
+    """
+    path = root / rel
+    lines = text.split("\n")
+    at = next((i for i, ln in enumerate(lines) if ln.strip() == f"## {heading}"), None)
+    if at is None:
+        report(path, 1, SV_PREFIX + f"Result block '## {heading}' not found", root)
+        return
+    for i in range(at + 1, len(lines)):
+        if FENCE.match(lines[i]):
+            break
+        norm = normalize(lines[i])
+        if norm.startswith("- Tests:"):
+            if norm != expected:
+                report(path, i + 1, SV_PREFIX + "Result 'Tests:' line differs from the scoped template", root)
+            return
+    report(path, at + 1, SV_PREFIX + "Result block has no '- **Tests:**' line", root)
+
+
+def check_scoped_verification_contract(root: Path) -> None:
+    """Check 14 — scoped-verification contract: both agentic delivery skills carry
+    SV_SENTENCE, the scoped Tests line in their Result block, SV_DEFERRED and never
+    SV_RETIRED; agentic-implement has '## Scoped verification'; agentic-odd-deliver
+    names the mode and the agentic-implement section; test-agent has the mode heading
+    and pin; the backlog gate carries both pins; README has 'Who runs what' with tokens.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; a missing file or each violation becomes one
+                report(...) line prefixed SV_PREFIX
+    Invariants: reads only the files named in the SV_* constants; appends to
+                `problems` only; never alters other checks
+    """
+    for rel, (heading, expected) in SV_TESTS_LINES.items():
+        text = _sv_read(root, rel)
+        if text is None:
+            continue
+        path = root / rel
+        flat = normalize(text)
+        _sv_tests_line(root, rel, text, heading, expected)                      # P-1, P-2
+        for n, line in enumerate(text.split("\n"), start=1):                    # P-3
+            if SV_RETIRED in line.lower():
+                report(path, n, SV_PREFIX + f"names the retired '{SV_RETIRED}'", root)
+                break
+        if SV_SENTENCE not in flat:                                             # P-4
+            report(path, 1, SV_PREFIX + "missing the scoped-verification sentence", root)
+        if SV_DEFERRED not in flat:                                             # P-5
+            report(path, 1, SV_PREFIX + f"missing '{SV_DEFERRED}'", root)
+        if rel == "skills/agentic-implement/SKILL.md":
+            if _section(text, SV_IMPLEMENT_HEADING) is None:                    # P-6
+                report(path, 1, SV_PREFIX + f"no '{SV_IMPLEMENT_HEADING}' section", root)
+        else:
+            for pin in SV_ODD_PINS:                                             # P-6b
+                if pin not in flat:
+                    report(path, 1, SV_PREFIX + f"missing '{pin}'", root)
+
+    text = _sv_read(root, SV_TEST_AGENT)                                        # P-7
+    if text is not None:
+        path = root / SV_TEST_AGENT
+        if _section(text, SV_TEST_AGENT_HEADING) is None:
+            report(path, 1, SV_PREFIX + f"no '{SV_TEST_AGENT_HEADING}' section", root)
+        if SV_TEST_AGENT_PIN not in normalize(text):
+            report(path, 1, SV_PREFIX + f"missing '{SV_TEST_AGENT_PIN}'", root)
+
+    text = _sv_read(root, SV_BACKLOG)                                           # P-8
+    if text is not None:
+        flat = normalize(text)
+        for pin in SV_BACKLOG_PINS:
+            if pin not in flat:
+                report(root / SV_BACKLOG, 1, SV_PREFIX + f"missing pinned text '{pin}'", root)
+
+    text = _sv_read(root, "README.md")                                          # P-9
+    if text is not None:
+        path = root / "README.md"
+        section = _sv_section(text, SV_README_HEADING)
+        if section is None:
+            report(path, 1, SV_PREFIX + f"no '{SV_README_HEADING}' section", root)
+        else:
+            flat = normalize(section[1])
+            for token in SV_README_TOKENS:
+                if token not in flat:
+                    report(path, section[0], SV_PREFIX + f"'Who runs what' does not mention '{token}'", root)
+
+
 # --- Event-log contract (spec: specs/structured-event-log/spec.md) ---
+# Extended by specs/decision-events/spec.md: Sources/Reasons vocabularies, `source`/`reason` tokens.
 
 EVENT_PREFIX = "event-log contract: "
 EVENT_HELPER = "scripts/agentic_events.py"
@@ -439,6 +640,8 @@ EVENT_TABLE_HEADER = "| type | from | to | status_carrying |"      # normalized 
 EVENT_VOCAB_PREFIX: Dict[str, str] = {                               # normalized forms
     "statuses": "- Statuses:",
     "stages": "- Stages:",
+    "sources": "- Sources:",
+    "reasons": "- Reasons:",
 }
 # Marker on RAW text (normalize() strips backticks). '<' and '>' are excluded,
 # so the placeholder `event: <type>` is never a marker.
@@ -462,10 +665,12 @@ ValueSet = Set[Optional[str]]
 #    "statuses": [str, ...], "stages": [str, ...]}
 # The reference side also carries "invalid": the set of types whose row has a
 # defect (already reported), so their fields are not compared a second time.
+# The reference side also carries "sources" and "reasons" (lists; [] when the line is missing).
 Schema = Dict[str, object]
 
 # Synthetic data for the logic self-tests: a fake two-type schema, never a copy
 # of the real one.
+# A third type `delta` exercises the `source` / `reason` cell tokens (specs/decision-events/spec.md).
 EVENT_SELFTEST_SKILL = (
     "Loop-managed fields per item: `status` (`ready | done`), `method` (`A | B`).\n"
     "```json\n"
@@ -474,22 +679,27 @@ EVENT_SELFTEST_SKILL = (
     "## Event log\n"
     "- `event: alpha` — when an item changes status.\n"
     "- `event: beta` — when a stage ends.\n"
+    "- `event: delta` — `s-one`, `s-two`, `r-one`.\n"
     "## Next\n"
     "Unrelated text.\n"
 )
 EVENT_SELFTEST_REF = (
     "- **Statuses:** `ready`, `done`\n"
     "- **Stages:** `build`, `ship`\n"
+    "- **Sources:** `s-one`, `s-two`\n"
+    "- **Reasons:** `r-one`\n"
     "\n"
     "| type | from | to | status_carrying |\n"
     "|------|------|----|-----------------|\n"
     "| `alpha` | status, null | status | yes |\n"
     "| `beta` | stage | null | no |\n"
+    "| `delta` | stage, null | source, reason | no |\n"
 )
 EVENT_SELFTEST_SCHEMA: Schema = {
     "types": {
         "alpha": {"from": {"ready", "done", None}, "to": {"ready", "done"}, "status_carrying": True},
         "beta": {"from": {"build", "ship"}, "to": {None}, "status_carrying": False},
+        "delta": {"from": {"build", "ship", None}, "to": {"s-one", "s-two", "r-one"}, "status_carrying": False},
     },
     "statuses": ["ready", "done"],
     "stages": ["build", "ship"],
@@ -514,6 +724,20 @@ EVENT_SELFTEST_MUTANTS: Dict[str, Tuple[str, str]] = {
         "helper statuses reduced to [ready]", "statuses differ: helper"),
     "Ld-bad-token": (
         "reference alpha from cell holds the token 'nul'", "bad token 'nul'"),
+    "Le1-source-to-differs": (
+        "helper delta.to loses s-two", "'delta' to differs"),
+    "Le2-reasons-line-missing": (
+        "the reference's Reasons line removed", "no '- **Reasons:**' line"),
+    "Le3-overlap": (
+        "reference Sources line and helper delta.to gain the status ready", "statuses overlap sources"),
+    "Le4-skill-mention": (
+        "`r-one` removed from the skill's delta line", "reason 'r-one' not named"),
+    "Le5-delta-marker": (
+        "`event: delta` removed from the skill's delta line", "type 'delta' has no 'event: delta' marker"),
+    "Le6-overlap-reasons": (
+        "reference Reasons line and helper delta.to gain the status ready", "statuses overlap reasons"),
+    "Le7-overlap-stages": (
+        "reference Stages line and helper stages gain the status ready", "statuses overlap stages"),
 }
 
 
@@ -603,6 +827,8 @@ def _parse_event_reference(text: str) -> Tuple[Optional[Schema], Dict[str, int],
 
     statuses = vocab.get("statuses")
     stages = vocab.get("stages")
+    sources = vocab.get("sources")
+    reasons = vocab.get("reasons")
     types: Dict[str, Dict[str, object]] = {}
     invalid: Set[str] = set()
 
@@ -614,6 +840,10 @@ def _parse_event_reference(text: str) -> Tuple[Optional[Schema], Dict[str, int],
                 values.update(statuses or [])
             elif token == "stage":
                 values.update(stages or [])
+            elif token == "source":
+                values.update(sources or [])
+            elif token == "reason":
+                values.update(reasons or [])
             elif token == "null":
                 values.add(None)
             elif literal and (statuses is None or stages is None
@@ -658,6 +888,8 @@ def _parse_event_reference(text: str) -> Tuple[Optional[Schema], Dict[str, int],
     if header_at < 0 or statuses is None or stages is None:
         return None, line_map, findings
     schema: Schema = {"types": types, "statuses": statuses, "stages": stages, "invalid": invalid}
+    schema["sources"] = sources or []
+    schema["reasons"] = reasons or []
     return schema, line_map, findings
 
 
@@ -737,6 +969,9 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
       (c2) reference vs skill: statuses and stages lists (ordered).
       (a)  every EVENT_MARKER anywhere in skill_text names a known type.
       (b)  every known type has a marker inside the '## Event log' section.
+      (d)  reference: statuses are disjoint from stages, sources and reasons.
+      (e)  every source and reason is named as a backticked literal inside the
+           '## Event log' section (specs/decision-events/spec.md).
     Known types = the reference's types when the reference parsed, else the
     helper's types, else none ((a) and (b) are skipped).
 
@@ -780,6 +1015,12 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
                 findings.append(("reference", line_map.get(key, 1),
                                  f"{key} differ: helper {_fmt_list(helper_schema[key])}, "
                                  f"reference {_fmt_list(ref_schema[key])}"))
+    if ref_schema is not None:
+        for vocab_key in ("stages", "sources", "reasons"):
+            shared = sorted(set(ref_schema["statuses"]) & set(ref_schema.get(vocab_key) or []))
+            if shared:
+                findings.append(("reference", line_map.get("statuses", 1),
+                                 f"statuses overlap {vocab_key}: {_fmt_list(shared)}"))
 
     if skill_text is not None:
         statuses, status_line, stages, stage_line = _skill_vocab(skill_text)
@@ -814,6 +1055,12 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
             for name in sorted(known - marked):
                 findings.append(("skill", section[0],
                                  f"type '{name}' has no 'event: {name}' marker in '{EVENT_SECTION}'"))
+        if section is not None and ref_schema is not None:
+            for vocab_key, label in (("sources", "source"), ("reasons", "reason")):
+                for value in ref_schema.get(vocab_key) or []:
+                    if f"`{value}`" not in section[1]:
+                        findings.append(("skill", section[0],
+                                         f"{label} '{value}' not named in '{EVENT_SECTION}'"))
     return findings
 
 
@@ -901,6 +1148,23 @@ def _selftest_compare(tmp: Path) -> List[str]:
             schema["statuses"] = ["ready"]
         elif case_id == "Ld-bad-token":
             ref = ref.replace("| `alpha` | status, null |", "| `alpha` | status, nul |")
+        elif case_id == "Le1-source-to-differs":
+            types["delta"]["to"] = {"s-one", "r-one"}
+        elif case_id == "Le2-reasons-line-missing":
+            ref = ref.replace("- **Reasons:** `r-one`\n", "")
+        elif case_id == "Le3-overlap":
+            ref = ref.replace("- **Sources:** `s-one`, `s-two`\n", "- **Sources:** `s-one`, `s-two`, `ready`\n")
+            types["delta"]["to"] = {"s-one", "s-two", "r-one", "ready"}
+        elif case_id == "Le4-skill-mention":
+            skill = skill.replace(", `r-one`.", ".")
+        elif case_id == "Le5-delta-marker":
+            skill = skill.replace("- `event: delta` — ", "- ")
+        elif case_id == "Le6-overlap-reasons":
+            ref = ref.replace("- **Reasons:** `r-one`\n", "- **Reasons:** `r-one`, `ready`\n")
+            types["delta"]["to"] = {"s-one", "s-two", "r-one", "ready"}
+        elif case_id == "Le7-overlap-stages":
+            ref = ref.replace("- **Stages:** `build`, `ship`\n", "- **Stages:** `build`, `ship`, `ready`\n")
+            schema["stages"] = ["build", "ship", "ready"]
         return skill, ref, schema
 
     failures: List[str] = []
@@ -1069,6 +1333,71 @@ def _selftest_helper(helper: Path) -> List[str]:
             ok = isinstance(data, dict) and set(data) == {"stages", "statuses", "types"}
             return None if ok else "schema keys are not exactly stages, statuses, types"
 
+        # Decision and needs-human events, and --clip (specs/decision-events/spec.md).
+        # Each valid case writes its own file, never `log`; --clip is appended to args_for(...).
+        def h16() -> Optional[str]:
+            target = root / "decision.jsonl"
+            code, _, err = _run_helper(
+                helper, args_for(target, typ="decision", frm="spec", to="self-decided"),
+                "2 self-decided decisions in spec\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(target.read_bytes())
+            if rows is None or len(rows) != 1:
+                return "log does not hold exactly one complete line with the 8 keys"
+            for key, value in (("type", "decision"), ("from", "spec"), ("to", "self-decided")):
+                if rows[0][key] != value:
+                    return f"{key} is {rows[0][key]!r}, expected {value!r}"
+            return None
+
+        def h17() -> Optional[str]:
+            target = root / "needs-human.jsonl"
+            code, _, err = _run_helper(
+                helper, args_for(target, typ="needs-human", frm="-", to="known-issue"),
+                "1 known-issue note: slow query\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            raw = target.read_text(encoding="utf-8")
+            for part in ('"item": "selftest-1", "type": "needs-human"', '"to": "known-issue"'):
+                if part not in raw:
+                    return f"raw line lacks {part!r}"
+            return None
+
+        def h21() -> Optional[str]:
+            target = root / "clip-length.jsonl"
+            code, _, err = _run_helper(helper, args_for(target) + ["--clip"], "x" * 250 + "\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(target.read_bytes())
+            if rows is None or len(rows) != 1:
+                return "log does not hold exactly one complete line with the 8 keys"
+            summary = str(rows[0]["summary"])
+            if len(summary) != 200 or not summary.endswith("…"):
+                return f"summary has {len(summary)} characters and ends with {summary[-1:]!r}"
+            return None
+
+        def h22() -> Optional[str]:
+            target = root / "clip-control.jsonl"
+            code, _, err = _run_helper(helper, args_for(target) + ["--clip"], "a\tb\nc\n", root)
+            problem = mismatch(code, err, 0)
+            if problem:
+                return problem
+            rows = parse_lines(target.read_bytes())
+            if rows is None or len(rows) != 1:
+                return "log does not hold exactly one complete line with the 8 keys"
+            return None if rows[0]["summary"] == "a b c" else f"summary is {rows[0]['summary']!r}"
+
+        def h23() -> Optional[str]:
+            before = log.read_bytes()
+            code, _, err = _run_helper(helper, args_for(log) + ["--clip"], "\n", root)
+            problem = mismatch(code, err, 3, "rejected: empty summary")
+            if problem:
+                return problem
+            return None if log.read_bytes() == before else "the log changed"
+
         control = "rejected: summary has a control character"
         cases = [
             ("H1-valid", h1),
@@ -1091,6 +1420,17 @@ def _selftest_helper(helper: Path) -> List[str]:
             ("H13-repair", h13),
             ("H14-usage", h14),
             ("H15-schema", h15),
+            ("H16-decision", h16),
+            ("H17-needs-human", h17),
+            ("H18-bad-source", rejection({"typ": "decision", "frm": "spec", "to": "self"}, "x\n",
+                                         "rejected: to self not allowed for decision")),
+            ("H19-bad-reason", rejection({"typ": "needs-human", "frm": "-", "to": "blocked"}, "x\n",
+                                         "rejected: to blocked not allowed for needs-human")),
+            ("H20-needs-human-from", rejection({"typ": "needs-human", "frm": "spec", "to": "deviation"}, "x\n",
+                                               "rejected: from spec not allowed for needs-human")),
+            ("H21-clip-length", h21),
+            ("H22-clip-control", h22),
+            ("H23-clip-empty", h23),
         ]
         for case_id, case in cases:
             try:
@@ -1108,6 +1448,7 @@ def check_event_log_contract(root: Path) -> None:
     `event: <type>` marker in the skill names a known type; every type has a
     marker in the skill's '## Event log' section; inline logic self-tests and
     helper self-tests pass.
+    Also: Sources/Reasons vocabularies, their disjointness from Statuses and their mention in the section.
 
     Validates:  root → an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
@@ -1569,6 +1910,1700 @@ def check_plugin_version_contract(root: Path) -> None:
         report(readme, 1, PV_PREFIX + "README tick Result field list does not name 'Plugin version'", root)
 
 
+# PR-servicing contract (card: odd/P150-behind/outcomes/O-01-conflicted-pr-servicing.md).
+PS_PREFIX = "pr-servicing contract: "
+PS_SKILL = "skills/agentic-backlog/SKILL.md"
+PS_SECTION = "### Step 1 — Service open PRs"           # span start (exact stripped line); ends at the next '## '/'### ' line
+PS_BEFORE = "- **Already merged**"                      # line prefix: the bullet the new bullet follows
+PS_BULLET = "- **Conflicts with the default branch**"   # line prefix: the new bullet
+PS_AFTER = "- **CI green + `--auto-merge`**"            # line prefix: the bullet the new bullet precedes
+# Required verbatim on the PS_BULLET line, in report order.
+PS_PHRASES: Tuple[str, ...] = (
+    "before its CI state, with or without `--auto-merge`",
+    "`git merge-tree --write-tree origin/<default> origin/<branch>`",
+    "both refs resolve (`git rev-parse --verify --quiet` on each)",
+    "the trial merge exits 1",
+    "its stdout starts with a tree id (a full hex object id) followed by at least one conflicted path",
+    "run the full [Quality gate](#quality-gate), steps 1–3",
+    "step 2.1 merges the default branch in (`git merge --no-edit origin/<default>`, a merge, never a rebase)",
+    "Then push to the existing PR (stage `push-pr`)",
+    "is never treated as conflicted",
+    "`trial merge undetermined: <reason>`",
+    "the bullets below decide for this PR",
+    "Set `attempts: 0` when this re-gate starts",
+    "the push does not reset `attempts`",
+    "only when all three hold",
+)
+
+
+def check_pr_servicing_contract(root: Path) -> None:
+    """PR-servicing contract: Step 1 of the agentic-backlog skill has the
+    conflicts bullet after the Already-merged bullet and before the CI green +
+    --auto-merge bullet, with every pinned phrase on the bullet line.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed PS_PREFIX
+    Invariants: reads PS_SKILL only; appends to `problems` only; never alters
+                other checks; called right before check_gate_output_contract
+    """
+    skill_path = root / PS_SKILL
+    try:
+        text = skill_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        report(skill_path, 1, PS_PREFIX + "file does not exist", root)
+        return
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == PS_SECTION), None)
+    if start is None:
+        report(skill_path, 1, PS_PREFIX + f"missing section '{PS_SECTION}'", root)
+        return
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith(("## ", "### "))),
+               len(lines))
+
+    def first(prefix: str) -> Optional[int]:
+        return next((i for i in range(start + 1, end) if lines[i].startswith(prefix)), None)
+
+    bullet = first(PS_BULLET)
+    if bullet is None:
+        report(skill_path, start + 1, PS_PREFIX + f"missing bullet '{PS_BULLET}'", root)
+        return
+    for phrase in PS_PHRASES:
+        if phrase not in lines[bullet]:
+            report(skill_path, bullet + 1, PS_PREFIX + f"missing phrase '{phrase}'", root)
+    before, after = first(PS_BEFORE), first(PS_AFTER)
+    if before is None or after is None or not before < bullet < after:
+        report(skill_path, bullet + 1,
+               PS_PREFIX + f"bullet out of order: must follow '{PS_BEFORE}' and precede '{PS_AFTER}'", root)
+
+
+# Remote-mode contract (card: odd/P150-rest/outcomes/O-01-rest-mode-routing.md).
+RM_PREFIX = "remote-mode contract: "
+RM_SKILL = "skills/agentic-backlog/SKILL.md"
+RM_TEMPLATE = "templates/agentic-backlog.yaml"
+RM_KEY = "remote.mode"
+# Files that must mention RM_KEY (raw substring), in report order.
+RM_KEY_FILES: Tuple[str, ...] = (RM_SKILL, RM_TEMPLATE, "README.md")
+# Exact lines (trailing whitespace ignored) required in RM_TEMPLATE.
+RM_TEMPLATE_LINES: Tuple[str, ...] = (
+    "#   remote:",
+    "#     mode: rest",
+)
+RM_ROW = "| `remote.mode` |"   # line prefix: the Project config row in RM_SKILL
+# Required verbatim on the RM_ROW line.
+RM_ROW_PHRASES: Tuple[str, ...] = (
+    "| `auto` |",
+    "`rest`",
+    "treated as `auto`",
+)
+RM_INTRO = "Every git-remote and GitHub operation goes through this table."  # line prefix
+RM_RULE = "**REST mode.**"     # line prefix: the REST-mode rule, the next paragraph after RM_INTRO
+# Required verbatim on the RM_RULE line, in report order.
+RM_PHRASES: Tuple[str, ...] = (
+    "With `remote.mode: rest` in the [project config](#project-config)",
+    "this rule takes precedence over the paragraph above",
+    "every GitHub operation the skill names",
+    "in this table or anywhere else in this skill",
+    "no porcelain `gh` subcommand runs",
+    "Git commands, such as the push, are unchanged",
+    "There is no porcelain retry",
+    "a 401 on the tick's first `gh api repos/{o}/{r}…` call is an authentication failure (see (c))",
+    'a 403 on a specific operation stays "not permitted"',
+    "except a 403 or 429 whose message names a rate limit, which is `infra`",
+    "a `422 already exists` from a create means it is done",
+    "any other failing REST call is an `infra` failure",
+    "not listed under `Fallbacks used`",
+    "Read `remote.mode` before the tick's first GitHub call",
+    "when [Reconstruction](#file-source) needs one, run `git fetch` and read the project config first",
+    "the last two path segments of `git remote get-url origin`",
+    "ignoring a trailing `/`, then with a trailing `.git` stripped",
+    "(for an scp-style `git@host:o/r.git`, the part after the colon)",
+    "never matched against a `github.com` pattern",
+    "`gh label list` → `gh api repos/{o}/{r}/labels --paginate`",
+    "(c) there is no separate authentication check (no `gh auth status`)",
+    "a 401 on the tick's first `gh api repos/{o}/{r}…` call (any endpoint under it)",
+    "or `gh` reporting that it is not logged in",
+    'with no token, `gh api` exits 4 with a "gh auth login" message and sends no request',
+    "is the authentication `ERROR` for the GitHub source",
+    "for the file source it is handled as `gh` not being authenticated under [Git policy](#git-policy--scoped-exception)",
+    "no PR or merge is attempted, a branch already pushed stays",
+    "the unit stops at `in-review` with the reason recorded",
+    "within `ci.watch_timeout_s`",
+    "zero check-runs and zero statuses only ends the wait",
+    "exactly as it does when `gh pr checks` reports no checks under `auto`",
+    "`gh api repos/{o}/{r}/actions/runs/<run-id>/jobs`",
+    "is best effort",
+    "record it under **Needs human attention**",
+    "`config: invalid remote.mode '<value>' (treated as auto)`",
+    "the tick runs as `auto`",
+    "are read with `per_page=100` and `--paginate`",
+    "if fewer check-runs (or jobs) are read than the response's `total_count`, CI is pending",
+    "counts as failing past its fallback for [Unsynced GitHub writes](#remote-operations) and [Failure handling](#failure-handling)",
+    "classified in this order, so states cannot overlap",
+    "(1) no checks: zero check-runs and zero statuses",
+    "(2) pending: any check-run not `completed`, a combined status `pending` with at least one status, or the `total_count` shortfall",
+    "(3) red: any check-run conclusion other than `success`, `neutral` or `skipped` (this includes `cancelled`), or a combined status `failure` or `error`",
+    "(4) green: otherwise",
+)
+
+
+def check_remote_mode_contract(root: Path) -> None:
+    """Remote-mode contract: `remote.mode` appears in the agentic-backlog
+    skill, the config template and README; the template has the commented
+    `remote:` / `mode: rest` example; the skill has the Project config row and
+    the REST-mode rule as the first paragraph after the Remote operations
+    intro, with every pinned phrase on the rule line.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed RM_PREFIX
+    Invariants: reads RM_KEY_FILES only; appends to `problems` only; never
+                alters other checks; called right before check_gate_output_contract
+    """
+    texts: Dict[str, str] = {}
+    for rel in RM_KEY_FILES:
+        path = root / rel
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            report(path, 1, RM_PREFIX + "file does not exist", root)
+            continue
+        except (OSError, UnicodeDecodeError) as error:
+            report(path, 1, RM_PREFIX + f"cannot read file ({type(error).__name__})", root)
+            continue
+        texts[rel] = text
+        if RM_KEY not in text:
+            report(path, 1, RM_PREFIX + f"no mention of '{RM_KEY}'", root)
+    template = texts.get(RM_TEMPLATE)
+    if template is not None:
+        have = {ln.rstrip() for ln in template.splitlines()}
+        for want in RM_TEMPLATE_LINES:
+            if want not in have:
+                report(root / RM_TEMPLATE, 1, RM_PREFIX + f"template missing line '{want}'", root)
+    skill = texts.get(RM_SKILL)
+    if skill is None:
+        return
+    skill_path = root / RM_SKILL
+    lines = skill.splitlines()
+    row = next((i for i, ln in enumerate(lines) if ln.startswith(RM_ROW)), None)
+    if row is None:
+        report(skill_path, 1, RM_PREFIX + f"missing config row '{RM_ROW}'", root)
+    else:
+        for phrase in RM_ROW_PHRASES:
+            if phrase not in lines[row]:
+                report(skill_path, row + 1, RM_PREFIX + f"config row missing '{phrase}'", root)
+    intro = next((i for i, ln in enumerate(lines) if ln.startswith(RM_INTRO)), None)
+    if intro is None:
+        report(skill_path, 1, RM_PREFIX + f"missing intro paragraph '{RM_INTRO}'", root)
+    rule = next((i for i, ln in enumerate(lines) if ln.startswith(RM_RULE)), None)
+    if rule is None:
+        report(skill_path, 1, RM_PREFIX + f"missing rule '{RM_RULE}'", root)
+        return
+    for phrase in RM_PHRASES:
+        if phrase not in lines[rule]:
+            report(skill_path, rule + 1, RM_PREFIX + f"rule missing phrase '{phrase}'", root)
+    if intro is not None:
+        following = next((i for i in range(intro + 1, len(lines)) if lines[i].strip()), None)
+        if following != rule:
+            report(skill_path, rule + 1,
+                   RM_PREFIX + f"rule out of place: must be the next paragraph after '{RM_INTRO}'", root)
+
+
+# Endpoint-keys contract (card: odd/P150-rest/outcomes/O-02-endpoint-keys.md).
+EK_PREFIX = "endpoint-keys contract: "
+EK_KEYS: Tuple[str, ...] = ("remote.mark_ready", "remote.mark_draft")
+# Every key must appear (raw substring) in each of RM_KEY_FILES (skill, template, README).
+# Exact lines (trailing whitespace ignored) required in RM_TEMPLATE.
+EK_TEMPLATE_LINES: Tuple[str, ...] = (
+    "#     mark_ready:",
+    "#     mark_draft:",
+)
+EK_ROW = "| `remote.mark_ready` / `remote.mark_draft` |"  # line prefix: the line right after RM_ROW
+# Required verbatim on the EK_ROW line.
+EK_ROW_PHRASES: Tuple[str, ...] = (
+    "| unset |",
+    "`POST`, `PUT`, `PATCH` or `DELETE`",
+    "`{o}`, `{r}`, `{n}`",
+    "treated as unset",
+    "non-empty, no `..`, starting with a letter, digit or placeholder",
+    "and no other fields",
+    "when `gh pr ready` fails for a reason other than authentication",
+)
+# Line prefixes required in README.md: its config row and its failure-handling bullet. A key
+# mention elsewhere (for example in the Lint bullet) does not satisfy them.
+EK_README_PREFIXES: Tuple[str, ...] = (EK_ROW, "- **Ready/draft endpoint:**")
+EK_PARA = "**Ready/draft endpoint.**"  # line prefix: the next paragraph after the RM_RULE line
+# Required verbatim on the EK_PARA line, in report order.
+EK_PHRASES: Tuple[str, ...] = (
+    "The [project config](#project-config) keys `remote.mark_ready` and `remote.mark_draft`",
+    "Each key is checked on its own when the project config is read",
+    "a mapping with exactly the fields `method` and `path` (no request body)",
+    "`method` is exactly `POST`, `PUT`, `PATCH` or `DELETE`",
+    "a non-empty relative REST path made only of the characters `A-Za-z0-9/_.-` and the placeholders `{o}`, `{r}` and `{n}` (the PR number)",
+    "with no scheme or host, no `..` and no other braces",
+    "A missing `method` or `path`, a lower-case method, a `path` that does not start with a letter, a digit or a placeholder (so not with `/`, `-` or `.`), and any other sub-field (such as `body`) make the key invalid",
+    "the general rule that an unknown key is ignored does not apply inside these keys",
+    "`config: invalid remote.mark_ready (treated as unset)`",
+    "`config: invalid remote.mark_draft (treated as unset)`",
+    "in the tick report and is treated as unset",
+    'this paragraph takes precedence over the "Mark ready / back to draft" row of the table',
+    "wherever this skill marks a PR ready (`gh pr ready <n>`) or puts it back to draft (`gh pr ready <n> --undo`)",
+    "the loop runs `gh api -X <method> <path>`, with `{o}/{r}` and `{n}` filled in",
+    "The loop substitutes `{o}`, `{r}` (as in (a) of the rule above) and `{n}` itself before the call and never relies on `gh api`'s own placeholder expansion",
+    "With `remote.mode: rest` it runs directly, as the REST request of (f) in the rule above",
+    "under `auto` it is the REST fallback when `gh pr ready` fails for a reason other than authentication",
+    "it is recorded under `Fallbacks used` like any other fallback",
+    "If the configured request fails, leave the PR as it is and record it under **Needs human attention** with the failing status",
+    "this is not an `infra` failure",
+    "Any failure counts, including a 401, `gh` reporting that it is not logged in, and a rate limit",
+    'for this request this rule takes precedence over the intro\'s "If the fallback also fails, the operation is an `infra` failure" and over the REST-mode rule\'s error model (`There is no porcelain retry: …`), including its 401, 403 and rate-limit clauses',
+    'and over its sentence "In this mode a failed REST call counts as failing past its fallback for …"',
+    "because the request runs after the push or the draft PR, so the unit's bookkeeping continues",
+    "a real authentication failure is caught on the next tick (by (c) in `rest` mode, by the [Remote operations](#remote-operations) authentication rule (`gh auth status`) under `auto`)",
+    "When a key is unset or invalid, the table row and (f) apply unchanged",
+)
+
+
+def check_endpoint_keys_contract(root: Path) -> None:
+    """Endpoint-keys contract: `remote.mark_ready` and `remote.mark_draft`
+    appear in the agentic-backlog skill, the config template and README; the
+    template has the commented `mark_ready:` / `mark_draft:` example lines;
+    README has its config row and bullet (by line prefix); the skill has the Project config row right after the `remote.mode` row and
+    the ready/draft endpoint paragraph as the next paragraph after the
+    REST-mode rule, with every pinned phrase on the paragraph line.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed EK_PREFIX
+    Invariants: reads RM_KEY_FILES only; appends to `problems` only; never
+                alters other checks; called right after check_remote_mode_contract
+    """
+    texts: Dict[str, str] = {}
+    for rel in RM_KEY_FILES:
+        path = root / rel
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            report(path, 1, EK_PREFIX + "file does not exist", root)
+            continue
+        except (OSError, UnicodeDecodeError) as error:
+            report(path, 1, EK_PREFIX + f"cannot read file ({type(error).__name__})", root)
+            continue
+        texts[rel] = text
+        for key in EK_KEYS:
+            if key not in text:
+                report(path, 1, EK_PREFIX + f"no mention of '{key}'", root)
+    template = texts.get(RM_TEMPLATE)
+    if template is not None:
+        have = {ln.rstrip() for ln in template.splitlines()}
+        for want in EK_TEMPLATE_LINES:
+            if want not in have:
+                report(root / RM_TEMPLATE, 1, EK_PREFIX + f"template missing line '{want}'", root)
+    readme = texts.get("README.md")
+    if readme is not None:
+        readme_lines = readme.splitlines()
+        for prefix in EK_README_PREFIXES:
+            if not any(ln.startswith(prefix) for ln in readme_lines):
+                report(root / "README.md", 1, EK_PREFIX + f"README missing line starting '{prefix}'", root)
+    skill = texts.get(RM_SKILL)
+    if skill is None:
+        return
+    skill_path = root / RM_SKILL
+    lines = skill.splitlines()
+    mode_row = next((i for i, ln in enumerate(lines) if ln.startswith(RM_ROW)), None)
+    row = next((i for i, ln in enumerate(lines) if ln.startswith(EK_ROW)), None)
+    if row is None:
+        report(skill_path, 1, EK_PREFIX + f"missing config row '{EK_ROW}'", root)
+    else:
+        for phrase in EK_ROW_PHRASES:
+            if phrase not in lines[row]:
+                report(skill_path, row + 1, EK_PREFIX + f"config row missing '{phrase}'", root)
+        if mode_row is None or row != mode_row + 1:
+            report(skill_path, row + 1,
+                   EK_PREFIX + f"config row out of place: must be the line after '{RM_ROW}'", root)
+    rule = next((i for i, ln in enumerate(lines) if ln.startswith(RM_RULE)), None)
+    para = next((i for i, ln in enumerate(lines) if ln.startswith(EK_PARA)), None)
+    if para is None:
+        report(skill_path, 1, EK_PREFIX + f"missing paragraph '{EK_PARA}'", root)
+        return
+    for phrase in EK_PHRASES:
+        if phrase not in lines[para]:
+            report(skill_path, para + 1, EK_PREFIX + f"paragraph missing phrase '{phrase}'", root)
+    following = None
+    if rule is not None:
+        following = next((i for i in range(rule + 1, len(lines)) if lines[i].strip()), None)
+    if following != para:
+        report(skill_path, para + 1,
+               EK_PREFIX + f"paragraph out of place: must be the next paragraph after '{RM_RULE}'", root)
+
+
+# --- Gate-output contract (card: odd/P150-gate-output/outcomes/O-01-gate-log-summary.md) ---
+
+GO_PREFIX = "gate-output contract: "
+GO_HELPER = "scripts/agentic_gate_summary.py"
+GO_SKILL = "skills/agentic-backlog/SKILL.md"
+GO_SECTION = "**Gate logs and summary.**"                       # span start (line containing it)
+GO_SECTION_END = "**Test summary (`commands.test_summary` set).**"  # span end, exclusive; absent -> EOF
+GO_CAPTURE_LINE = 'bash -o pipefail -c "$CMD" > .agentic-backlog/gate/<item>-<name>.log 2>&1'
+GO_MKDIR_CMD = "mkdir -p .agentic-backlog/gate"
+GO_MKDIR_SENTENCE = f"Before the first command of step 2.3 or 2.4, run `{GO_MKDIR_CMD}`."   # built from GO_MKDIR_CMD: cannot drift
+# Required verbatim inside the span, in report order.
+GO_SENTENCES: Tuple[str, ...] = (
+    GO_MKDIR_SENTENCE,
+    "`pre_gate-<i>`",
+    "An auto-detected chain is not split: it runs as one command, as today, and is logged as `test`",
+    "the remaining non-test part stays one chain and is logged as `build`",
+    "with the redirection outside the whole wrapper (`flock` included)",
+    "the test command still runs once",
+    'agentic_gate_summary.py" summarize',
+    "gate summary never decides pass or fail",
+    "never the reason line of a verdict",
+    "never changes the verdict and is not `infra`",
+    "give the log path only",
+    "When step 2 ends, print the line `GATE_EXIT=<n>`",
+    "also when step 2 fails before any command runs",
+    "0 only when step 2 passes",
+    "or 1 when step 2 failed with no non-zero command",
+)
+# Required verbatim anywhere in GO_SKILL.
+GO_FILE_ANCHORS: Tuple[str, ...] = (
+    "as in **Gate logs and summary** in step 2.4",
+)
+GO_CAPTURE_TIMEOUT_S = 30
+
+# Fix-pass handoff (card: odd/P150-gate-output/outcomes/O-02-fix-pass-handoff.md). Whole-file checks.
+GO_HANDOFF_LINE = "Full gate log: <path> (read it by line ranges)"
+# Required verbatim anywhere in GO_SKILL, in report order.
+GO_HANDOFF_ANCHORS: Tuple[str, ...] = (
+    "**Fix-pass handoff.**",
+    f"`{GO_HANDOFF_LINE}`",
+    "or the line `gate summary unavailable: <name>` in their place",
+    "The fix agent never gets the log body in its prompt",
+    "the `check` line plus the fix-pass handoff of step 2",
+    "the fix-pass handoff of [Quality gate](#quality-gate) step 2",
+)
+# Must not occur anywhere in GO_SKILL (R-5: replaced, not supplemented), in report order.
+GO_HANDOFF_RETIRED: Tuple[str, ...] = (
+    "keep the failing output (trimmed)",
+    "last 50 lines of the captured log",
+    "Give it the failure output or gate report",
+)
+
+# One helper self-test case:
+#   (id, helper args - "{log}" -> str(<tmp>/<log_name>), "{tmp}" -> str(<tmp>),
+#    log_name under <tmp> (None: the default <id>.log),
+#    log bytes written before the run (None: no file written; then "{log}" must not be used),
+#    expected exit code,
+#    expected stdout ("{log}" replaced as in args; compared exactly),
+#    stderr rule: "" (must be empty) | a prefix stderr must start with)
+GoCase = Tuple[str, Tuple[str, ...], Optional[str], Optional[bytes], int, str, str]
+# One capture self-test case: (id, <name> substitute, $CMD, expected bash status, expected log bytes)
+GoCaptureCase = Tuple[str, str, str, int, bytes]
+
+
+def _go_cases() -> List[GoCase]:
+    """The helper self-test table (card section 5.2). Expected stdout keeps the
+    "{log}" placeholder.
+
+    Validates:  none - internal
+    Fails with: never fails
+    Invariants: pure; ids are unique; order as in the card
+    """
+    def summary(name: str, code: int, lines: int, matched: int) -> str:
+        return f"gate summary: {name} exit={code} lines={lines} matched={matched} log={{log}}\n"
+
+    def args(code: str = "0", name: str = "unit") -> Tuple[str, ...]:
+        return ("summarize", "--name", name, "--log", "{log}", "--exit-code", code)
+
+    long_name = "Ab9_.-" + "x" * 34
+    bounds_log = b"".join(f"f{i}.py:{i}: err {i}\n".encode() for i in range(1, 13))
+    bounds_log += b"".join(f"tail {i}\n".encode() for i in range(13, 26))
+    bounds_out = summary("unit", 1, 25, 12)
+    bounds_out += "".join(f"gate failure: unit f{i}.py:{i}: err {i}\n" for i in range(1, 11))
+    bounds_out += "".join(f"gate tail: unit tail {i}\n" for i in range(16, 26))
+    noise_log = (b"listening on 127.0.0.1:8080\nstarted 10:11:12 ok\n"
+                 b"connect example.com:443 refused\n  File \"t.py\", line 3, in f\n"
+                 b"tests/t.py::test_a FAILED\nat run (src/app.test.js:12:3)\n")
+    usage = "usage: "
+    return [
+        ("G-pass", args(), None,
+         b"ok 1\nsrc/a.py:3: E1 boom\nlib/b.go:10:5: undefined: x\ndone\n", 0,
+         summary("unit", 0, 4, 2)
+         + "gate failure: unit src/a.py:3: E1 boom\n"
+         + "gate failure: unit lib/b.go:10: undefined: x\n", ""),
+        ("G-noise", args(), None, noise_log, 0,
+         summary("unit", 0, 6, 2)
+         + "gate failure: unit example.com:443: refused\n"
+         + "gate failure: unit src/app.test.js:12: )\n", ""),
+        ("G-bounds", args("1"), None, bounds_log, 0, bounds_out, ""),
+        ("G-truncate", args("1"), None, b"x.py:1: " + b"a" * 300 + b"\n", 0,
+         summary("unit", 1, 1, 1)
+         + "gate failure: unit x.py:1: " + "a" * 200 + "\n"
+         + "gate tail: unit x.py:1: " + "a" * 192 + "\n", ""),
+        ("G-long-path", args(), "G-long-path-" + "p" * 200 + ".log", b"ok\n", 0,
+         summary("unit", 0, 1, 0), ""),
+        ("G-window", args(), None, b"y" * 1500 + b" z.py:2: late\nz.py:2: early\n", 0,
+         summary("unit", 0, 2, 1) + "gate failure: unit z.py:2: early\n", ""),
+        ("G-tail-only", args("3"), None, b"alpha\n\nomega", 0,
+         summary("unit", 3, 3, 0)
+         + "gate tail: unit alpha\ngate tail: unit \ngate tail: unit omega\n", ""),
+        ("G-empty", args("1"), None, b"", 0, summary("unit", 1, 0, 0), ""),
+        ("G-normalize", args("1"), None,
+         b"\x1b[31msrc/\xc3\xa9.py:7: bad \xe2\x9c\x97\x1b[0m\r\n\x07bell\xff\tend\n", 0,
+         summary("unit", 1, 2, 1)
+         + "gate failure: unit src/?.py:7: bad ?\n"
+         + "gate tail: unit src/?.py:7: bad ?\n"
+         + "gate tail: unit ?bell? end\n", ""),
+        ("G-name-max", args("0", long_name), None, b"", 0,
+         summary(long_name, 0, 0, 0), ""),
+        ("E-name-space", args("0", "a b"), None, b"", 2, "", usage),
+        ("E-name-empty", args("0", ""), None, b"", 2, "", usage),
+        ("E-name-long", args("0", "x" * 41), None, b"", 2, "", usage),
+        ("E-name-nonascii", args("0", "é"), None, b"", 2, "", usage),
+        ("E-exit-256", args("256"), None, b"", 2, "", usage),
+        ("E-exit-neg", args("-1"), None, b"", 2, "", usage),
+        ("E-exit-word", args("x"), None, b"", 2, "", usage),
+        ("E-exit-plus", args("+3"), None, b"", 2, "", usage),
+        ("E-no-log", ("summarize", "--name", "unit", "--exit-code", "0"), None, None, 2, "", usage),
+        ("E-no-sub", (), None, None, 2, "", usage),
+        ("E-io-missing",
+         ("summarize", "--name", "unit", "--log", "{tmp}/absent.log", "--exit-code", "1"),
+         None, None, 4, "", "io error: "),
+        ("E-io-dir", ("summarize", "--name", "unit", "--log", "{tmp}", "--exit-code", "1"),
+         None, None, 4, "", "io error: "),
+        ("E-opt-unknown", args() + ("--bogus",), None, b"", 2, "", usage),
+        ("E-sub-unknown", ("report", "--name", "unit", "--log", "{log}", "--exit-code", "0"),
+         None, b"", 2, "", usage),
+        ("E-no-name", ("summarize", "--log", "{log}", "--exit-code", "0"), None, b"", 2, "", usage),
+        ("E-no-exit", ("summarize", "--name", "unit", "--log", "{log}"), None, b"", 2, "", usage),
+        ("E-exit-4digit", args("0001"), None, b"", 2, "", usage),
+        ("G-exit-255", args("255"), None, b"a\nb\n", 0,
+         summary("unit", 255, 2, 0) + "gate tail: unit a\ngate tail: unit b\n", ""),
+        ("G-truncate-file", args(), None, b"d" * 250 + b".py:1: x\n", 0,
+         summary("unit", 0, 1, 1) + "gate failure: unit " + "d" * 200 + ":1: x\n", ""),
+    ]
+
+
+def _go_capture_cases() -> List[GoCaptureCase]:
+    """The capture-line self-test table (card section 5.2).
+
+    Validates:  none - internal
+    Fails with: never fails
+    Invariants: pure; ids are unique
+    """
+    return [
+        ("C-exit0", "exit0", "printf 'out 1\\n'; printf 'err 1\\n' >&2; exit 0", 0,
+         b"out 1\nerr 1\n"),
+        ("C-exit3", "exit3", "printf 'out 3\\n'; printf 'err 3\\n' >&2; exit 3", 3,
+         b"out 3\nerr 3\n"),
+    ]
+
+
+def _go_compare(helper: Path, case: GoCase, tmp: Path) -> Optional[str]:
+    """Run one helper case and return the first mismatch as text, or None.
+
+    Validates:  none - internal
+    Fails with: never raises on a helper failure (a crash or timeout surfaces as
+                an exit-code mismatch)
+    Invariants: writes only <tmp>/<log_name or id>.log
+    """
+    case_id, args, log_name, log, code, out, err_rule = case
+    log_path = tmp / (log_name or f"{case_id}.log")
+    if log is not None:
+        log_path.write_bytes(log)
+    expected = out.replace("{log}", str(log_path))
+    got_code, got_out, got_err = _run_helper(
+        helper, [a.replace("{log}", str(log_path)).replace("{tmp}", str(tmp)) for a in args], "", tmp)
+    if got_code != code:
+        return f"exit {got_code}, expected {code}; stdout: {_first_line(got_out)}"
+    if got_out != expected:
+        return f"stdout {got_out!r}, expected {expected!r}"
+    if not err_rule:
+        if got_err:
+            return f"stderr {_first_line(got_err)!r}, expected empty"
+    elif not got_err.startswith(err_rule):
+        return f"stderr {_first_line(got_err)!r}, expected prefix {err_rule!r}"
+    return None
+
+
+def _selftest_gate_summary(helper: Path) -> List[str]:
+    """Run every _go_cases() case through _run_helper inside one
+    tempfile.TemporaryDirectory(), then assert that it holds exactly the logs
+    this function wrote (the helper never writes). Returns one failure text per
+    failed case ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none - internal, helper existence checked by the caller
+    Fails with: never raises - an exception inside a case becomes
+                '<id>: exception <error>'; an OSError creating the directory
+                becomes 'temporary directory unavailable: <error>'
+    Invariants: never imports the helper; every file it writes is under the
+                temporary directory, removed on return
+    """
+    failures: List[str] = []
+    try:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            written: Set[str] = set()
+            for case in _go_cases():
+                if case[3] is not None:
+                    written.add(case[2] or f"{case[0]}.log")
+                try:
+                    detail = _go_compare(helper, case, tmp)
+                except Exception as error:  # a self-test must never abort the lint
+                    detail = f"exception {error}"
+                if detail:
+                    failures.append(f"{case[0]}: {detail}")
+            unexpected = sorted({p.name for p in tmp.iterdir()} ^ written)
+            if unexpected:
+                failures.append(f"W-no-writes: unexpected files {unexpected}")
+    except OSError as error:
+        failures.append(f"temporary directory unavailable: {error}")
+    return failures
+
+
+def _go_capture_one(case: GoCaptureCase) -> Optional[str]:
+    """Run mkdir then the capture line for one case in a fresh empty directory
+    and return the first mismatch as text, or None.
+
+    Validates:  none - internal
+    Fails with: never raises - timeout/OSError becomes 'exception <error>'
+    Invariants: writes only inside its own TemporaryDirectory
+    """
+    case_id, name, cmd, status, log_bytes = case
+    env = {"PATH": os.environ.get("PATH", os.defpath), "CMD": cmd}
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        try:
+            made = subprocess.run(["bash", "-c", GO_MKDIR_CMD], env=env, cwd=str(tmp),
+                                  capture_output=True, timeout=GO_CAPTURE_TIMEOUT_S)
+            if made.returncode != 0:
+                return f"mkdir status {made.returncode}"
+            line = GO_CAPTURE_LINE.replace("<item>", "T1").replace("<name>", name)
+            done = subprocess.run(["bash", "-c", line], env=env, cwd=str(tmp),
+                                  capture_output=True, timeout=GO_CAPTURE_TIMEOUT_S)
+        except (subprocess.TimeoutExpired, OSError) as error:
+            return f"exception {error}"
+        if done.returncode != status:
+            return f"status {done.returncode}, expected {status}"
+        if done.stdout:
+            return f"stdout {done.stdout!r}, expected empty"
+        log = tmp / ".agentic-backlog" / "gate" / f"T1-{name}.log"
+        try:
+            got = log.read_bytes()
+        except OSError:
+            return "log missing"
+        if got != log_bytes:
+            return f"log {got!r}, expected {log_bytes!r}"
+    return None
+
+
+def _selftest_capture_line() -> List[str]:
+    """Execute the pinned capture line (GO_MKDIR_CMD then GO_CAPTURE_LINE) in
+    bash for every _go_capture_cases() case. Returns one failure text per failed
+    case. The caller checks that bash exists.
+
+    Validates:  none - internal
+    Fails with: never raises - per-case exceptions become '<id>: exception <error>'
+    Invariants: every file written is under a TemporaryDirectory removed on return;
+                subprocesses get a timeout
+    """
+    failures: List[str] = []
+    for case in _go_capture_cases():
+        try:
+            detail = _go_capture_one(case)
+        except Exception as error:  # a self-test must never abort the lint
+            detail = f"exception {error}"
+        if detail:
+            failures.append(f"{case[0]}: {detail}")
+    return failures
+
+
+def check_gate_output_contract(root: Path) -> None:
+    """Gate-output contract: the agentic-backlog skill carries the Gate logs and
+    summary block (sentences, capture line, anchors); the fix-pass handoff
+    anchors are present and the retired handoff wording is absent; the helper
+    exists and passes its self-tests; the pinned capture line works in bash.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed GO_PREFIX
+    Invariants: additive - reads files under root, writes only inside
+                TemporaryDirectory instances, never imports the helper, appends
+                to `problems` only, never alters other checks; called last in main()
+    """
+    skill_path = root / GO_SKILL
+    try:
+        text: Optional[str] = skill_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        text = None
+    if text is None:
+        report(skill_path, 1, GO_PREFIX + "file does not exist", root)
+    else:
+        lines = text.splitlines()
+        start = next((i for i, ln in enumerate(lines) if GO_SECTION in ln), None)
+        if start is None:
+            report(skill_path, 1, GO_PREFIX + f"missing section '{GO_SECTION}'", root)
+        else:
+            end = next((i for i in range(start + 1, len(lines)) if GO_SECTION_END in lines[i]),
+                       None)
+            if end is None:
+                report(skill_path, start + 1, GO_PREFIX + f"section not before '{GO_SECTION_END}'", root)
+                end = len(lines)
+            span = lines[start:end]
+            span_text = "\n".join(span)
+            for sentence in GO_SENTENCES:
+                if sentence not in span_text:
+                    report(skill_path, start + 1, GO_PREFIX + f"missing sentence '{sentence}'", root)
+            if not any(ln.strip() == GO_CAPTURE_LINE for ln in span):
+                report(skill_path, start + 1, GO_PREFIX + f"missing capture line '{GO_CAPTURE_LINE}'", root)
+        for anchor in GO_FILE_ANCHORS:
+            if anchor not in text:
+                report(skill_path, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
+        for anchor in GO_HANDOFF_ANCHORS:
+            if anchor not in text:
+                report(skill_path, 1, GO_PREFIX + f"missing handoff anchor '{anchor}'", root)
+        for retired in GO_HANDOFF_RETIRED:
+            line_no = next((i + 1 for i, ln in enumerate(text.splitlines()) if retired in ln), None)
+            if line_no is not None:
+                report(skill_path, line_no, GO_PREFIX + f"retired handoff wording '{retired}'", root)
+    helper = root / GO_HELPER
+    if not helper.is_file():
+        report(helper, 1, GO_PREFIX + f"{GO_HELPER} does not exist", root)
+    else:
+        for failure in _selftest_gate_summary(helper):
+            report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"self-test {failure}", root)
+    if shutil.which("bash") is None:
+        report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + "capture self-test: bash not found", root)
+    else:
+        for failure in _selftest_capture_line():
+            report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"capture self-test {failure}", root)
+
+
+# --- Cheap-gate contract (spec: specs/cheap-regates/spec.md) ---
+
+CG_PREFIX = "cheap-gate contract: "
+CG_LINT = "scripts/lint_plugin.py"
+CG_SKILL = "skills/agentic-backlog/SKILL.md"
+CG_TEMPLATE = "templates/agentic-backlog.yaml"
+CG_README = "README.md"
+CG_KEY_FILES: Tuple[str, ...] = (CG_SKILL, CG_TEMPLATE, CG_README)   # each must mention every CG_KEYS entry
+CG_KEYS: Tuple[str, ...] = ("commands.preflight", "commands.reuse_suite")  # raw substrings
+# Whole lines of the template, trailing whitespace ignored, in report order.
+CG_TEMPLATE_LINES: Tuple[str, ...] = (
+    '#     preflight: "pytest tests/smoke -q"',
+    "#     reuse_suite: true",
+)
+CG_ROW_BEFORE = "| `commands.test_summary` |"     # line prefix: the row both new config rows follow
+CG_ROWS: Tuple[str, ...] = ("| `commands.preflight` |", "| `commands.reuse_suite` |")  # line prefixes
+CG_ROW_FILES: Tuple[str, ...] = (CG_SKILL, CG_README)   # where each CG_ROWS prefix starts a line
+CG_STATE_ROW = "| `suite_head` |"                 # README state-field row, line prefix
+# The thirteen lines of the reuse check (spec §3.2 (a)), verbatim.
+CG_REUSE_BLOCK: Tuple[str, ...] = (
+    'base="<suite_head>"',
+    'head="$(git rev-parse HEAD)"',
+    'all="$(git diff --no-renames --name-only "$base"..HEAD 2>/dev/null)" && all_ok=1 || all_ok=0',
+    r'''outside="$(git diff --no-renames --name-only "$base"..HEAD -- . ':!specs' ':!odd' 2>/dev/null)" && out_ok=1 || out_ok=0''',
+    'if [ -z "$base" ]; then',
+    '  echo "Suite not reused: no passing test run is recorded"',
+    'elif [ "$all_ok$out_ok" != "11" ]; then',
+    '  echo "Suite not reused: git cannot diff $base..HEAD"',
+    'elif [ -z "$outside" ]; then',
+    r'''  echo "Suite reused: $base (gate head $head) - $(printf '%s\n' "$all" | grep -c .) changed path(s) since, all under specs/ or odd/"''',
+    'else',
+    r'''  echo "Suite not reused: $(printf '%s\n' "$outside" | grep -c .) path(s) outside specs/ and odd/ since $base (first: $(printf '%s\n' "$outside" | head -n 1))"''',
+    'fi',
+)
+# The nine lines of the pre-flight check (spec §3.2 (b)), verbatim.
+CG_PREFLIGHT_BLOCK: Tuple[str, ...] = (
+    "status=<preflight exit status>",
+    'log=".agentic-backlog/gate/<item>-preflight.log"',
+    'if [ "$status" -eq 0 ]; then',
+    '  echo "Pre-flight: exit 0"',
+    r'''elif grep -q -F -e 'API Error:' -e 'ended on an API error' "$log"; then''',
+    r'''  echo "Pre-flight: exit $status, infra (API error) - the test command did not run"''',
+    'else',
+    r'''  echo "Pre-flight: exit $status, not infra - the test command runs and decides"''',
+    'fi',
+)
+# L-1 ... L-7 (spec §3.2 (c)), verbatim; every expected self-test line is built from these.
+CG_LINES: Tuple[str, ...] = (
+    "Suite reused: <suite_head> (gate head <head>) - <n> changed path(s) since, all under specs/ or odd/",
+    "Suite not reused: no passing test run is recorded",
+    "Suite not reused: git cannot diff <suite_head>..HEAD",
+    "Suite not reused: <k> path(s) outside specs/ and odd/ since <suite_head> (first: <path>)",
+    "Pre-flight: exit 0",
+    "Pre-flight: exit <n>, infra (API error) - the test command did not run",
+    "Pre-flight: exit <n>, not infra - the test command runs and decides",
+)
+(CG_L_REUSE, CG_L_NOBASE, CG_L_NODIFF, CG_L_OUTSIDE,
+ CG_L_PF_PASS, CG_L_PF_INFRA, CG_L_PF_NOTINFRA) = range(7)
+# Rule anchors (spec §3.2 (d)), required verbatim in CG_SKILL, in report order.
+CG_ANCHORS: Tuple[str, ...] = (
+    "Only the literal `true` turns it on",
+    "40 lowercase hexadecimal characters",
+    "renames are not followed",
+    "is identical to the tree that passed",
+    "`null` when the run fails",
+    "A new unit starts with `suite_head: null`",
+    "never in a gate that reused the test run",
+    "the pre-flight never decides the gate",
+    "Exit status 75",
+    "fixed strings, case-sensitive",
+    "a pre-flight run that ended on an API error",
+)
+CG_SELFTEST_TIMEOUT_S = 60
+
+# --- Self-test data ---
+# The base commit of every reuse self-test repository: path -> content.
+CG_BASE_FILES: Dict[str, str] = {
+    "specs/unit/spec.md": "# Spec\n\nUnit.\n",
+    "odd/unit/map.md": "# Map\n\nUnit.\n",
+    "scripts/x.py": "def x():\n    return 1\n",
+    "evals/c/prompt.md": "Case prompt.\n",
+    "specx/f.txt": "similar 1\n",
+    "oddx/f.txt": "similar 2\n",
+}
+CG_ZERO_ID = "0" * 40   # a well-formed id of an object that does not exist (R-missing)
+# One reuse self-test case:
+#   (id, suite_head source: "base" | "empty" | "zeros",
+#    change committed after the base: a name _cg_commit_change() knows,
+#    expected CG_LINES index, placeholder values for the expected line)
+CgReuseCase = Tuple[str, str, str, int, Dict[str, str]]
+# One pre-flight self-test case: (id, exit status, log bytes, expected CG_LINES index)
+CgPreCase = Tuple[str, int, bytes, int]
+
+
+def _cg_read(root: Path, rel: str) -> str:
+    """Read root/rel as UTF-8; "" when it is missing or cannot be decoded (A-1).
+
+    Validates:  none — internal, paths are module constants
+    Fails with: never fails (OSError and UnicodeDecodeError become "")
+    Invariants: pure; reads only
+    """
+    try:
+        return (root / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _cg_fill(template: str, values: Dict[str, str]) -> str:
+    """Replace each placeholder key of `values` ("<n>", "<suite_head>", ...) in `template`,
+    longest key first.
+
+    Validates:  none — internal, templates are CG_LINES entries, values are literals
+    Fails with: never fails
+    Invariants: pure
+    """
+    for key in sorted(values, key=len, reverse=True):
+        template = template.replace(key, values[key])
+    return template
+
+
+def _cg_env() -> Dict[str, str]:
+    """The environment of every self-test subprocess: PATH only, plus
+    GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1, so a user's git
+    configuration (signing, rename settings, templates) cannot change a result.
+
+    Validates:  none — internal
+    Fails with: never fails (a missing PATH falls back to os.defpath)
+    Invariants: pure; the result has exactly three keys
+    """
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
+def _cg_run(args: List[str], cwd: Path) -> Tuple[int, str, str]:
+    """Run `args` with `_cg_env()` in `cwd`, timeout CG_SELFTEST_TIMEOUT_S.
+    Returns (exit code, stdout, stderr), both decoded as UTF-8 with replacement.
+
+    Validates:  none — internal, args are built by this module
+    Fails with: never raises — a timeout returns (-1, "", "timeout"); an OSError
+                returns (-1, "", str(error))
+    Invariants: writes nothing outside `cwd`; never uses a shell
+    """
+    try:
+        done = subprocess.run(args, env=_cg_env(), cwd=str(cwd), stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=CG_SELFTEST_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return -1, "", "timeout"
+    except OSError as error:
+        return -1, "", str(error)
+    return (done.returncode,
+            done.stdout.decode("utf-8", errors="replace"),
+            done.stderr.decode("utf-8", errors="replace"))
+
+
+def _cg_git(repo: Path, *args: str) -> str:
+    """Run one `git` command in `repo` with the isolated environment and return its
+    stdout without the trailing newline.
+
+    Validates:  none — internal, args are literals of this module
+    Fails with: RuntimeError("git <args>: exit <n>: <first stderr line>") on a
+                non-zero exit, a timeout or an OSError
+    Invariants: commits run with -c user.name=lint -c user.email=lint@example.invalid
+    """
+    git_args = list(args)
+    if git_args[:1] == ["commit"]:
+        git_args = ["-c", "user.name=lint", "-c", "user.email=lint@example.invalid"] + git_args
+    code, out, err = _cg_run(["git", "-C", str(repo)] + git_args, repo)
+    if code != 0:
+        first = err.strip().partition("\n")[0].strip()
+        raise RuntimeError(f"git {' '.join(args)}: exit {code}: {first}")
+    return out[:-1] if out.endswith("\n") else out
+
+
+def _cg_commit_change(repo: Path, change: str) -> None:
+    """Apply `change` to the working tree of `repo` and commit it as one commit.
+
+    Validates: change → one of the seven names below, else ValueError
+    Fails with: RuntimeError (from _cg_git) when a git command fails
+    Invariants: touches only files under `repo`; one new commit per call, none for `none`
+    """
+    #   none           nothing; no commit is made
+    #   docs-only      modify specs/unit/spec.md; add specs/unit/plan/00.md; modify odd/unit/map.md
+    #   code           modify scripts/x.py; modify specs/unit/spec.md
+    #   rename-in      git mv scripts/x.py specs/unit/x.py
+    #   similar        modify specx/f.txt, oddx/f.txt and specs/unit/spec.md
+    #   rename-out     git mv specs/unit/spec.md scripts/spec.md
+    #   rename-inside  git mv specs/unit/spec.md specs/unit/spec-v2.md (A-4)
+    writes: Dict[str, str] = {}
+    move: Optional[Tuple[str, str]] = None
+    if change == "none":
+        return
+    elif change == "docs-only":
+        writes = {"specs/unit/spec.md": "# Spec\n\nUnit, revised.\n",
+                  "specs/unit/plan/00.md": "# Overview\n\nUnit plan.\n",
+                  "odd/unit/map.md": "# Map\n\nUnit, revised.\n"}
+    elif change == "code":
+        writes = {"scripts/x.py": "def x():\n    return 2\n",
+                  "specs/unit/spec.md": "# Spec\n\nUnit, revised.\n"}
+    elif change == "similar":
+        writes = {"specx/f.txt": "similar 1, revised\n",
+                  "oddx/f.txt": "similar 2, revised\n",
+                  "specs/unit/spec.md": "# Spec\n\nUnit, revised.\n"}
+    elif change == "rename-in":
+        move = ("scripts/x.py", "specs/unit/x.py")
+    elif change == "rename-out":
+        move = ("specs/unit/spec.md", "scripts/spec.md")
+    elif change == "rename-inside":
+        move = ("specs/unit/spec.md", "specs/unit/spec-v2.md")
+    else:
+        raise ValueError(f"unknown change '{change}'")
+    for rel, content in writes.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    if move is not None:
+        _cg_git(repo, "mv", *move)
+    _cg_git(repo, "add", "-A")
+    _cg_git(repo, "commit", "-q", "-m", change)
+
+
+def _cg_repo(tmp: Path, change: str) -> Tuple[str, str]:
+    """Build the repository of one reuse self-test inside `tmp/repo`:
+    `git init -q -b main`, the base commit (CG_BASE_FILES), then one commit by
+    `_cg_commit_change(repo, change)`. Returns (full id of the base, full id of HEAD).
+
+    Validates:  none — internal, `change` is checked by _cg_commit_change
+    Fails with: RuntimeError (from _cg_git); ValueError (unknown change)
+    Invariants: writes only inside `tmp`
+    """
+    repo = tmp / "repo"
+    repo.mkdir()
+    _cg_git(repo, "init", "-q", "-b", "main")
+    for rel, content in CG_BASE_FILES.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    _cg_git(repo, "add", "-A")
+    _cg_git(repo, "commit", "-q", "-m", "base")
+    base = _cg_git(repo, "rev-parse", "HEAD")
+    _cg_commit_change(repo, change)
+    return base, _cg_git(repo, "rev-parse", "HEAD")
+
+
+def _cg_block_at(lines: List[str], block: Tuple[str, ...]) -> Tuple[Optional[int], Optional[int]]:
+    """Locate `block` in `lines`, comparing each line after strip().
+    Returns (1-based start line of the first line equal to block[0], None) when every
+    line matches; (that start line, 0-based offset of the first differing or missing
+    line) when it does not; (None, None) when no line equals block[0].
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; the first matching start line decides
+    """
+    for start, line in enumerate(lines):
+        if line.strip() != block[0].strip():
+            continue
+        for offset, wanted in enumerate(block):
+            at = start + offset
+            if at >= len(lines) or lines[at].strip() != wanted.strip():
+                return start + 1, offset
+        return start + 1, None
+    return None, None
+
+
+def _cg_reuse_cases() -> List[CgReuseCase]:
+    """The reuse self-test table below, in its order; every expected line is built
+    from CG_LINES by _cg_fill (never a second copy of a fixed string).
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; ids are unique; the spec's eight rows keep their order
+    """
+    # <suite_head> and <head> are added at run time: the base id (or "" / CG_ZERO_ID) and HEAD.
+    return [
+        ("R-docs-only", "base", "docs-only", CG_L_REUSE, {"<n>": "3"}),
+        ("R-head-equal", "base", "none", CG_L_REUSE, {"<n>": "0"}),
+        ("R-code", "base", "code", CG_L_OUTSIDE, {"<k>": "1", "<path>": "scripts/x.py"}),
+        ("R-rename", "base", "rename-in", CG_L_OUTSIDE, {"<k>": "1", "<path>": "scripts/x.py"}),
+        ("R-similar", "base", "similar", CG_L_OUTSIDE, {"<k>": "2", "<path>": "oddx/f.txt"}),
+        ("R-out-of-folders", "base", "rename-out", CG_L_OUTSIDE,
+         {"<k>": "1", "<path>": "scripts/spec.md"}),
+        ("R-rename-inside", "base", "rename-inside", CG_L_REUSE, {"<n>": "2"}),
+        ("R-empty", "empty", "none", CG_L_NOBASE, {}),
+        ("R-missing", "zeros", "none", CG_L_NODIFF, {}),
+    ]
+
+
+def _cg_pre_cases() -> List[CgPreCase]:
+    """The pre-flight self-test table below, in its order; expected lines are built
+    from CG_LINES.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; ids are unique; order as in the table
+    """
+    api_log = b"error: exit 1: API Error: Request rejected (429)\n"   # P-api-prefix and P-status-2
+    return [
+        ("P-pass", 0,
+         b"case a: score 1.00\ncase b: score 1.00\nsummary: 2 of 2 cases passed\n", CG_L_PF_PASS),
+        ("P-api-prefix", 1, api_log, CG_L_PF_INFRA),
+        ("P-api-summary", 1,
+         b"summary: 1 runs ended on an API error and scored 0 without grading\n", CG_L_PF_INFRA),
+        ("P-fail-no-literal", 1,
+         b"run 1: score 0.00\nassertion failed: expected line not found\n"
+         b"retry later: too many requests (429); possible api error\n", CG_L_PF_NOTINFRA),
+        ("P-empty-log", 1, b"", CG_L_PF_NOTINFRA),
+        ("P-pass-with-literal", 0,
+         b"case a: score 1.00\ncase b: score 1.00\n"
+         b"summary: 2 of 2 cases passed (an earlier attempt logged: API Error: Request rejected (429))\n",
+         CG_L_PF_PASS),
+        ("P-status-2", 2, api_log, CG_L_PF_INFRA),
+    ]
+
+
+def _cg_reuse_one(case: CgReuseCase) -> Optional[str]:
+    """Run the reuse block for one case inside its own TemporaryDirectory and return
+    the first mismatch as text, or None. The block text is
+    "\\n".join(CG_REUSE_BLOCK).replace("<suite_head>", <suite_head>) + "\\n", written
+    to <tmp>/reuse.sh and run as `bash <tmp>/reuse.sh` with cwd = <tmp>/repo.
+
+    Validates:  none — internal, case comes from _cg_reuse_cases()
+    Fails with: RuntimeError (from _cg_git; also when the block's process times out or
+                cannot start), ValueError (unknown change) and OSError propagate;
+                _selftest_reuse_block() reports them as "<id>: exception <error>", an
+                OSError as "<id>: temporary directory unavailable: <error>"
+    Invariants: writes only inside its TemporaryDirectory, removed on return
+    """
+    case_id, source, change, index, values = case
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        base, head = _cg_repo(tmp, change)
+        suite_head = {"base": base, "empty": "", "zeros": CG_ZERO_ID}[source]
+        script = tmp / "reuse.sh"   # next to the repository, never inside it
+        script.write_text("\n".join(CG_REUSE_BLOCK).replace("<suite_head>", suite_head) + "\n",
+                          encoding="utf-8")
+        code, out, err = _cg_run(["bash", str(script)], tmp / "repo")
+    expected = _cg_fill(CG_LINES[index], {**values, "<suite_head>": suite_head, "<head>": head}) + "\n"
+    first_err = err.strip().partition("\n")[0].strip()
+    if code == -1 and not out:
+        # _cg_run's sentinel: the block's process timed out or could not start. An exception,
+        # which _selftest_reuse_block() reports as "<id>: exception <error>".
+        raise RuntimeError(first_err)
+    if code != 0:
+        return f"exit {code}, expected 0; stderr: {first_err}"
+    if out != expected:
+        return f"stdout {out!r}, expected {expected!r}"
+    if err:
+        return f"stderr {first_err!r}, expected empty"
+    return None
+
+
+def _cg_pre_one(case: CgPreCase) -> Optional[str]:
+    """Run the pre-flight block for one case inside its own TemporaryDirectory:
+    create <tmp>/.agentic-backlog/gate/, write <tmp>/.agentic-backlog/gate/T1-preflight.log
+    with the case's log bytes, write "\\n".join(CG_PREFLIGHT_BLOCK) with `<item>` replaced
+    by "T1" and `<preflight exit status>` by str(status), plus "\\n", to <tmp>/pre.sh and
+    run it as `bash <tmp>/pre.sh` with cwd = <tmp>. Return the first mismatch, or None.
+
+    Validates:  none — internal, case comes from _cg_pre_cases()
+    Fails with: RuntimeError (when the block's process times out or cannot start) and
+                OSError propagate; _selftest_preflight_block() reports them as
+                "<id>: exception <error>", an OSError as
+                "<id>: temporary directory unavailable: <error>"
+    Invariants: writes only inside its TemporaryDirectory, removed on return
+    """
+    case_id, status, log_bytes, index = case
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        gate_dir = tmp / ".agentic-backlog" / "gate"
+        gate_dir.mkdir(parents=True)
+        (gate_dir / "T1-preflight.log").write_bytes(log_bytes)
+        script = tmp / "pre.sh"
+        script.write_text("\n".join(CG_PREFLIGHT_BLOCK)
+                          .replace("<item>", "T1")
+                          .replace("<preflight exit status>", str(status)) + "\n",
+                          encoding="utf-8")
+        code, out, err = _cg_run(["bash", str(script)], tmp)
+    expected = _cg_fill(CG_LINES[index], {"<n>": str(status)}) + "\n"
+    first_err = err.strip().partition("\n")[0].strip()
+    if code == -1 and not out:
+        # _cg_run's sentinel: the block's process timed out or could not start. An exception,
+        # which _selftest_preflight_block() reports as "<id>: exception <error>".
+        raise RuntimeError(first_err)
+    if code != 0:
+        return f"exit {code}, expected 0; stderr: {first_err}"
+    if out != expected:
+        return f"stdout {out!r}, expected {expected!r}"
+    if err:
+        return f"stderr {first_err!r}, expected empty"
+    return None
+
+
+def _selftest_reuse_block() -> List[str]:
+    """Run every _cg_reuse_cases() row. Returns one failure text per failed row
+    ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none — internal, tools checked by the caller
+    Fails with: never raises — an OSError anywhere in a row (creating its temporary
+                directory, a write in it, its removal) becomes
+                'temporary directory unavailable: <error>'; any other exception becomes
+                'exception <error>'
+    Invariants: the working tree is unchanged; no file outlives the call
+    """
+    failures: List[str] = []
+    for case in _cg_reuse_cases():
+        try:
+            detail = _cg_reuse_one(case)
+        except OSError as error:   # the row's temporary directory: creation, a write in it, removal
+            detail = f"temporary directory unavailable: {error}"
+        except Exception as error:  # a self-test must never abort the lint
+            detail = f"exception {error}"
+        if detail:
+            failures.append(f"{case[0]}: {detail}")
+    return failures
+
+
+def _selftest_preflight_block() -> List[str]:
+    """Run every _cg_pre_cases() row. Returns one failure text per failed row
+    ('<id>: <detail>'); [] when all pass.
+
+    Validates:  none — internal, tools checked by the caller
+    Fails with: never raises — an OSError anywhere in a row (creating its temporary
+                directory, a write in it, its removal) becomes
+                'temporary directory unavailable: <error>'; any other exception becomes
+                'exception <error>'
+    Invariants: the working tree is unchanged; no file outlives the call
+    """
+    failures: List[str] = []
+    for case in _cg_pre_cases():
+        try:
+            detail = _cg_pre_one(case)
+        except OSError as error:   # the row's temporary directory: creation, a write in it, removal
+            detail = f"temporary directory unavailable: {error}"
+        except Exception as error:  # a self-test must never abort the lint
+            detail = f"exception {error}"
+        if detail:
+            failures.append(f"{case[0]}: {detail}")
+    return failures
+
+
+def check_cheap_gate_contract(root: Path) -> None:
+    """Check 13 — cheap-gate contract: commands.preflight and commands.reuse_suite
+    are documented in the skill, the template and README; the skill carries both
+    check blocks verbatim, the seven fixed report lines and the rule anchors; both
+    blocks are executed in temporary directories (the reuse block on temporary git
+    repositories).
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed CG_PREFIX
+    Invariants: additive — reads files under root, writes only inside
+                TemporaryDirectory instances, appends to `problems` only, never
+                alters the behaviour of any other check
+    """
+    texts = {rel: _cg_read(root, rel) for rel in CG_KEY_FILES}
+    lines = {rel: text.splitlines() for rel, text in texts.items()}
+    skill, skill_lines = texts[CG_SKILL], lines[CG_SKILL]
+    skill_path = root / CG_SKILL
+
+    # 1. Key mentions.
+    for rel in CG_KEY_FILES:
+        for key in CG_KEYS:
+            if key not in texts[rel]:
+                report(root / rel, 1, CG_PREFIX + f"no mention of '{key}'", root)
+    # 2. Template lines.
+    for entry in CG_TEMPLATE_LINES:
+        if not any(line.rstrip() == entry.rstrip() for line in lines[CG_TEMPLATE]):
+            report(root / CG_TEMPLATE, 1, CG_PREFIX + f"template missing line '{entry}'", root)
+    # 3. Config rows: present in the skill and in README; in the skill, after CG_ROW_BEFORE.
+    before = next((n for n, line in enumerate(skill_lines, start=1)
+                   if line.startswith(CG_ROW_BEFORE)), None)
+    for rel in CG_ROW_FILES:
+        for prefix in CG_ROWS:
+            numbers = [n for n, line in enumerate(lines[rel], start=1) if line.startswith(prefix)]
+            if not numbers:
+                report(root / rel, 1, CG_PREFIX + f"missing config row '{prefix}'", root)
+            elif rel == CG_SKILL:
+                for number in numbers:
+                    if before is None or number <= before:
+                        report(skill_path, number,
+                               CG_PREFIX + f"config row out of place: must follow '{CG_ROW_BEFORE}'",
+                               root)
+    # 4. State row.
+    if not any(line.startswith(CG_STATE_ROW) for line in lines[CG_README]):
+        report(root / CG_README, 1, CG_PREFIX + f"README missing line starting '{CG_STATE_ROW}'", root)
+    # 5. Blocks.
+    for name, block in (("reuse", CG_REUSE_BLOCK), ("preflight", CG_PREFLIGHT_BLOCK)):
+        start, offset = _cg_block_at(skill_lines, block)
+        if start is None:
+            report(skill_path, 1, CG_PREFIX + f"missing block '{name}'", root)
+        elif offset is not None:
+            report(skill_path, start + offset,
+                   CG_PREFIX + f"block '{name}' differs at line {start + offset}", root)
+    # 6. Fixed strings, then 7. anchors.
+    for fixed in CG_LINES:
+        if fixed not in skill:
+            report(skill_path, 1, CG_PREFIX + f"missing fixed string '{fixed}'", root)
+    for anchor in CG_ANCHORS:
+        if anchor not in skill:
+            report(skill_path, 1, CG_PREFIX + f"missing anchor '{anchor}'", root)
+    # 8. Self-tests: each failed row is one problem on this file.
+    lint_path = root / CG_LINT
+    missing = [tool for tool in ("bash", "git") if shutil.which(tool) is None]
+    for tool in missing:
+        report(lint_path, 1, CG_PREFIX + f"self-test: {tool} not found", root)
+    if not missing:
+        for failure in _selftest_reuse_block():
+            report(lint_path, 1, CG_PREFIX + f"reuse self-test {failure}", root)
+        for failure in _selftest_preflight_block():
+            report(lint_path, 1, CG_PREFIX + f"preflight self-test {failure}", root)
+
+
+BA_PREFIX = "backlog-archive contract: "
+BA_LOOP_SKILL = "skills/agentic-backlog/SKILL.md"
+BA_SKILL = "skills/backlog-archive/SKILL.md"
+BA_NAME = "backlog-archive"   # must never appear in BA_LOOP_SKILL: the loop never runs the archive skill
+BA_LOOP_PINS: Tuple[str, ...] = (
+    "The loop never writes this file",
+    "Never write the human-authored backlog file",
+)
+BA_SKILL_PHRASES: Tuple[str, ...] = (
+    "Human-run only",
+    "The loop never runs this skill",
+    "Read-only on `.agentic-backlog/state.json`",
+    "File source only",
+    "Never infer done from PRs",
+)
+
+
+def _ba_read(root: Path, rel: str) -> Optional[str]:
+    """Read root/rel for the backlog-archive contract; report and return None on failure."""
+    path = root / rel
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        report(path, 1, BA_PREFIX + "file does not exist", root)
+    except (OSError, UnicodeDecodeError) as error:
+        report(path, 1, BA_PREFIX + f"cannot read file ({type(error).__name__})", root)
+    return None
+
+
+def check_backlog_archive_contract(root: Path) -> None:
+    """Backlog-archive contract: the agentic-backlog skill still carries both
+    "never writes the backlog file" sentences and never names the archive
+    skill; skills/backlog-archive/SKILL.md exists and carries its rule phrases.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed BA_PREFIX
+    Invariants: reads BA_LOOP_SKILL and BA_SKILL only; appends to `problems`
+                only; never alters other checks; called last in main()
+    """
+    loop = _ba_read(root, BA_LOOP_SKILL)
+    if loop is not None:
+        loop_path = root / BA_LOOP_SKILL
+        for pin in BA_LOOP_PINS:
+            if pin not in loop:
+                report(loop_path, 1, BA_PREFIX + f"missing pinned text '{pin}'", root)
+        for number, line in enumerate(loop.splitlines(), start=1):
+            if BA_NAME in line:
+                report(loop_path, number,
+                       BA_PREFIX + f"names '{BA_NAME}' (the loop never runs the archive skill)", root)
+    skill = _ba_read(root, BA_SKILL)
+    if skill is not None:
+        for phrase in BA_SKILL_PHRASES:
+            if phrase not in skill:
+                report(root / BA_SKILL, 1, BA_PREFIX + f"skill missing '{phrase}'", root)
+
+
+# Artifact-notes contract (spec: specs/artifact-notes/spec.md).
+# AN_PREFIX: prefix of every finding of the artifact-notes contract check.
+#   Validates:  n/a (constant)
+#   Fails with: n/a
+#   Invariants: every report(...) line of check_artifact_notes_contract starts
+#               with this text; it carries no check number
+AN_PREFIX = "artifact-notes contract: "
+
+AN_QGA = "agents/quality-gate-agent.md"
+AN_SWEEP = "references/contract-sweep.md"
+AN_SKILL = "skills/agentic-backlog/SKILL.md"
+AN_README = "README.md"
+
+AN_HEADING = "## Artifact notes"                     # exact stripped line, outside fences
+AN_QGA_PINS: Tuple[str, ...] = (
+    "An artifact note is not a FAIL.",                                         # P-Q1
+    "Shipped text or code that contradicts the governing artifact is a FAIL.",  # P-Q2
+    "A declared behaviour with no test or written acceptance is a FAIL.",       # P-Q3
+    "A weakened verifier is a FAIL.",                                           # P-Q4
+)
+AN_OUTPUT = "## Output"                              # section that holds the Result template
+AN_ITEM_CLAIMS = "**Contract claims**"
+AN_ITEM_NOTES = "- **Artifact notes:**"
+AN_ITEM_FIXES = "- **Failures for fix pass:**"
+AN_SWEEP_PIN = "except the artifact notes that quality-gate-agent defines"    # P-S1
+AN_STEP3_START = "3. **`quality-gate-agent`.**"     # line prefix: gate step 3 heading line
+AN_STEP4_START = "4. **PR CI.**"                     # line prefix: gate step 4 line
+AN_STEP3_PIN = ("Copy each entry of the `Artifact notes` item to the PR body under "
+                "**Needs human attention**; artifact notes never fail the gate.")  # P-B1
+AN_PR_LINE = "**Needs human attention:**"            # the Push and PR body bullet
+AN_PR_PIN = "the artifact notes of gate step 3"      # P-B2
+AN_README_PIN = "An artifact note is not a FAIL."    # P-R1
+
+# Finding label -> repo-relative file the finding is reported against.
+AN_LABELS: Dict[str, str] = {
+    "quality-gate-agent": AN_QGA,
+    "contract-sweep": AN_SWEEP,
+    "agentic-backlog": AN_SKILL,
+    "README": AN_README,
+}
+
+
+def _an_read(root: Path, rel: str) -> Tuple[str, Optional[str]]:
+    """Read root/rel for the artifact-notes contract.
+
+    Returns (text, None) on success and ("", "cannot read <rel>") when the file
+    is missing or cannot be read or decoded as UTF-8.
+
+    Validates:  none — internal, root from main(), rel from the AN_* constants
+                (or the self-test's absent path)
+    Fails with: never raises; FileNotFoundError, OSError, UnicodeDecodeError
+                -> the "cannot read <rel>" message
+    Invariants: read-only; never calls report()
+    """
+    try:
+        return (root / rel).read_text(encoding="utf-8"), None
+    except (OSError, UnicodeDecodeError):
+        return "", f"cannot read {rel}"
+
+
+def _an_result_order_ok(qga: str) -> bool:
+    """True when the first fenced block of the Output section lists the claims,
+    notes and fix-list items in that order.
+
+    Validates:  none — internal, called by _an_findings
+    Fails with: never raises
+    Invariants: pure
+    """
+    output = _section(qga, AN_OUTPUT)
+    if output is None:
+        return False
+    block: List[str] = []
+    in_block = False
+    closed = False
+    for line in output[1].split("\n"):
+        if FENCE.match(line):
+            if in_block:
+                closed = True
+                break
+            in_block = True
+        elif in_block:
+            block.append(line)
+    if not closed:
+        return False
+    positions = []
+    for item in (AN_ITEM_CLAIMS, AN_ITEM_NOTES, AN_ITEM_FIXES):
+        found = [i for i, line in enumerate(block) if item in line]
+        if not found:
+            return False
+        positions.append(found[0])
+    return positions[0] < positions[1] < positions[2]
+
+
+def _an_findings(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
+    """Pure: returns one message per violated pin (spec §3.6); [] when all hold.
+
+    Messages carry no AN_PREFIX and start with a key of AN_LABELS:
+      "quality-gate-agent missing '## Artifact notes'"
+      "quality-gate-agent missing '<pin>'"            for each of AN_QGA_PINS
+      "quality-gate-agent Result item order"
+      "contract-sweep missing '<AN_SWEEP_PIN>'"
+      "agentic-backlog step 3 missing '<AN_STEP3_PIN>'"
+      "agentic-backlog PR body missing '<AN_PR_PIN>'"
+      "README missing '<AN_README_PIN>'"
+
+    Validates:  inputs are file texts ("" when a file is missing)
+    Fails with: never raises
+    Invariants: pure and deterministic; messages come in the order of the
+                rules above; reads nothing from disk
+    """
+    found: List[str] = []
+    if _section(qga, AN_HEADING) is None:
+        found.append(f"quality-gate-agent missing '{AN_HEADING}'")
+    for pin in AN_QGA_PINS:
+        if pin not in qga:
+            found.append(f"quality-gate-agent missing '{pin}'")
+    if not _an_result_order_ok(qga):
+        found.append("quality-gate-agent Result item order")
+    if AN_SWEEP_PIN not in sweep:
+        found.append(f"contract-sweep missing '{AN_SWEEP_PIN}'")
+    lines = skill.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith(AN_STEP3_START)), None)
+    end = None
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i].startswith(AN_STEP4_START)), None)
+    if start is None or end is None or AN_STEP3_PIN not in "\n".join(lines[start:end]):
+        found.append(f"agentic-backlog step 3 missing '{AN_STEP3_PIN}'")
+    if not any(AN_PR_LINE in line and AN_PR_PIN in line for line in lines):
+        found.append(f"agentic-backlog PR body missing '{AN_PR_PIN}'")
+    if AN_README_PIN not in readme:
+        found.append(f"README missing '{AN_README_PIN}'")
+    return found
+
+
+def _an_order_mutant(qga: str) -> str:
+    """Move the first Artifact notes item line directly after the first fix-list
+    item line; remove the notes item when either line is absent.
+
+    Validates:  none — internal, called by _an_mutant_failures
+    Fails with: never raises
+    Invariants: pure
+    """
+    lines = qga.split("\n")
+    notes = next((i for i, line in enumerate(lines) if AN_ITEM_NOTES in line), None)
+    fixes = next((i for i, line in enumerate(lines) if AN_ITEM_FIXES in line), None)
+    if notes is None or fixes is None:
+        return qga.replace(AN_ITEM_NOTES, "")
+    moved = lines.pop(notes)
+    if fixes > notes:
+        fixes -= 1
+    lines.insert(fixes + 1, moved)
+    return "\n".join(lines)
+
+
+def _an_mutant_failures(qga: str, sweep: str, skill: str, readme: str,
+                        findings: Callable[[str, str, str, str], List[str]]) -> List[str]:
+    """Run every mutant case of the table below through `findings` and return
+    "<label>" for each case whose expected message is absent from the result
+    (or whose call raised; then "<label> (<ExceptionName>)").
+
+    Validates:  none — internal, called by _selftest_artifact_notes only
+    Fails with: never raises; an exception inside a case is caught and
+                returned as a failed label
+    Invariants: pure apart from calling `findings`; same case order on every
+                run; does not include the read case or the baseline
+    """
+    cases: List[Tuple[str, Callable[[], Tuple[Tuple[str, str, str, str], str]]]] = [
+        ("heading", lambda: ((qga.replace(AN_HEADING, ""), sweep, skill, readme),
+                             f"quality-gate-agent missing '{AN_HEADING}'")),
+    ]
+    for number, pin in enumerate(AN_QGA_PINS, start=1):
+        cases.append((f"P-Q{number}", lambda pin=pin: (
+            (qga.replace(pin, ""), sweep, skill, readme),
+            f"quality-gate-agent missing '{pin}'")))
+    step3 = f"agentic-backlog step 3 missing '{AN_STEP3_PIN}'"
+    pr_body = f"agentic-backlog PR body missing '{AN_PR_PIN}'"
+    cases += [
+        ("order", lambda: ((_an_order_mutant(qga), sweep, skill, readme),
+                           "quality-gate-agent Result item order")),
+        ("P-S1", lambda: ((qga, sweep.replace(AN_SWEEP_PIN, ""), skill, readme),
+                          f"contract-sweep missing '{AN_SWEEP_PIN}'")),
+        ("P-B1 removed", lambda: ((qga, sweep, skill.replace(AN_STEP3_PIN, ""), readme), step3)),
+        ("P-B1 moved", lambda: ((qga, sweep,
+                                 skill.replace(AN_STEP3_PIN, "") + "\n" + AN_STEP3_PIN + "\n",
+                                 readme), step3)),
+        ("P-B2 removed", lambda: ((qga, sweep, skill.replace(AN_PR_PIN, ""), readme), pr_body)),
+        ("P-B2 moved", lambda: ((qga, sweep,
+                                 skill.replace(AN_PR_PIN, "") + "\n" + AN_PR_PIN + "\n",
+                                 readme), pr_body)),
+        ("P-R1", lambda: ((qga, sweep, skill, readme.replace(AN_README_PIN, "")),
+                          f"README missing '{AN_README_PIN}'")),
+    ]
+    failed: List[str] = []
+    for label, build in cases:
+        try:
+            texts, expected = build()
+            if expected not in findings(*texts):
+                failed.append(label)
+        except Exception as error:  # a broken case must fail the self-test, not the lint
+            failed.append(f"{label} ({type(error).__name__})")
+    return failed
+
+
+def _selftest_artifact_notes(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
+    """For each pin, removes it from the corresponding real text and asserts
+    _an_findings reports at least one finding; also asserts the unmodified
+    texts give []. Returns one message per self-test failure.
+
+    Each mutant must yield its expected message (which is at least one
+    finding). Mutants: heading, each AN_QGA_PINS entry, order, P-S1,
+    P-B1 removed, P-B1 moved, P-B2 removed, P-B2 moved, P-R1; plus the read
+    case: _an_read on an absent path gives "cannot read <path>"; plus the
+    meta case: _an_mutant_failures with a stub findings function that always
+    returns [] must report every mutant label (so a self-test that cannot
+    detect anything is itself detected).
+
+    Validates:  none — internal, texts read by check_artifact_notes_contract
+    Fails with: never raises; a mutant that does not yield its expected
+                message -> "self-test: <label> not detected"; an exception in
+                a case -> "self-test: <label> not detected (<ExceptionName>)";
+                unmodified texts with findings -> "self-test: baseline not clean";
+                the stub run missing any label -> "self-test: meta not detected"
+    Invariants: writes no file; the read case uses a path inside a fresh
+                tempfile.TemporaryDirectory() that it never creates
+    """
+    failures: List[str] = []
+    try:
+        if _an_findings(qga, sweep, skill, readme):
+            failures.append("self-test: baseline not clean")
+    except Exception:  # a broken case must fail the self-test, not the lint
+        failures.append("self-test: baseline not clean")
+    for label in _an_mutant_failures(qga, sweep, skill, readme, _an_findings):
+        name, _, detail = label.partition(" (")
+        failures.append(f"self-test: {name} not detected" + (f" ({detail}" if detail else ""))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            if _an_read(Path(tmp), "absent.md") != ("", "cannot read absent.md"):
+                failures.append("self-test: read not detected")
+    except Exception as error:  # a broken case must fail the self-test, not the lint
+        failures.append(f"self-test: read not detected ({type(error).__name__})")
+    calls: List[int] = []
+
+    def stub(*texts: str) -> List[str]:
+        calls.append(1)
+        return []
+
+    try:
+        stubbed = _an_mutant_failures(qga, sweep, skill, readme, stub)
+        if not calls or len(stubbed) != len(calls):
+            failures.append("self-test: meta not detected")
+    except Exception:  # a broken case must fail the self-test, not the lint
+        failures.append("self-test: meta not detected")
+    return failures
+
+
+def check_artifact_notes_contract(root: Path) -> None:
+    """Reads the four files, reports every _an_findings message and every
+    self-test failure with AN_PREFIX; never alters other checks.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line
+                prefixed AN_PREFIX: "cannot read <path>" at that path, line 1;
+                an _an_findings message at the AN_LABELS file of its label,
+                line 1; a self-test failure at scripts/lint_plugin.py, line 1
+    Invariants: reads AN_QGA, AN_SWEEP, AN_SKILL and AN_README only; appends
+                to `problems` only; never alters other checks; called from
+                main() after the existing checks
+    """
+    texts: List[str] = []
+    for rel in (AN_QGA, AN_SWEEP, AN_SKILL, AN_README):
+        text, error = _an_read(root, rel)
+        texts.append(text)
+        if error is not None:
+            report(root / rel, 1, AN_PREFIX + error, root)
+    for message in _an_findings(texts[0], texts[1], texts[2], texts[3]):
+        label = next(key for key in AN_LABELS if message.startswith(key))
+        report(root / AN_LABELS[label], 1, AN_PREFIX + message, root)
+    for message in _selftest_artifact_notes(texts[0], texts[1], texts[2], texts[3]):
+        report(root / "scripts" / "lint_plugin.py", 1, AN_PREFIX + message, root)
+
+
+# --- Loop-state contract (spec: specs/loop-state-in-pr/spec.md) ---
+
+LS_PREFIX = "loop-state contract: "
+LS_SKILL = "skills/agentic-backlog/SKILL.md"
+LS_STATUS_SKILL = "skills/workflow-status/SKILL.md"
+LS_README = "README.md"
+LS_FILE_HEADING = "### File source"
+LS_GITHUB_HEADING = "### GitHub source"
+LS_MARKER = "<!-- agentic-backlog-state "
+LS_LABEL = "agent:unblocked"
+LS_SECTION_STRINGS: Tuple[str, ...] = (LS_MARKER, LS_LABEL)        # in BOTH sections, report order
+LS_EXAMPLE_START = LS_MARKER + '{"'                                 # the File source example line
+LS_EXAMPLE_END = " -->"
+LS_BLOCK_KEYS: Tuple[str, ...] = (
+    "version", "item", "status", "method", "artifacts", "outcome", "branch", "pr",
+    "attempts", "block_kind", "blocked_at", "guidance", "refine_pending", "failed_stage",
+)
+LS_SKILL_STRINGS: Tuple[str, ...] = (                               # raw substrings of LS_SKILL, report order
+    "/unblock <guidance>",
+    "`OWNER`, `MEMBER` or `COLLABORATOR`",
+    "isCrossRepository",
+    "Reconstruction reads the PR state block first",
+    "never read from a comment",
+    "pr-state-block",
+    "pr-label-remove",
+)
+LS_REMOTE_ROWS: Tuple[str, ...] = (                                 # line prefixes; the line must also contain LS_REST
+    "| Loop PRs |", "| PR body |", "| Edit PR body |", "| PR labels and comments |", "| Labels on a PR |",
+)
+LS_REST = "gh api"
+LS_HANDOFF_HEADING = "### 8. Handoff summary"                       # a LS_STATUS_SKILL line whose strip() equals it
+LS_GOAL = ("/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, "
+           "STOPPED or ERROR, or stop after 30 turns")
+LS_STATUS_STRINGS: Tuple[str, ...] = (LS_GOAL, "isCrossRepository")  # raw substrings of LS_STATUS_SKILL
+LS_README_STRINGS: Tuple[str, ...] = (LS_GOAL, "/unblock <guidance>", LS_MARKER)
+
+
+def _ls_read(path: Path) -> Optional[str]:
+    """Return the UTF-8 text of path, or None when it cannot be read (A-5).
+
+    Validates:  none — internal, path built by check_loop_state_contract from root
+    Fails with: never raises — OSError/UnicodeDecodeError → None
+    Invariants: read-only
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _ls_section(text: str, heading: str) -> Optional[Tuple[int, List[Tuple[int, str]]]]:
+    """Return (1-based line of `heading`, [(line number, line), ...] up to the next
+    heading of level <= 3 outside fences) for the first line outside fences whose
+    strip() equals `heading`; None when absent (spec §3.3, A-4). The body excludes
+    the heading line and includes fence lines and fenced content.
+
+    Validates:  none — internal, inputs are module constants and text from _ls_read
+    Fails with: never fails
+    Invariants: pure
+    """
+    start = 0
+    body: List[Tuple[int, str]] = []
+    in_fence = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        fence = bool(FENCE.match(line))
+        if start:
+            m = HEADING.match(line)
+            if not in_fence and not fence and m and len(m.group(1)) <= 3:
+                break
+            body.append((n, line))
+        elif not in_fence and not fence and line.strip() == heading:
+            start = n
+        if fence:
+            in_fence = not in_fence
+    return (start, body) if start else None
+
+
+def _ls_check_example(root: Path, path: Path, start: int, body: List[Tuple[int, str]]) -> None:
+    """Rows 4–6 of spec §3.3 for the File source section (A-2): the first body line
+    containing LS_EXAMPLE_START exists, its payload is a JSON object, and its keys in
+    order equal LS_BLOCK_KEYS. Called only when the section contains LS_MARKER.
+
+    Validates:  none — internal, inputs from check_loop_state_contract
+    Fails with: never raises; at most one report(...) with LS_PREFIX:
+                no line     → "'### File source' section has no state block example line containing
+                               '<!-- agentic-backlog-state {\"'" at `start`
+                not object  → "state block example is not a JSON object" at that line
+                keys differ → "state block example keys (<k1, k2, …>) do not equal (<LS_BLOCK_KEYS>)" at that line
+    Invariants: read-only; appends to `problems` only
+    """
+    example = next(((n, line) for n, line in body if LS_EXAMPLE_START in line), None)
+    if example is None:
+        report(path, start, LS_PREFIX + f"'{LS_FILE_HEADING}' section has no state block "
+               f"example line containing '{LS_EXAMPLE_START}'", root)
+        return
+    number, line = example
+    payload = line.split(LS_MARKER, 1)[1]
+    end = payload.rfind(LS_EXAMPLE_END)
+    if end != -1:
+        payload = payload[:end]
+    try:
+        obj = json.loads(payload)
+    except ValueError:
+        obj = None
+    if not isinstance(obj, dict):
+        report(path, number, LS_PREFIX + "state block example is not a JSON object", root)
+        return
+    keys = tuple(obj)
+    if keys != LS_BLOCK_KEYS:
+        report(path, number, LS_PREFIX + f"state block example keys ({', '.join(keys)}) "
+               f"do not equal ({', '.join(LS_BLOCK_KEYS)})", root)
+
+
+def check_loop_state_contract(root: Path) -> None:
+    """Check 15 — loop-state contract (spec §3.2–§3.3): both source sections of the
+    agentic-backlog skill name LS_MARKER and LS_LABEL; the File source has a state
+    block example with exactly LS_BLOCK_KEYS; the skill carries LS_SKILL_STRINGS and
+    the LS_REMOTE_ROWS rows with a REST fallback; workflow-status has the
+    LS_HANDOFF_HEADING line and LS_STATUS_STRINGS; README carries LS_README_STRINGS.
+
+    Validates:  root → an existing directory (guaranteed by main())
+    Fails with: never raises; every violation becomes one report(...) line prefixed
+                LS_PREFIX (messages and locations: spec §3.3 rows 1–11; order: A-1)
+    Invariants: additive — reads files under root only, writes nothing, appends to
+                `problems` only, never alters checks 1–12; an unreadable file reports
+                row 1 and skips the remaining checks of that file only
+    """
+    skill = root / LS_SKILL
+    text = _ls_read(skill)
+    if text is None:
+        report(skill, 1, LS_PREFIX + "file does not exist", root)
+    else:
+        for heading in (LS_FILE_HEADING, LS_GITHUB_HEADING):
+            section = _ls_section(text, heading)
+            if section is None:
+                report(skill, 1, LS_PREFIX + f"no '{heading}' section", root)
+                continue
+            start, body = section
+            joined = "\n".join(line for _, line in body)
+            for needle in LS_SECTION_STRINGS:
+                if needle not in joined:
+                    report(skill, start, LS_PREFIX + f"'{heading}' section does not mention '{needle}'", root)
+            if heading == LS_FILE_HEADING and LS_MARKER in joined:
+                _ls_check_example(root, skill, start, body)
+        for needle in LS_SKILL_STRINGS:
+            if needle not in text:
+                report(skill, 1, LS_PREFIX + f"missing fixed string '{needle}'", root)
+        lines = text.split("\n")
+        for row in LS_REMOTE_ROWS:
+            if not any(l.startswith(row) and LS_REST in l for l in lines):
+                report(skill, 1, LS_PREFIX + f"Remote operations has no '{row}' row with a REST fallback ('{LS_REST}')", root)
+    status = root / LS_STATUS_SKILL
+    status_text = _ls_read(status)
+    if status_text is None:
+        report(status, 1, LS_PREFIX + "file does not exist", root)
+    else:
+        if not any(l.strip() == LS_HANDOFF_HEADING for l in status_text.split("\n")):
+            report(status, 1, LS_PREFIX + f"no '{LS_HANDOFF_HEADING}' heading", root)
+        for needle in LS_STATUS_STRINGS:
+            if needle not in status_text:
+                report(status, 1, LS_PREFIX + f"missing fixed string '{needle}'", root)
+    readme = root / LS_README
+    readme_text = _ls_read(readme)
+    if readme_text is None:
+        report(readme, 1, LS_PREFIX + "file does not exist", root)
+    else:
+        for needle in LS_README_STRINGS:
+            if needle not in readme_text:
+                report(readme, 1, LS_PREFIX + f"README does not mention '{needle}'", root)
+
+
 # --- Backlog header-scan contract (map: odd/P150-scan/map.md, card O-01) ---
 
 BSCAN_PREFIX = "backlog-scan contract: "
@@ -1670,9 +3705,18 @@ def main() -> int:
     check_result_contract(root)
     check_inline_contract(root)
     check_docs_sweep_contract(root)
+    check_scoped_verification_contract(root)
     check_event_log_contract(root)
     check_test_summary_contract(root)
     check_plugin_version_contract(root)
+    check_pr_servicing_contract(root)
+    check_remote_mode_contract(root)
+    check_endpoint_keys_contract(root)
+    check_gate_output_contract(root)
+    check_cheap_gate_contract(root)
+    check_backlog_archive_contract(root)
+    check_artifact_notes_contract(root)
+    check_loop_state_contract(root)
     check_backlog_scan_contract(root)
     for p in problems:
         print(p)

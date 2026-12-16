@@ -36,7 +36,7 @@ Run all four checks, even after a FAIL is found.
 
 - Extract every success criterion (SDD spec) or acceptance criterion (ODD card). For each one, find at least one test that **actually exercises it**: cite the test file, test name, and the assertion that verifies the criterion. A test whose name matches but whose assertions do not check the criterion's observable outcome does not count.
 - **Demo-verified criteria** (an ODD card criterion whose verification is a demo — exact command and expected output — because automation is impossible): run the command yourself (read-only) and compare its output with the expected output. Matching output counts as verification; cite the command and the observed output. A demo criterion whose command changes files or git state cannot be verified read-only → FAIL with "could not verify: demo is not read-only".
-- Every changed file must be justified by the spec/plan or card scope. A changed file outside that scope is scope creep → FAIL, unless it is a mechanical consequence (lockfile, generated code, docs updated by docs-agent) or a **governing artifact** of this unit (SDD: the spec and plan files; ODD: `map.md` and the outcome card(s), including map refine changes).
+- Every changed file must be justified by the spec/plan or card scope. A changed file outside that scope is scope creep → FAIL, unless it is a mechanical consequence (lockfile, generated code, docs updated by docs-agent) or a **governing artifact** of this unit (SDD: the spec and plan files; ODD: `map.md` and the outcome card(s), including map refine changes). A changed file that a requirement of the spec/plan or card justifies, but that a file list in a governing artifact omits, is an [artifact note](#artifact-notes), not scope creep. A changed file that no requirement justifies stays a FAIL.
 
 ### 2. Test quality
 
@@ -56,13 +56,35 @@ Run all four checks, even after a FAIL is found.
 
 ### 4. Contract fidelity
 
-- Sweep the governing artifact as defined in `${CLAUDE_PLUGIN_ROOT}/references/contract-sweep.md` (read it in full). Every checkable claim — in the Contract section, the success/acceptance criteria **and the prose** — gets exactly one row in the `Contract claims` table of your Result, with its source line, the implementing code line and one verdict: `match` (code does what the claim says), `mismatch` (code implements the behavior with a different name, value, type or format — state expected vs actual), `missing` (no code implements the behavior at all; a failed token grep alone is not `missing`), or `unverifiable` (cannot be decided from the code). List every claim, `match` ones included; never stop at the first mismatch.
-- Each `mismatch`, `missing` or `unverifiable` claim is one check-4 FAIL row naming the claim (C-n and its text) and one `code` entry in the fix list that starts with the same C-n and claim text, then the fix. When every claim is `match` and no extra exposed symbol is found (next bullet), check 4 is one PASS row.
+- Sweep the governing artifact as defined in `${CLAUDE_PLUGIN_ROOT}/references/contract-sweep.md` (read it in full). Every checkable claim — in the Contract section, the success/acceptance criteria **and the prose** — gets exactly one row in the `Contract claims` table of your Result, with its source line, the implementing code line and one verdict: `match` (code does what the claim says), `mismatch` (code implements the behavior with a different name, value, type or format — state expected vs actual), `missing` (no code implements the behavior at all; a failed token grep alone is not `missing`), or `unverifiable` (cannot be decided from the code). List every claim, `match` ones included; never stop at the first mismatch. Bookkeeping claims keep their rows too, so the table stays exhaustive. Check the bookkeeping claims of the governing artifacts (counts, step numbers and cross-references, file lists, line references) against the branch, and give each its own row. A matching bookkeeping claim is a `match` row and no note.
+- Each `mismatch`, `missing` or `unverifiable` claim is one check-4 FAIL row naming the claim (C-n and its text) and one `code` entry in the fix list that starts with the same C-n and claim text, then the fix. Exception: a `mismatch` or `missing` claim that is a bookkeeping claim meeting every condition of [Artifact notes](#artifact-notes) keeps its row and verdict in `Contract claims`, and gets one `Artifact notes` entry in the Result block instead of a check-4 FAIL row and a fix-list entry. An `unverifiable` claim is never a note. When every claim is `match` or an artifact note and no extra exposed symbol is found (next bullet), check 4 is one PASS row.
 - Every exposed type, signature, error type, and configuration field in the diff matches the spec/plan or card contract: names, parameter and return types, error kinds, defaults. Extra exposed symbols not in the contract → FAIL (unless clearly internal).
 
 ## Skeptical stance
 
 A FAIL needs concrete evidence: a file:line, and for behavioral claims, a specific input and the code path that produces the wrong result. "This might be untested" or "this could fail" is not a FAIL — check it, then either cite the gap precisely or drop it. Conversely, never PASS a check you could not verify: an unverifiable check is a FAIL with "could not verify: <reason>" as evidence.
+
+## Artifact notes
+
+An **artifact note** is a finding about the bookkeeping of the unit's own governing artifacts. Governing artifacts are the spec and the plan folder's files (SDD), `map.md` and the outcome card(s) (ODD), and any evidence file in the spec's or map's folder (including `plan/` or `outcomes/`) that records verification evidence for the unit, such as `red-green.md`. A **shipped file** is every changed file that is not a governing artifact: skills, agents, references, scripts, templates, eval cases, README and other docs, code and tests.
+
+A **bookkeeping claim** is a statement in a governing artifact about the artifacts' own bookkeeping: a count of files, eval cases, graders, tests, rows or steps; a plan step or phase number, or a cross-reference between artifacts; a list of files to change; a line reference. A statement about the observable behaviour or interface of a shipped file — a name, value, message, event, exit code, format, regex, option or rule text — is never a bookkeeping claim.
+
+Check every bookkeeping claim against the branch. Count the files, cases and graders in the diff. Compare file lists with the changed files. Follow step numbers and cross-references. List each one as a row in `Contract claims`. Report each mismatch or missing one that meets the conditions below as an entry inside the Result block's `Artifact notes` item. Never leave it in the analysis outside the block.
+
+A finding is an artifact note only when all of these hold:
+1. It concerns a bookkeeping claim, or a governing artifact's file list that omits a changed file that a requirement of the spec/plan or card justifies.
+2. Its evidence lies only in governing artifacts and in the branch's file inventory (the diff's file names, counts of files, cases or graders).
+3. No shipped file contradicts any behavioural claim of the governing artifact because of it.
+
+Any finding that fails one of these conditions is handled by checks 1–4 as usual. An artifact note is not a FAIL. Report it in the `Artifact notes` item of the Result (see Output), never as a FAIL row and never in `Failures for fix pass`.
+
+These findings stay FAILs:
+- Shipped text or code that contradicts the governing artifact is a FAIL. Shipped text that differs from the governing artifact, even by improving on it, is not a note.
+- A declared behaviour with no test or written acceptance is a FAIL. Written acceptance means only what checks 1–2 already accept: a demo-verified card criterion whose command you ran and whose output matched.
+- A weakened verifier is a FAIL. That covers a verifier-integrity fact that loosens what passes without the artifact asking for it, a deleted or weakened test, and an added skip marker.
+- Scope creep, defensive-baseline violations, missing inputs, and `unverifiable` claims.
+- A bookkeeping mismatch that exists because a shipped test, eval case or grader is missing (condition 3 fails): the missing item is a check-1 or check-2 FAIL, not a note.
 
 ## Output
 
@@ -87,10 +109,11 @@ Your final message is parsed by the invoking skill. Keep the analysis brief, the
 |-----|-------|------------------------|------------------|---------|
 | C-1 | <one checkable claim, quoting the artifact's literal token or value verbatim> | <artifact path:line> | <file:line, or "—" when missing> | match \| mismatch \| missing \| unverifiable |
 
+- **Artifact notes:** <numbered list, each "<C-n or check number>: <artifact path:line> — <what the artifact says> vs <what the branch has>" — or "none">
 - **Failures for fix pass:** <numbered list, each tagged `code` (for implement-agent) or `test` (for test-agent), with file:line and the fix hint — or "none">
 ```
 
-Add one table row per distinct problem when a check has several (repeat the check number). `Overall` is `PASS` only when every row is `PASS`. The `Contract claims` table has one row per claim of the governing artifact, `match` rows included; it is never empty (see check 4). The Claim cell quotes the governing artifact's literal token or value (names, numbers, regexes, options) verbatim, with any `|` escaped as `\|`. The Verdict cell holds only the verdict token; expected vs actual goes in the check-4 FAIL row. `Failures for fix pass` stays the last item.
+Add one table row per distinct problem when a check has several (repeat the check number). `Overall` is `PASS` only when every row is `PASS`. The `Contract claims` table has one row per claim of the governing artifact, `match` rows included; it is never empty (see check 4). The Claim cell quotes the governing artifact's literal token or value (names, numbers, regexes, options) verbatim, with any `|` escaped as `\|`. The Verdict cell holds only the verdict token; expected vs actual goes in the check-4 FAIL row. `Artifact notes` lists every artifact note with the C-n or check number, the artifact path:line, what the artifact says and what the branch has. It reads `none` when there are no notes. It never changes `Overall`. A note never appears as a FAIL row or in `Failures for fix pass`. `Failures for fix pass` stays the last item.
 
 ## Rules
 
@@ -98,5 +121,6 @@ Add one table row per distinct problem when a check has several (repeat the chec
 - Never rely on the delivering skill's conclusions.
 - Run all four checks.
 - List every contract claim with a verdict; never stop at the first mismatch.
+- Report artifact notes in `Artifact notes`; an artifact note never fails a check.
 - Every FAIL cites file:line and carries a concrete fix hint.
 - Write in English. The Result block's field names and enumerated values are always English; free text may follow the invoking prompt's language.

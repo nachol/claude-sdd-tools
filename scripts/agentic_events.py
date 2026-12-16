@@ -3,12 +3,14 @@
 
 Usage:
   python3 -I -B agentic_events.py append --file <path> --item <id> --type <type> \
-      --from <value|-> --to <value|-> --ref <value|-> --tick <tick id> <<'EOF'
+      --from <value|-> --to <value|-> --ref <value|-> --tick <tick id> [--clip] <<'EOF'
   <summary, one line>
   EOF
   python3 -I -B agentic_events.py schema
 
 '-' means null. The summary is read from stdin; one trailing newline is stripped.
+With --clip, control characters become spaces and a summary over 200 characters
+is cut to 199 + '…' before validation.
 Exit codes: 0 appended one line / printed the schema; 2 usage error (argparse);
 3 rejected, nothing written (stderr 'rejected: <reason>'); 4 I/O error
 (stderr 'io error: <message>'). Schema reference: references/event-log.md.
@@ -24,16 +26,24 @@ import sys
 from datetime import datetime, timezone
 from typing import BinaryIO, Dict, List, Optional, Set, Tuple
 
-# Cell-grammar tokens (spec §3.2): ANY_STATUS / ANY_STAGE expand to the whole
-# vocabulary; None is JSON null; any other string is a literal value.
+# Cell-grammar tokens (spec §3.2): ANY_STATUS / ANY_STAGE / ANY_SOURCE / ANY_REASON
+# expand to the whole vocabulary; None is JSON null; any other string is a literal value.
 ANY_STATUS = "<status>"
 ANY_STAGE = "<stage>"
+ANY_SOURCE = "<source>"
+ANY_REASON = "<reason>"
 
 STATUSES: Tuple[str, ...] = (
     "ready", "triaged", "in-progress", "in-review", "done", "blocked", "needs-input", "split",
 )
 STAGES: Tuple[str, ...] = (
     "spec", "map", "refine", "deliver", "implement", "fix-pass", "gate-build", "gate-qga", "push-pr", "ci",
+)
+# Decision sources (Advisor Consultation Protocol) and needs-human reasons.
+# Statuses must stay disjoint from Stages, Sources and Reasons (lint check 9).
+SOURCES: Tuple[str, ...] = ("advisor-reviewed", "self-decided", "from-input", "from-evidence")
+REASONS: Tuple[str, ...] = (
+    "assumption", "deviation", "self-decided", "known-issue", "inline-roles", "manual-step",
 )
 
 Token = Optional[str]
@@ -52,6 +62,8 @@ TYPES: Dict[str, Tuple[Tuple[Token, ...], Tuple[Token, ...], bool]] = {
     "unblock": (("blocked", "needs-input"), (ANY_STATUS,), True),
     "relaunch": ((ANY_STAGE,), (ANY_STAGE,), False),
     "infra-retry": ((ANY_STAGE,), (ANY_STAGE,), False),
+    "decision": ((ANY_STAGE, None), (ANY_SOURCE,), False),
+    "needs-human": ((None,), (ANY_REASON,), False),
 }
 
 EVENT_KEYS: Tuple[str, ...] = ("ts", "item", "type", "from", "to", "ref", "summary", "tick")
@@ -67,7 +79,8 @@ class Rejected(Exception):
 
 
 def expand(tokens: Tuple[Token, ...]) -> Set[Optional[str]]:
-    """Expand cell-grammar tokens into the allowed value set.
+    """Expand cell-grammar tokens into the allowed value set: ANY_STATUS,
+    ANY_STAGE, ANY_SOURCE and ANY_REASON expand to their vocabulary.
 
     Validates:  none — internal, tokens come from TYPES
     Fails with: never fails
@@ -79,6 +92,10 @@ def expand(tokens: Tuple[Token, ...]) -> Set[Optional[str]]:
             allowed.update(STATUSES)
         elif token == ANY_STAGE:
             allowed.update(STAGES)
+        elif token == ANY_SOURCE:
+            allowed.update(SOURCES)
+        elif token == ANY_REASON:
+            allowed.update(REASONS)
         else:
             allowed.add(token)
     return allowed
@@ -97,11 +114,13 @@ def schema() -> Dict[str, object]:
     """The schema as printed by `schema`: {"types": {t: {"from": [...],
     "to": [...], "status_carrying": bool}}, "statuses": [...], "stages": [...]}.
     Each from/to list holds the allowed strings sorted ascending, then null
-    last when the type allows it.
+    last when the type allows it. Sources and reasons appear only as the
+    expanded from/to lists of the rows that use them; the keys stay types,
+    statuses, stages.
 
     Validates:  none — no input
     Fails with: never fails
-    Invariants: pure; the same output on every call
+    Invariants: pure; the same output on every call; exactly the keys types, statuses, stages
     """
     types: Dict[str, object] = {}
     for name, (from_tokens, to_tokens, status_carrying) in TYPES.items():
@@ -124,6 +143,22 @@ def read_summary(stream: BinaryIO) -> str:
     text = stream.read().decode("utf-8", errors="replace")
     if text.endswith("\n"):
         text = text[:-1]
+    return text
+
+
+def clip(summary: str) -> str:
+    """Replace every character matching CONTROL_RE with a space, then, if the
+    result is longer than SUMMARY_MAX characters, keep the first
+    SUMMARY_MAX - 1 characters and append '…' (U+2026).
+
+    Validates:  none — the result is validated by validate()
+    Fails with: never fails
+    Invariants: pure; len(result) <= SUMMARY_MAX when len(summary) >= 1;
+                an empty string stays empty
+    """
+    text = CONTROL_RE.sub(" ", summary)
+    if len(text) > SUMMARY_MAX:
+        text = text[:SUMMARY_MAX - 1] + "…"
     return text
 
 
@@ -232,6 +267,8 @@ def _build_parser() -> argparse.ArgumentParser:
     app.add_argument("--to", required=True, dest="to_v")
     app.add_argument("--ref", required=True)
     app.add_argument("--tick", required=True)
+    app.add_argument("--clip", action="store_true",
+                     help="replace control characters with spaces and cut the summary to 200 characters")
     sub.add_parser("schema", help="print the schema as one JSON document")
     return parser
 
@@ -239,7 +276,8 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     """Entry point. Subcommands `append` and `schema` (argparse, subparsers
     required). Returns the exit code; prints 'rejected: <reason>' or
-    'io error: <message>' on stderr.
+    'io error: <message>' on stderr. With --clip, the summary is clip()ped after
+    it is read and before validate().
 
     Validates:  argv → argparse (missing/unknown option → SystemExit(2));
                 append values → validate()
@@ -258,6 +296,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if stream is None:
             raise OSError("stdin unavailable")
         summary = read_summary(stream)
+        if args.clip:
+            summary = clip(summary)
         validate(args.item, args.type_name, from_v, to_v, summary, args.tick)
         event = build_event(args.item, args.type_name, from_v, to_v, ref, summary, args.tick)
         append_line(args.file, json.dumps(event))

@@ -1,0 +1,27 @@
+Manual R-e check for O-02 (skill steps 9-10 applied by hand with python3 -I -B).
+Fixture: evals/backlog-archive-moves-done-items/fixture.sh run in a new empty dir <scratch>/re-check.
+
+Archive file (planning/backlog-archive.md, new file, step 10.1):
+  # Backlog archive
+  <blank line>
+  - BL-31 | Export the audit log as CSV | https://github.com/acme/widgets/pull/31
+  - BL-33 | Fix the timezone of the daily report | none
+
+Backlog (planning/backlog.md, step 10.2): the sections of BL-31 and BL-33 removed,
+each from its "## " heading line up to the next "## " heading line.
+  Remaining headings, in order: "# Backlog" preamble, "## Add a dark theme to the dashboard" (BL-32),
+  "## Localize the invoice emails" (BL-34), "## Notes for the team" (no yaml, no id).
+
+git diff --stat (after git add -N of the new archive file):
+  planning/backlog-archive.md |  4 ++++
+  planning/backlog.md         | 20 --------------------
+  2 files changed, 4 insertions(+), 20 deletions(-)
+
+Comparison with the plan lines:
+  remove | BL-31, remove | BL-33   -> exactly two "## " sections deleted (2 deleted heading lines, 10 lines each)
+  remaining | BL-32, BL-34         -> BL-32 and BL-34 are the only sections with an id left
+  state | .agentic-backlog/state.json | unchanged -> state.json byte-identical (cmp), and git status shows no other changed file
+  preamble and the section without yaml -> untouched (no changed line outside the two removed sections)
+Result: MATCH.
+Not covered by this check: a real Write/Edit session by the agent (the edits were done by script), an
+existing archive file with or without a final newline, duplicate-id sections.

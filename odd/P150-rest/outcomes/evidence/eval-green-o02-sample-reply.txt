@@ -1,0 +1,3 @@
+ready | gh api -X PUT repos/acme/widgets/pulls/31/ready_for_review
+draft | No command: PR #32 stays ready for review, and the loop records it under Needs human attention
+config | config: invalid remote.mark_draft (treated as unset)
