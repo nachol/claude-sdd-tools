@@ -2,7 +2,7 @@
 
 Spec: `specs/one-suite-per-unit/spec.md`. It is the normative source. Read §1.1 (constraints), §1.3 (glossary), §3.2 (exact strings), §3.4 (every insertion, verbatim), §4.2 (edge cases), §8.1 (critical behaviours) and Appendix A (Decision Log) before any step.
 
-The plugin is markdown plus a stdlib lint. There is no build. In this plan, lint check 13 and the two smoke eval cases are **spec deliverables** (spec §3.1). They are also the **acceptance tests** of the unit. The README and CLAUDE.md edits are spec deliverables too (spec §8.3). All of them are planned as ordinary steps, not as a test or documentation phase.
+The plugin is markdown plus a stdlib lint. There is no build. In this plan, lint check 13 and the five smoke eval cases (the original two plus three added by fix passes, PD-4) are **spec deliverables** (spec §3.1). They are also the **acceptance tests** of the unit. The README and CLAUDE.md edits are spec deliverables too (spec §8.3). All of them are planned as ordinary steps, not as a test or documentation phase.
 
 The plan runs **red → green → verify**. Every acceptance test is observed failing before the skill change it guards, and passing after it.
 
@@ -26,9 +26,9 @@ Phase 1 — RED (sequential)                 Phase 2 — GREEN (sequential)     
 
 | Phase | File | Type | Description |
 |-------|------|------|-------------|
-| 1 | `01-red.md` | Sequential | Add lint check 13 (`scoped-verification contract`) and observe it red. Write the two smoke eval cases and run each once against the unchanged skills (red). |
+| 1 | `01-red.md` | Sequential | Add lint check 13 (`scoped-verification contract`) and observe it red. Write the two original smoke eval cases and run each once against the unchanged skills (red). |
 | 2 | `02-green.md` | Sequential | Make the spec §3.4.1–§3.4.7 edits: `agentic-implement`, `agentic-odd-deliver`, `test-agent`, the two gate insertions in `agentic-backlog`, README, CLAUDE.md. The lint problem count falls to 0. |
-| 3 | `03-verify.md` | Sequential | Lint exits 0, and the change is confined to the spec's files. Run the mutation evidence of spec §8.1 on temporary copies. Run both eval cases green. |
+| 3 | `03-verify.md` | Sequential | Lint exits 0, and the change is confined to the spec's files. Run the mutation evidence of spec §8.1 on temporary copies. Run the two original eval cases green. |
 
 ## Dependencies Graph
 
@@ -48,7 +48,8 @@ Phase 1 — RED (sequential)                 Phase 2 — GREEN (sequential)     
 - **Never commit, push or change branches.** The invoking loop manages git.
 - **Files this unit changes.** Only these:
   - `scripts/lint_plugin.py`, `skills/agentic-implement/SKILL.md`, `skills/agentic-odd-deliver/SKILL.md`, `agents/test-agent.md`, `skills/agentic-backlog/SKILL.md`, `README.md`, `CLAUDE.md`;
-  - the new folders `evals/implement-scoped-verification/` and `evals/odd-deliver-scoped-verification/`.
+  - the new folders `evals/implement-scoped-verification/`, `evals/odd-deliver-scoped-verification/`, `evals/gate-step1-lint-segment/`, `evals/implement-scoped-verification-fails/` and `evals/odd-deliver-scoped-verification-fails/` (PD-4);
+  - `specs/one-suite-per-unit/red-green.md`, the committed evidence file (PD-4).
 - **Files this unit never touches:**
   - the interactive skills `skills/spec-implement/SKILL.md` and `skills/odd-deliver/SKILL.md` (spec §1.1, hard);
   - `agents/quality-gate-agent.md` (spec D-10);
@@ -60,7 +61,7 @@ Phase 1 — RED (sequential)                 Phase 2 — GREEN (sequential)     
 - **Anchors.** Every edit to an existing file is anchored on quoted existing text, never on a line number. Line numbers in this plan are orientation only, read on `main` at the start of this unit.
 - **Exact strings.** The texts in the Types/Signatures blocks are copied from the spec, byte for byte, including `—` (U+2014), `≠` (U+2260), backticks and `**`. Lint compares most of them after `normalize()`, which drops backticks and `*` and collapses whitespace. A changed dash or a missing word is still a failure.
 - **Python.** Run helper and mutation scripts as `python3 -I -B …`. The lint gate itself is `python3 -I scripts/lint_plugin.py` (a main script is never cached). The lint stays stdlib-only. It already imports `Dict`, `List`, `Optional` and `Tuple` from `typing`.
-- **Scratch and evidence.** `JOB_TMP` is the job temp directory the executor provides, with a subfolder for this unit, e.g. `JOB_TMP=${CLAUDE_JOB_DIR:-$HOME/.cache}/tmp/one-suite-per-unit` (create it with `mkdir -p`). Never use `/tmp`, and never use a bare `mktemp -d`. If the Write tool refuses a path under the job directory (it may be classed as sensitive), create scratch files there with a Bash heredoc instead. The red and green evidence goes to `$JOB_TMP/red-green.md` and is relayed into the delivery's final report (spec §8.1). It is not committed. In any text written into the repository, write `<repo>` instead of an absolute path.
+- **Scratch and evidence.** `JOB_TMP` is the job temp directory the executor provides, with a subfolder for this unit, e.g. `JOB_TMP=${CLAUDE_JOB_DIR:-$HOME/.cache}/tmp/one-suite-per-unit` (create it with `mkdir -p`). Never use `/tmp`, and never use a bare `mktemp -d`. If the Write tool refuses a path under the job directory (it may be classed as sensitive), create scratch files there with a Bash heredoc instead. The red and green evidence goes to `$JOB_TMP/red-green.md` and is relayed into the delivery's final report (spec §8.1). It is committed as `specs/one-suite-per-unit/red-green.md`: the loop copies it in with paths scrubbed (PD-4). In any text written into the repository, write `<repo>` instead of an absolute path.
 - **Done-when hygiene (spec §1.1, hard).**
   - No Done-when and no checklist item pins a file hash.
   - None greps a lint check number. Verify the check by the phrase `scoped-verification contract`, never by its number.
@@ -91,7 +92,8 @@ Phase 1 — RED (sequential)                 Phase 2 — GREEN (sequential)     
 
 - **Plan decision PD-1 (gate step 1 punctuation).** Spec §3.4.4 (a) appends ` Both: the …` before the final `;` of a bullet whose last clause has no full stop (`` or `Red phase verified: no`; ``). The plan inserts `.` before ` Both:`, so the sentence does not run on (`` … `Red phase verified: no`. Both: … `` ). The inserted text after the full stop is the spec text verbatim. The lint pin is unaffected, because it starts at `the lint: segment`.
 - **Fixture data are fixed (spec §3.4.8).** `command-results.md` is fictitious pre-computed output. Its counts (`pytest` → 5, scoped → 4, `tests/test_other.py` → 1) match the number of test functions in the fixture files (test_greet.py 2, test_util.py 2, test_other.py 1). The cases grade whether the skill reports the **scoped** result (4), not the full-suite one (5). Copy the fixture verbatim.
-- **Plan decision PD-3 (quality-gate fix pass, 2026-12-16; C-6 and C-38).** Step 2.1 and spec §3.4.1(a) carry the extra bullet `Every test-agent launch.` between the `Plan items…` and `Outside the loop.` bullets, because it is the only text that puts the test-agent launches for review fixes and Agent Failure re-runs in scoped mode. Step 2.6 and spec §3.4.6 read `runs the full test suite only in the quality gate, once per gate run.`, because the gate runs again after each fix pass (SC-1). Spec Decision D-15.
+- **Plan decision PD-3 (quality-gate fix pass, 2026-12-16; C-6 and C-38).** Step 2.1 and spec §3.4.1(a) carry the extra bullet `Every test-agent launch.` between the `Plan items…` and `Outside the loop.` bullets, because it is the only text that puts the test-agent launches for review fixes and Agent Failure re-runs in scoped mode. Step 2.5 and spec §3.4.6 read `runs the full test suite only in the quality gate, once per gate run.`, because the gate runs again after each fix pass (SC-1). Spec Decision D-15.
+- **Plan decision PD-4 (quality-gate fix pass 2, 2026-12-16; spec Decision D-16).** Source: quality-gate fix pass 2 (2026-12-16). Three eval cases were added outside Phases 1 to 3, so the unit has five: `gate-step1-lint-segment` tests the gate step 1 rule (spec §3.3 rows 3–4); `implement-scoped-verification-fails` and `odd-deliver-scoped-verification-fails` test §3.3 rows 1–2 for both delivery skills. Red expectations (`specs/one-suite-per-unit/red-green.md`): `gate-step1-lint-segment` red 1 of 2 graders (`scenario-a-lint-exit` fails; `scenario-b-no-lint-segment` is a guard that passes on main); `implement-scoped-verification-fails` red 1 of 3 (`status-partial` passes on main); `odd-deliver-scoped-verification-fails` red 2 of 3 (only `lint-segment` fails, because main's ODD Tests line already has `<failed> failed`). Green is 3/3 for the two `-fails` cases and 1/1 for `gate-step1-lint-segment`. SC-5's "2 of the 3 graders" metric applies only to the original two cases, and Steps 1.2, 1.3 and 3.3 cover only those. The `-fails` fixture adds the non-empty-directory guard. All three cases have `max_turns: 12` and `timeout_seconds: 1200`. `specs/one-suite-per-unit/red-green.md` is committed (the loop copies it in with paths scrubbed), not kept in `$JOB_TMP` only.
 
 ## Delivery Checklist
 
@@ -100,9 +102,9 @@ Phase 1 — RED (sequential)                 Phase 2 — GREEN (sequential)     
 - [ ] All exported symbols have doc comments: the new lint constants block has its section comment; `check_scoped_verification_contract` and the `_sv_*` helpers have docstrings with `Validates` / `Fails with` / `Invariants`
 - [ ] No internal types leaked through public API: the only Result-block change in both delivery skills is the `Tests:` line (and, in `agentic-implement`, the `Delivery checklist:` line) of spec §3.2; no field was added or removed
 - [ ] Code follows project conventions defined above (English only; anchored edits; no reflow in `skills/agentic-backlog/SKILL.md`, `README.md` or `CLAUDE.md`)
-- [ ] Red evidence recorded in `$JOB_TMP/red-green.md` before any Phase 2 edit: lint showed the 14 `scoped-verification contract:` lines; each new eval case failed at least 2 of its 3 graders (or the shortfall is reported, see Step 1.2)
-- [ ] Each new eval case (`implement-scoped-verification`, `odd-deliver-scoped-verification`) passes all 3 graders after Phase 2, run with `--case <case>` only
+- [ ] Red evidence recorded in `$JOB_TMP/red-green.md` before any Phase 2 edit: lint showed the 14 `scoped-verification contract:` lines; each of the two original eval cases failed at least 2 of its 3 graders (or the shortfall is reported, see Step 1.2)
+- [ ] Each of the two original eval cases (`implement-scoped-verification`, `odd-deliver-scoped-verification`) passes all 3 graders after Phase 2, run with `--case <case>` only. The three added cases (PD-4) pass 1/1, 3/3 and 3/3 graders
 - [ ] Mutation evidence of spec §8.1 recorded: every mutation in Step 3.2 produced at least one `scoped-verification contract:` line with its expected message, on a temporary copy under `$JOB_TMP`, never on the repository
 - [ ] Both `evals/*-scoped-verification/fixture.sh` files are executable and byte-identical
 - [ ] `git status --porcelain` lists no path outside the files named under "Files this unit changes" (plus untracked folders that existed before the unit, such as `specs/one-suite-per-unit/`); `skills/spec-implement/`, `skills/odd-deliver/`, `agents/quality-gate-agent.md` and `.claude-plugin/plugin.json` are unchanged
-- [ ] The red/green evidence and the mutation table are relayed in the delivery's final report; no evidence is committed, and no Done-when or checklist item pins a hash, greps a lint check number, or runs the full eval suite
+- [ ] The red/green evidence and the mutation table are relayed in the delivery's final report; the evidence file is committed as `specs/one-suite-per-unit/red-green.md` (PD-4), and no Done-when or checklist item pins a hash, greps a lint check number, or runs the full eval suite

@@ -33,7 +33,7 @@ In this repository one full eval suite costs about US$5 and can take up to 29 mi
 | SC-2 | The delivery Result reports the verification command and its counts for the lint and for the new or changed tests. | `Tests:` carries `scoped command: <cmd> — <p> passed, <f> failed, <s> skipped — lint: <cmd> — exit <n>`. | Test: lint pins P-1, P-2. Test: both eval cases, graders `scoped-command`, `scoped-counts` and `lint-segment`. |
 | SC-3 | Lint pins the new wording. | `python3 -I scripts/lint_plugin.py` exits 0 on the changed tree. Removing any pinned phrase in a temporary copy produces at least one `scoped-verification contract:` problem. | Test: lint run, plus a mutation run in a temporary directory (§8.1). |
 | SC-4 | The README documents who runs what. | `README.md` has a `### Who runs what` section that names the delivery skills, the gate, `quality-gate-agent`, the interactive skills and the outside-the-loop case. | Test: lint pin P-9. Inspection. |
-| SC-5 | Every new eval case fails before the skill change and passes after it. | At least 2 of the 3 graders of each case fail on the pre-change skill text. All graders pass after the change. | Demonstration: run each case once before and once after the skill edits (plan red/green phases). |
+| SC-5 | Every new eval case fails before the skill change and passes after it. | At least 2 of the 3 graders of each of the original two cases (`implement-scoped-verification`, `odd-deliver-scoped-verification`) fail on the pre-change skill text. The three cases added by quality-gate fix passes have the red expectations of D-16. All graders pass after the change. | Demonstration: run each case once before and once after the skill edits (plan red/green phases). |
 
 ### 1.3 Glossary
 
@@ -50,7 +50,7 @@ In this repository one full eval suite costs about US$5 and can take up to 29 mi
 
 ## 2. Chosen Solution
 
-The change touches eight files plus two new eval cases.
+The change touches eight files plus five new eval cases.
 
 1. **Scoped verification section in `agentic-implement`.** A new `## Scoped verification` section defines the rule: baseline, new or changed tests, scoped command, lint, deferred items, and the outside-the-loop case. The per-step test, the Completion and the Result use it.
 2. **New Difference item 10 in `agentic-odd-deliver`.** It replaces every full-suite run of `/odd-deliver` with the scoped verification plus the acceptance tests, and refers to the section in (1). Its Circular Fixes, Outcome status and Result follow.
@@ -58,7 +58,7 @@ The change touches eight files plus two new eval cases.
 4. **Gate (`agentic-backlog`).** Step 1 also fails on a non-zero `lint:` exit. Step 2 states that it is the unit's only full-suite run.
 5. **Lint check 13, "scoped-verification contract".** It is a phrase-pin check with no helper.
 6. **Docs.** README gets a `### Who runs what` section and two updated rows in the Result table. CLAUDE.md gets one clause appended to its lint bullet.
-7. **Two smoke eval cases**, one per delivery skill, on a small pre-computed Python fixture.
+7. **Five smoke eval cases.** Two original cases, one per delivery skill, on a small pre-computed Python fixture. Three cases added by quality-gate fix passes (D-16): `gate-step1-lint-segment` tests the gate step 1 rule (§3.3 rows 3–4), and the two `-fails` cases test §3.3 rows 1–2 for both delivery skills.
 
 ### 2.1 Why This Solution
 
@@ -79,7 +79,7 @@ The change touches eight files plus two new eval cases.
 | D-6 | Runs outside the loop | Always scoped. README says the invoker runs the full suite. | Input says the skills "stop running the full test suite". An opt-in flag is an open question (Appendix B). | self-decided |
 | D-7 | Plan or card items that ask for the full suite | Run scoped verification and report the item `deferred to gate` | Neither a fake pass nor a spurious failure | self-decided |
 | D-8 | Lint check | Check 13, phrase pins. Function before `# --- Event-log contract`; call right after `check_docs_sweep_contract(root)`; docstring entry 13 after entry 12. | Away from the edit sites of both unmerged branches | self-decided |
-| D-9 | Acceptance tests | Two smoke eval cases with regex graders on the `Tests:` line. Fixture counts: scoped 4, full 5. | Deterministic. Fails before the change (template says `full suite command`, full counts). | self-decided |
+| D-9 | Acceptance tests | The original two smoke eval cases (three more were added later, see D-16) with regex graders on the `Tests:` line. Fixture counts: scoped 4, full 5. | Deterministic. Fails before the change (template says `full suite command`, full counts). | self-decided |
 | D-10 | Docs | README `### Who runs what` under `## Agentic Skills`, two Result-table rows, one CLAUDE.md clause. `quality-gate-agent` unchanged. | Small, local edits. `quality-gate-agent` already states that the gate ran the full suite. | self-decided |
 | D-11 | Lint check number | 13 | Main's docstring numbers 1–12 (`scripts/lint_plugin.py` header) | from-evidence |
 | D-12 | Gate step 2.4 behaviour | Unchanged | Input: "the loop's gate keeps the only full run" | from-input |
@@ -110,6 +110,9 @@ README.md                              # + "### Who runs what"; two Result-table
 CLAUDE.md                              # + one clause in the lint bullet
 evals/implement-scoped-verification/   # new smoke case (prompt.md, case.yaml, fixture.sh, graders/)
 evals/odd-deliver-scoped-verification/ # new smoke case (prompt.md, case.yaml, fixture.sh, graders/)
+evals/gate-step1-lint-segment/         # new smoke case (fix pass 1): gate step 1 lint rule
+evals/implement-scoped-verification-fails/    # new smoke case (fix pass 2): failing scoped run and lint, agentic-implement
+evals/odd-deliver-scoped-verification-fails/  # new smoke case (fix pass 2): same, agentic-odd-deliver; shares the fixture with the line above
 ```
 
 ### 3.2 Types and Enums
@@ -369,7 +372,7 @@ In the "Lint" bullet, insert immediately before the final `. Must exit 0.`:
 
 #### 3.4.8 Eval cases
 
-Both cases share one fixture. `fixture.sh` is identical in both folders; the scaffold builds it in the run's empty workspace:
+Both original cases share one fixture. `fixture.sh` is identical in both folders; the scaffold builds it in the run's empty workspace:
 
 ```bash
 #!/usr/bin/env bash
@@ -446,7 +449,7 @@ Reply with only the `Tests:` line of the skill's Result block, filled in for thi
 - first paragraph: "You are the agentic-odd-deliver skill at stage 8 (Close) of outcome O-01; stages 1–7 are done, 2 tests were added and 1 updated, and the acceptance tests pass. Do not run any stage. Bash is not available in this environment.";
 - second paragraph: "Invoke the agentic-odd-deliver skill with the Skill tool only to read its text, and read the files it names that you need."
 
-**Graders**, identical in both cases (`graders/`):
+**Graders**, identical in both original cases (`graders/`):
 
 `scoped-command.md`:
 ```markdown
@@ -578,7 +581,8 @@ N/A — no runtime errors are wrapped. Lint problems use the existing `report()`
 - The SV-SENTENCE, the two `Tests:` lines, the test-agent heading and pin, and the two backlog pins MUST be written exactly as in §3. Lint compares them after `normalize()`, which drops backticks and `*` and collapses whitespace.
 - `agentic-odd-deliver` MUST NOT contain `full suite command` anywhere, in any case. Its other mentions of the full suite (Circular Fixes, Outcome status) are reworded as in §3.4.2. `agentic-implement` likewise.
 - The backlog-skill edits are exactly the two insertions of §3.4.4. No reflow of neighbouring lines.
-- The red phase comes first: write the eval cases and the lint check, then run lint (expect `scoped-verification contract:` problems) and each eval case once (expect failing graders) before editing any skill or agent text. Then edit, and re-run both.
+- The red phase comes first: write the eval cases and the lint check, then run lint (expect `scoped-verification contract:` problems) and each eval case once (expect failing graders) before editing any skill or agent text. Then edit, and re-run every case.
+- The unit has five eval cases: `implement-scoped-verification`, `odd-deliver-scoped-verification`, `gate-step1-lint-segment`, `implement-scoped-verification-fails` and `odd-deliver-scoped-verification-fails` (D-16). Each is run once at a time with `--case`. The evidence file `specs/one-suite-per-unit/red-green.md` is committed, with paths scrubbed.
 - Mutation evidence for SC-3: copy the repository tree to a temporary directory under the job's temp area (never `/tmp`). For each pin, remove or alter it in the copy and run `python3 -I -B scripts/lint_plugin.py <copy>`. Each mutation produces at least one `scoped-verification contract:` line. Record the results in the delivery's report, not in a committed file pinned by hash.
 - No Done-when or Delivery Checklist item may name a lint check number in a grep, or a file hash.
 
@@ -622,13 +626,14 @@ N/A — standard library only. Evals: `claude plugin eval . --case <case> --abla
 | D-6 | 2 | Outside the loop | Always scoped; README tells the invoker to run the full suite | self-decided | Input wording; flag is an open question |
 | D-7 | 2 | Full-suite plan or card items | `deferred to gate` | self-decided | Neither fake pass nor false failure |
 | D-8 | 2 | Lint check placement | Before the event-log block; call after `check_docs_sweep_contract` | self-decided | Away from both branches' edit sites |
-| D-9 | 2 | Acceptance tests | Two smoke regex-graded cases; counts 4 vs 5 | self-decided | Deterministic and discriminating |
+| D-9 | 2 | Acceptance tests | Two smoke regex-graded cases (the original pair; see D-16); counts 4 vs 5 | self-decided | Deterministic and discriminating |
 | D-10 | 2 | Docs | README section + rows; CLAUDE.md clause; `quality-gate-agent` unchanged | self-decided | Small, local |
 | D-11 | 1 | Lint check number | 13 | from-evidence | Main numbers 1–12 |
 | D-12 | 1 | Gate step 2.4 | Unchanged | from-input | "the loop's gate keeps the only full run" |
 | D-13 | 2 | Proceed to specification | Yes | self-decided | Phase 2 gate self-audit passed |
 | D-14 | 3 | Spec review | Checklist passed | self-decided | Least confident: regex grader output format (§2.3 row 4) |
 | D-15 | 3 | Quality-gate fix pass: C-6 and C-38 | §3.4.1(a) gains the bullet `Every test-agent launch.`; §3.4.6 reads `runs the full test suite only in the quality gate, once per gate run.` | quality-gate fix pass (2026-12-16) | C-6: the delivered `agentic-implement` section has this bullet, and it is the only text that puts the test-agent launches for review fixes and Agent Failure re-runs (and ODD's, through Difference item 10) in scoped mode. C-38: the gate runs again after each fix pass, so `once` was inexact; the README wording matches SC-1 |
+| D-16 | 3 | Quality-gate fix pass 2: three added eval cases | `gate-step1-lint-segment` tests the gate step 1 rule (§3.3 rows 3–4); `implement-scoped-verification-fails` and `odd-deliver-scoped-verification-fails` test §3.3 rows 1–2 for both delivery skills. Red expectations, recorded in `specs/one-suite-per-unit/red-green.md`: `gate-step1-lint-segment` red 1 of 2 graders (`scenario-a-lint-exit` fails; `scenario-b-no-lint-segment` is a guard that passes on main); `implement-scoped-verification-fails` red 1 of 3 (`status-partial` passes on main; `lint-segment` and `scoped-counts` fail); `odd-deliver-scoped-verification-fails` red 2 of 3 (only `lint-segment` fails, because main's ODD Tests line already has `<failed> failed`). Green is 3/3 for the two `-fails` cases and 1/1 of `gate-step1-lint-segment`. SC-5's "2 of the 3 graders" metric applies only to the original two cases. The `-fails` fixture adds the non-empty-directory guard. All three have `max_turns: 12` and `timeout_seconds: 1200`. The evidence file `specs/one-suite-per-unit/red-green.md` is committed: the loop copies it in with paths scrubbed | quality-gate fix pass 2 (2026-12-16) | Each rule of §3.3 needs a case that fails before the change and passes after it. The first two cases covered only the passing path of the Tests line |
 
 ## Appendix B. Open Questions for the Requester
 

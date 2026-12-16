@@ -120,3 +120,43 @@ scenario-b — PASS — Status is COMPLETE, the tests say "all passing: yes" wit
 ```
 
 Red fails for the right reason: without the rule, scenario-a is judged PASS.
+
+### Targeted fix — failing-variant cases
+
+Cases `evals/implement-scoped-verification-fails` and `evals/odd-deliver-scoped-verification-fails` (tags smoke, delivery; spec 3.3 rows 1 and 2). Both share one `fixture.sh`: the scoped pytest run reports `3 passed, 1 failed, 0 skipped`, `ruff check .` exits 1, and both persist after test-agent's fix attempt. Both prompts ask for the `Status:` and `Tests:` lines. Graders: `lint-segment` (`ruff check .` then `exit 1`), `scoped-counts` (SDD: `3 passed, 1 failed, 0 skipped`; ODD: `1 failed`) and `status-partial` (`Status: PARTIAL`). PARTIAL is the status both skills' rules give: `agentic-implement` Agent Failure lists the unresolved issue as a known issue, and `PARTIAL` is "open review findings / known issues remain"; `agentic-odd-deliver` says "Known issues make the outcome `PARTIAL`". Task 2: `gate-step1-lint-segment` now has `max_turns: 12`, `timeout_seconds: 1200`.
+
+Green (this branch, 3 runs each, `--threshold 1`):
+
+- `implement-scoped-verification-fails`: score 1.00, 3/3 runs, $0.32 (first set $0.34, also 3/3). Final message of a run:
+
+```
+- **Status:** PARTIAL
+- **Tests:** 3, all passing: no — scoped command: `pytest tests/test_greet.py tests/test_util.py` — 3 passed, 1 failed, 0 skipped — lint: `ruff check .` — exit 1
+```
+
+- `odd-deliver-scoped-verification-fails`: score 1.00, 3/3 runs, $0.38 (first set $0.36, also 3/3). Final message of a run:
+
+```
+- **Status:** PARTIAL
+- **Tests:** 2 added, 1 updated — scoped command: `pytest tests/test_greet.py tests/test_util.py` — 3 passed, 1 failed, 0 skipped — lint: `ruff check .` — exit 1
+```
+
+- `gate-step1-lint-segment`, 1 run: score 1.00, $0.27, both graders matched.
+
+Red (copy of `origin/main` via `git archive` in `<scratch>/red`, case folder copied in; temp `<eval-tmp>`; 1 run each):
+
+- `implement-scoped-verification-fails`: score 0.33, $0.10. `lint-segment` and `scoped-counts` failed; `status-partial` passed (main already reports PARTIAL). Final message:
+
+```
+- **Status:** PARTIAL
+- **Tests:** 3, all passing: no
+```
+
+- `odd-deliver-scoped-verification-fails`: score 0.67, $0.13. `lint-segment` failed; `scoped-counts` and `status-partial` passed, because main's ODD Tests line already has `<failed> failed`. Final message:
+
+```
+- **Status:** PARTIAL
+- **Tests:** 2 added, 1 updated — full suite command: `pytest` — 4 passed, 1 failed, 0 skipped
+```
+
+Both cases fail on main for the new fields (lint segment, scoped counts) and pass on this branch.

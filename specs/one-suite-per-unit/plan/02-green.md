@@ -2,7 +2,7 @@
 
 This phase makes the text edits of spec §3.4.1–§3.4.4, §3.4.6 and §3.4.7. Each step edits one file and removes that file's lines from the lint output (trajectory table in `00-overview.md`). After Step 2.5 the lint exits 0.
 
-**Precondition:** Phase 1 is complete, and its red evidence (lint and both eval runs) is recorded in `$JOB_TMP/red-green.md`.
+**Precondition:** Phase 1 is complete, and its red evidence (lint and the two original eval runs) is recorded in `$JOB_TMP/red-green.md`.
 
 Every edit is anchored on quoted existing text. The **Old** text MUST occur exactly once in the file, unless the step says otherwise. If it does not, stop and reconcile against the spec; never edit by line number. The **New** texts are copied from the spec byte for byte. All seven edits of this phase were dry-run together on a copy of the tree, and lint printed 0 problems.
 

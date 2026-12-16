@@ -136,7 +136,7 @@ Run them one after the other, each in the background (see the overview's "Eval r
 Defensive contract: n/a. This is a verification step and exposes no symbol.
 
 **Implementation Notes:**
-- Only these two cases run. **Do not run the full smoke suite** (`--tag smoke`). The loop's quality gate runs it (this unit's own rule; overview Conventions).
+- Only these two original cases run. **Do not run the full smoke suite** (`--tag smoke`). The loop's quality gate runs it (this unit's own rule; overview Conventions).
 - **Expected answers** (illustrative; the graders accept either file order and optional `**`/backticks):
   - implement: ``- **Tests:** 3, all passing: yes — scoped command: `pytest tests/test_greet.py tests/test_util.py` — 4 passed, 0 failed, 0 skipped — lint: `ruff check .` — exit 0``;
   - ODD: ``- **Tests:** 2 added, 1 updated — scoped command: `pytest tests/test_greet.py tests/test_util.py` — 4 passed, 0 failed, 0 skipped — lint: `ruff check .` — exit 0``.
@@ -147,6 +147,6 @@ Defensive contract: n/a. This is a verification step and exposes no symbol.
 - An infrastructure error (429, timeout, sandbox) is not a grader failure. Re-run once and record both runs.
 
 **Done-when:**
-- For each of the two cases, the latest run's `aggregate-result.json` shows `scoped-command`, `scoped-counts` and `lint-segment` all `PASS`. If a case still fails after the one re-run allowed above, its failure is recorded and reported as described in the notes instead.
+- For each of the two original cases, the latest run's `aggregate-result.json` shows `scoped-command`, `scoped-counts` and `lint-segment` all `PASS`. If a case still fails after the one re-run allowed above, its failure is recorded and reported as described in the notes instead.
 - `$JOB_TMP/red-green.md` has, under `## Green`, one subsection per case with the results folder name and each grader's PASS/FAIL. Next to it is the red result of the same case from Phase 1, which shows the red → green transition (SC-5).
 - `python3 -I scripts/lint_plugin.py` exits 0, and `git status --porcelain` is identical immediately before and after each eval run (`evals/results/` is ignored).

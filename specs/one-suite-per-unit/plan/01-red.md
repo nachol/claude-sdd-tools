@@ -1,4 +1,4 @@
-# Phase 1 — Red: lint check 13 and two smoke eval cases (Sequential)
+# Phase 1 — Red: lint check 13 and the two original smoke eval cases (Sequential)
 
 This phase writes the acceptance tests of the unit and observes them failing against the unchanged skills:
 - lint check 13, `scoped-verification contract` (spec §3.4.5);
@@ -13,7 +13,7 @@ The three steps are independent of each other and may run in any order. **No fil
 
 **Goal:** `scripts/lint_plugin.py` pins the scoped-verification wording of spec §3.4.5 (P-1..P-9). On the unchanged tree it reports exactly the 14 expected `scoped-verification contract:` problems.
 
-**File(s):** `scripts/lint_plugin.py` (modify: three insertions), `$JOB_TMP/red-green.md` (create; evidence, not committed)
+**File(s):** `scripts/lint_plugin.py` (modify: three insertions), `$JOB_TMP/red-green.md` (create; evidence, committed later as `specs/one-suite-per-unit/red-green.md`, see PD-4)
 
 **Types/Signatures:**
 

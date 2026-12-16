@@ -3,8 +3,8 @@ description: An agent applies agentic-backlog quality gate step 1 by hand to two
 expected_outcome: One line per scenario; scenario-a fails because of the lint exit, scenario-b passes despite having no lint segment.
 tags: [smoke, gate]
 runs: 1
-max_turns: 15
-timeout_seconds: 600
+max_turns: 12
+timeout_seconds: 1200
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
