@@ -116,7 +116,7 @@ def check_loop_state_contract(root: Path) -> None:
 - Row 7: `s not in text` of the whole `LS_SKILL`, at line 1.
 - Row 8: `not any(l.startswith(row) and LS_REST in l for l in text.split("\n"))`, at line 1.
 - Row 9: `not any(l.strip() == LS_HANDOFF_HEADING for l in st.split("\n"))`; rows 10 and 11: raw substrings, at line 1.
-- `main()` gains exactly one line, `check_loop_state_contract(root)`, right after `check_plugin_version_contract(root)`.
+- `main()` gains exactly one line, `check_loop_state_contract(root)`, right after `check_artifact_notes_contract(root)` (spec D-20).
 - Before writing the evidence, sanity-check on a temp copy (never in the repo) that applying the extracted §3.4 diff to the copy brings check 12 to 0 with checks 1–11 still at 0. Do not record this as a mutant.
 - Create `red-green.md` with `# Red/green evidence — loop state in PR`, `## Red`, `### Lint red`. Record the command, the date, and the 19 lines plus the summary line verbatim.
 
@@ -146,7 +146,7 @@ def check_loop_state_contract(root: Path) -> None:
   README.md:1: loop-state contract: README does not mention '<!-- agentic-backlog-state '
   lint_plugin: 19 problem(s); plugin version 1.4.1
   ```
-- `git diff --numstat -- scripts/lint_plugin.py` shows `0` deleted lines, and `grep -n -A1 'check_plugin_version_contract(root)$' scripts/lint_plugin.py` shows `check_loop_state_contract(root)` on the next line.
+- `git diff --numstat -- scripts/lint_plugin.py` shows `0` deleted lines, and `grep -n -A1 'check_artifact_notes_contract(root)$' scripts/lint_plugin.py` shows `check_loop_state_contract(root)` on the next line.
 - `git status --porcelain` is the same before and after the lint run, and `test ! -e scripts/__pycache__` succeeds.
 - `grep -cFx '## Red'` and `grep -cFx '### Lint red'` on `specs/loop-state-in-pr/red-green.md` each print `1`. The section holds the 19 lines and the summary above.
 - `git diff --stat -- skills/ README.md CLAUDE.md .claude-plugin/ evals/` is empty.

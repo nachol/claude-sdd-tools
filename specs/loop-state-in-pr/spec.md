@@ -492,7 +492,7 @@ A container that dies after `state.json` is written but before the block write l
 | # | Category | Requirement | Threshold | Verification |
 |---|----------|-------------|-----------|-------------|
 | NFR-1 | Eval cost | The new smoke case stays cheap | ≤ $0.30 per run, `runs: 1`, no Bash | The eval report cost on the red and green runs |
-| NFR-2 | Remote calls | The block write adds at most two calls (read and edit) per item whose block fields changed in a tick. The pre-step adds one call per `blocked` item with a `pr` per tick | As stated | Inspection of the skill text |
+| NFR-2 | Remote calls | The block write adds at most two calls (read and edit) per item whose block fields changed in a tick. The pre-step adds, per `blocked` item with a `pr` per tick: one "PR labels and comments" call, plus at most one loop-PR lookup, plus one "Collaborator permission" call per distinct trusted `/unblock` author, plus one label removal when the item resumes (D-21) | As stated | Inspection of the skill text |
 
 ## 6. Internal Mapping
 
@@ -529,7 +529,7 @@ Primary command, then one REST retry (existing rule). For the write operations (
 
 **Check 13 placement.** Check 13 is additive. It goes after check 12 (backlog-archive), with:
 - docstring item `13. Loop-state contract: …`;
-- one call `check_loop_state_contract(root)` right after `check_backlog_archive_contract(root)` in `main()` (D-19);
+- one call `check_loop_state_contract(root)` right after `check_artifact_notes_contract(root)` in `main()` (D-19, D-20);
 - its own `_ls_section`.
 
 It uses raw, case-sensitive substring matching. Its docstring states the same Validates / Fails with / Invariants form as check 11 ("never alters checks 1–12").
@@ -837,7 +837,8 @@ N/A. `gh` and `git` are already required, and no new tool is introduced.
 | D-17 | gate | Re-gate FAIL 3: remaining declared runtime failure modes have no automated test | Human decision, 2026-12-13: accept review-only verification for §3.3 runtime rows 1–2 (block write failure; label removal failure), EC-13, EC-24 and the §6.2 read failure (a read failing past its REST fallback gives no block or no unblock this tick), with the same treatment as D-16. No new eval cases. Covered by automated tests: check 12 (fixed strings, 11 rows, mutants M1–M11) and the reconstruction trust filter (eval, three traps). Residual risk: a regression in the `pending_sync` queueing of a failed block write or label removal, in the `agent:unblocked` label creation, or in the read-failure fallback would not be caught by any test; check 12 pins the strings of these rules, not their behaviour | human decision (2026-12-13) | Plan A-20 |
 | D-18 | gate | Re-gate FAIL 4: the workflow-status failure mode "invalid or untrusted block → the item shows no state from it" has no automated test | Human decision, 2026-12-13, after quality-gate FAIL 4: accept review-only verification for this failure mode of `skills/workflow-status/SKILL.md` (a fork-PR block, a comment block, invalid JSON, a closed PR and the highest-number rule), with the same treatment as D-16 and D-17. No new eval cases. Covered by automated tests: check 13 pins `isCrossRepository` and the goal string in workflow-status. Residual risk: a regression in the workflow-status trust filtering would be caught only by review | human decision (2026-12-13) | Plan A-21 |
 | D-19 | merge | Merge with main: main already had lint check 12 (backlog-archive) | The loop-state check is renumbered 13 and its call in `main()` runs after `check_backlog_archive_contract` (it was after `check_plugin_version_contract`). The docstring item is 13 and the check never alters checks 1–12. Spec §1.1, §8.1 and §8.3 and the plan done-when greps use the new number; historical evidence text (red-green run logs) keeps the old number | merge with main (2026-12-13) | Plan 00-overview, 02-green |
-| D-20 | merge with main (2026-12-16) | Lint check number after the second merge with main | Renumbered to check 15 | from-evidence | PRs #26 and #27 merged first and took checks 13 (cheap-gate) and 14 (scoped-verification); the loop-state check is now numbered 15 in the lint docstring list, its function docstring and the CLAUDE.md clause. Every "check 12" or "check 13" in this spec and the plan refers to this check as numbered before that merge. The state.json example in the skill now carries both `blocked_at` (this unit) and `suite_head` (#26). |
+| D-20 | merge with main (2026-12-16) | Lint check number after the second merge with main | Renumbered to check 15 | from-evidence | PRs #26 and #27 merged first and took checks 13 (cheap-gate) and 14 (scoped-verification); the loop-state check is now numbered 15 in the lint docstring list, its function docstring and the CLAUDE.md clause. Every "check 12" or "check 13" in this spec and the plan refers to this check as numbered before that merge. The state.json example in the skill now carries both `blocked_at` (this unit) and `suite_head` (#26). After the merge, the call follows `check_artifact_notes_contract(root)`. |
+| D-21 | quality-gate fix pass (2026-12-16) | NFR-2 remote-call bound | NFR-2 now states the delivered pre-step's bounded count: per `blocked` item with a `pr`, one "PR labels and comments" call, plus at most one loop-PR lookup, plus one "Collaborator permission" call per distinct trusted `/unblock` author, plus one label removal when it resumes. The earlier text (one call per item) predated D-14 items 3 and 12 | from-evidence | quality-gate fix pass (2026-12-16) |
 
 ## Appendix B. Open Questions for the Requester
 

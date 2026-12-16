@@ -82,7 +82,7 @@ Phase 1 MUST be complete, with all three red observations recorded in `specs/loo
   - Check 12 is additive:
     - the constants and functions go after `check_plugin_version_contract` and before `main()`;
     - docstring item `12.` goes right after item 11;
-    - one call `check_loop_state_contract(root)` goes on the line right after `check_plugin_version_contract(root)`.
+    - one call `check_loop_state_contract(root)` goes on the line right after `check_artifact_notes_contract(root)` (spec D-19, D-20).
   - No existing line changes, imports included (`json`, `Path`, `List`, `Optional`, `Tuple` and the module-level `FENCE`, `HEADING`, `report` already exist). `git diff --numstat -- scripts/lint_plugin.py` shows 0 deleted lines.
   - Every file is read from `root`, so temp-copy mutants work.
   - Matching uses raw, case-sensitive substrings (`needle in text`), never `normalize()`.
@@ -217,7 +217,7 @@ Items marked **[after 3.3]** can only pass once the deferred Steps 3.2 and 3.3 h
 - [ ] Code follows project conventions defined above
 - [ ] `python3 -I scripts/lint_plugin.py` exits 0 and prints `lint_plugin: 0 problem(s); plugin version 1.4.1`
 - [ ] A lint run leaves `git status --porcelain` unchanged, and `test ! -e scripts/__pycache__` succeeds
-- [ ] `git diff --numstat -- scripts/lint_plugin.py` shows `0` deleted lines, and `check_loop_state_contract(root)` is on the line right after `check_plugin_version_contract(root)` in `main()`
+- [ ] `git diff --numstat -- scripts/lint_plugin.py` shows `0` deleted lines, and `check_loop_state_contract(root)` is on the line right after `check_artifact_notes_contract(root)` in `main()` (spec D-20)
 - [ ] `git diff --stat -- .claude-plugin/ references/ templates/ agents/ scripts/agentic_events.py scripts/agentic_test_summary.py agentic-backlog.yaml evals/` is empty
 - [ ] `git status --porcelain -uall -- evals/` lists exactly these five lines (plus the ignored results):
 
@@ -251,7 +251,7 @@ Items marked **[after 3.3]** can only pass once the deferred Steps 3.2 and 3.3 h
 - [ ] Check 9 lists unchanged: lint check 9 reports 0 (it compares the skill's status and stage lists with `references/event-log.md` and the helper, both unchanged), and `git diff -U0 -- skills/agentic-backlog/SKILL.md | grep -c '"stage":'` prints `0`
 - [ ] `grep -cF 'blocked_at' skills/agentic-backlog/SKILL.md` ≥ 1; the five Remote-operations rows exist: `grep -cE '^\| (Loop PRs|PR body|Edit PR body|PR labels and comments|Labels on a PR) \|.*gh api' skills/agentic-backlog/SKILL.md` prints `5`
 - [ ] `grep -cFx '### 8. Handoff summary' skills/workflow-status/SKILL.md` prints `1`; the goal line is in both files: `grep -cF '/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns'` prints ≥ 1 for `skills/workflow-status/SKILL.md` and for `README.md` (SC-3)
-- [ ] `grep -cF 'check 13' CLAUDE.md` prints `1`, and `grep -cF 'the loop-state contract' README.md` prints ≥ 1
+- [ ] `grep -cF 'loop-state contract (check 15' CLAUDE.md` prints `1`, and `grep -cF 'the loop-state contract' README.md` prints ≥ 1
 - [ ] **[after 3.3]** Every evidence heading exists exactly once. This loop prints `1` for each:
 
   ```bash

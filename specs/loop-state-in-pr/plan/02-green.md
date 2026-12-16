@@ -200,6 +200,6 @@ Defensive contract: n/a. These are documentation edits that check 12 enforces; t
 **Done-when:**
 - `git apply --check -R --include='README.md' "$SPEC_DIFF"` exits 0.
 - `python3 -I scripts/lint_plugin.py` exits 0 and prints `lint_plugin: 0 problem(s); plugin version 1.4.1`.
-- `grep -cF 'check 13' CLAUDE.md` prints `1`, and `grep -cF 'and the loop-state contract (the agentic-backlog File and GitHub source sections' README.md` prints `1`.
+- `grep -cF 'loop-state contract (check 15' CLAUDE.md` prints `1`, and `grep -cF 'and the loop-state contract (the agentic-backlog File and GitHub source sections' README.md` prints `1`.
 - `grep -cF '<!-- agentic-backlog-state ' README.md` ≥ 1 and `grep -cF '/unblock <guidance>' README.md` ≥ 1.
 - `git diff --stat -- agentic-backlog.yaml agents/ references/ templates/ evals/ .claude-plugin/ scripts/agentic_events.py` is empty.
