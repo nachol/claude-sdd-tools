@@ -20,7 +20,8 @@ Checks, with the standard library only:
   8. Docs contract-sweep contract: the four delivery skills pass docs-agent the
      governing artifact, request the contract sweep and handle code-side rows (O-02).
   9. Event-log contract: the helper's schema, references/event-log.md and the
-     agentic-backlog skill agree; event markers; helper self-tests.
+     agentic-backlog skill agree; event markers (the skill and its emission reference);
+     helper self-tests.
   10. Test-summary contract: test_summary is documented in the skill, the template and
       README; the skill or its gate reference carries the helper's fixed strings and the SC-4 anchors;
       helper self-tests.
@@ -36,10 +37,11 @@ Checks, with the standard library only:
   14. Scoped-verification contract: both agentic delivery skills carry the scoped-verification
       sentence and the scoped Tests line and never the full-suite wording; test-agent has the
       Scoped verification mode; the gate (its reference file) and README carry who runs the full suite.
-  15. Loop-state contract: the agentic-backlog File and GitHub source sections name the PR
-      state block marker and agent:unblocked; the skill carries the /unblock form, the trust
-      rule, the loop-PR filter, five Remote-operations rows and the state block example keys;
-      workflow-status has the handoff summary and the /goal line, which README also carries.
+  15. Loop-state contract: the agentic-backlog File source section and the GitHub source
+      section of its reference name the PR state block marker and agent:unblocked; the skill
+      carries the /unblock form, the trust rule, the loop-PR filter, five Remote-operations
+      rows and the state block example keys; workflow-status has the handoff summary and the
+      /goal line, which README also carries.
   16. On-demand contract: for every moved section of the agentic-backlog skill (registry
       OD_SECTIONS), the core keeps the stub heading with the trigger sentence inside it, the
       reference file exists, and README's Loop skill layout table has exactly the registry's rows;
@@ -669,6 +671,10 @@ EVENT_HELPER = "scripts/agentic_events.py"
 EVENT_REF = "references/event-log.md"
 EVENT_SKILL = "skills/agentic-backlog/SKILL.md"
 EVENT_SECTION = "## Event log"
+# Emission points moved out of the core (card: odd/P160-context-diet/outcomes/O-04-github-source-emission-points.md):
+# markers (b) and source/reason literals (e) are read from this file's EVENT_EMISSION_SECTION.
+EE_REF = "references/backlog-event-emission.md"
+EVENT_EMISSION_SECTION = "## Emission points"
 EVENT_TABLE_HEADER = "| type | from | to | status_carrying |"      # normalized form
 EVENT_VOCAB_PREFIX: Dict[str, str] = {                               # normalized forms
     "statuses": "- Statuses:",
@@ -710,6 +716,10 @@ EVENT_SELFTEST_SKILL = (
     '  "stage": "build | ship",\n'
     "```\n"
     "## Event log\n"
+    "Unrelated text.\n"
+)
+EVENT_SELFTEST_EMISSION = (
+    "## Emission points\n"
     "- `event: alpha` — when an item changes status.\n"
     "- `event: beta` — when a stage ends.\n"
     "- `event: delta` — `s-one`, `s-two`, `r-one`.\n"
@@ -764,13 +774,17 @@ EVENT_SELFTEST_MUTANTS: Dict[str, Tuple[str, str]] = {
     "Le3-overlap": (
         "reference Sources line and helper delta.to gain the status ready", "statuses overlap sources"),
     "Le4-skill-mention": (
-        "`r-one` removed from the skill's delta line", "reason 'r-one' not named"),
+        "`r-one` removed from the emission fixture's delta line", "reason 'r-one' not named"),
     "Le5-delta-marker": (
-        "`event: delta` removed from the skill's delta line", "type 'delta' has no 'event: delta' marker"),
+        "`event: delta` removed from the emission fixture's delta line", "type 'delta' has no 'event: delta' marker"),
     "Le6-overlap-reasons": (
         "reference Reasons line and helper delta.to gain the status ready", "statuses overlap reasons"),
     "Le7-overlap-stages": (
         "reference Stages line and helper stages gain the status ready", "statuses overlap stages"),
+    "La2-unknown-marker-emission": (
+        "a marker `event: gamma` after the emission section", "names an unknown type"),
+    "Lf-emission-section-missing": (
+        "the emission heading renamed '## Emission'", "no '## Emission points' section"),
 }
 
 
@@ -993,24 +1007,27 @@ def _schema_from_helper_json(data: object) -> Optional[Schema]:
 
 
 def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
-                       helper_schema: Optional[Schema]) -> List[Finding]:
+                       helper_schema: Optional[Schema],
+                       emission_text: Optional[str]) -> List[Finding]:
     """Pure core of check 9; used by the real check and by the logic self-tests.
     None for a text or the schema means "absent" (the caller reports that) and
     skips every comparison that needs it.
       (c1) helper_schema vs reference: type sets, per-type from/to sets and
            status_carrying, statuses and stages lists (ordered).
       (c2) reference vs skill: statuses and stages lists (ordered).
-      (a)  every EVENT_MARKER anywhere in skill_text names a known type.
-      (b)  every known type has a marker inside the '## Event log' section.
+      (a)  every EVENT_MARKER anywhere in skill_text and in emission_text names a known type.
+      (b)  every known type has a marker inside the EVENT_EMISSION_SECTION section of
+           emission_text; skill_text keeps its EVENT_SECTION section.
       (d)  reference: statuses are disjoint from stages, sources and reasons.
       (e)  every source and reason is named as a backticked literal inside the
-           '## Event log' section (specs/decision-events/spec.md).
+           EVENT_EMISSION_SECTION section of emission_text (specs/decision-events/spec.md).
     Known types = the reference's types when the reference parsed, else the
     helper's types, else none ((a) and (b) are skipped).
 
     Validates:  none — internal, inputs read or built by the caller
-    Fails with: never raises; returns Findings
-    Invariants: pure; deterministic order (reference, skill vocab, markers, coverage)
+    Fails with: never raises; returns Findings (file key "skill" | "reference" | "emission")
+    Invariants: pure; deterministic order (reference, skill vocab, markers of the skill then
+                of the emission text, the skill's section, the emission section)
     """
     findings: List[Finding] = []
     ref_schema: Optional[Schema] = None
@@ -1074,26 +1091,32 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
     elif helper_schema is not None:
         known = set(helper_schema["types"])
 
-    if skill_text is not None:
-        if known is not None:
-            for n, line in enumerate(skill_text.split("\n"), start=1):
+    if known is not None:
+        for key, text in (("skill", skill_text), ("emission", emission_text)):
+            if text is None:
+                continue
+            for n, line in enumerate(text.split("\n"), start=1):
                 for m in EVENT_MARKER.finditer(line):
                     if m.group(1).strip() not in known:
-                        findings.append(("skill", n, f"marker 'event: {m.group(1).strip()}' names an unknown type"))
-        section = _section(skill_text, EVENT_SECTION)
+                        findings.append((key, n, f"marker 'event: {m.group(1).strip()}' names an unknown type"))
+    if skill_text is not None and _section(skill_text, EVENT_SECTION) is None:
+        findings.append(("skill", 1, f"no '{EVENT_SECTION}' section"))
+    if emission_text is not None:
+        section = _section(emission_text, EVENT_EMISSION_SECTION)
         if section is None:
-            findings.append(("skill", 1, f"no '{EVENT_SECTION}' section"))
-        elif known is not None:
-            marked = {m.group(1).strip() for m in EVENT_MARKER.finditer(section[1])}
-            for name in sorted(known - marked):
-                findings.append(("skill", section[0],
-                                 f"type '{name}' has no 'event: {name}' marker in '{EVENT_SECTION}'"))
-        if section is not None and ref_schema is not None:
-            for vocab_key, label in (("sources", "source"), ("reasons", "reason")):
-                for value in ref_schema.get(vocab_key) or []:
-                    if f"`{value}`" not in section[1]:
-                        findings.append(("skill", section[0],
-                                         f"{label} '{value}' not named in '{EVENT_SECTION}'"))
+            findings.append(("emission", 1, f"no '{EVENT_EMISSION_SECTION}' section"))
+        else:
+            if known is not None:
+                marked = {m.group(1).strip() for m in EVENT_MARKER.finditer(section[1])}
+                for name in sorted(known - marked):
+                    findings.append(("emission", section[0],
+                                     f"type '{name}' has no 'event: {name}' marker in '{EVENT_EMISSION_SECTION}'"))
+            if ref_schema is not None:
+                for vocab_key, label in (("sources", "source"), ("reasons", "reason")):
+                    for value in ref_schema.get(vocab_key) or []:
+                        if f"`{value}`" not in section[1]:
+                            findings.append(("emission", section[0],
+                                             f"{label} '{value}' not named in '{EVENT_EMISSION_SECTION}'"))
     return findings
 
 
@@ -1145,8 +1168,8 @@ def _helper_schema(helper: Path, tmp: Path) -> Tuple[Optional[Schema], Optional[
 
 def _selftest_compare(tmp: Path) -> List[str]:
     """Logic self-tests: for the synthetic baseline and each mutant of
-    EVENT_SELFTEST_MUTANTS, write the skill and reference texts to
-    `tmp/<id>/SKILL.md` and `tmp/<id>/event-log.md`, read them back, and run
+    EVENT_SELFTEST_MUTANTS, write the skill, reference and emission texts to
+    `tmp/<id>/SKILL.md`, `tmp/<id>/event-log.md` and `tmp/<id>/emission.md`, read them back, and run
     _event_log_compare on them with the (mutant) schema. Returns one failure
     text per failed self-test ('<id>: <detail>'); [] when all pass.
 
@@ -1156,8 +1179,8 @@ def _selftest_compare(tmp: Path) -> List[str]:
     """
     beta_line = "- `event: beta` — when a stage ends.\n"
 
-    def build(case_id: str) -> Tuple[str, str, Schema]:
-        skill, ref = EVENT_SELFTEST_SKILL, EVENT_SELFTEST_REF
+    def build(case_id: str) -> Tuple[str, str, Schema, str]:
+        skill, ref, emission = EVENT_SELFTEST_SKILL, EVENT_SELFTEST_REF, EVENT_SELFTEST_EMISSION
         types = {t: {"from": set(v["from"]), "to": set(v["to"]), "status_carrying": v["status_carrying"]}
                  for t, v in EVENT_SELFTEST_SCHEMA["types"].items()}
         schema: Schema = {"types": types,
@@ -1165,8 +1188,12 @@ def _selftest_compare(tmp: Path) -> List[str]:
                           "stages": list(EVENT_SELFTEST_SCHEMA["stages"])}
         if case_id == "La-unknown-marker":
             skill += "See `event: gamma`.\n"
+        elif case_id == "La2-unknown-marker-emission":
+            emission += "See `event: gamma`.\n"
+        elif case_id == "Lf-emission-section-missing":
+            emission = emission.replace("## Emission points\n", "## Emission\n")
         elif case_id == "Lb-marker-outside-section":
-            skill = skill.replace(beta_line, "").replace("Unrelated text.\n", "Unrelated text.\n" + beta_line)
+            emission = emission.replace(beta_line, "").replace("Unrelated text.\n", "Unrelated text.\n" + beta_line)
         elif case_id == "Lc1-from-differs":
             types["alpha"]["from"] = {"ready"}
         elif case_id == "Lc2-extra-type":
@@ -1189,29 +1216,31 @@ def _selftest_compare(tmp: Path) -> List[str]:
             ref = ref.replace("- **Sources:** `s-one`, `s-two`\n", "- **Sources:** `s-one`, `s-two`, `ready`\n")
             types["delta"]["to"] = {"s-one", "s-two", "r-one", "ready"}
         elif case_id == "Le4-skill-mention":
-            skill = skill.replace(", `r-one`.", ".")
+            emission = emission.replace(", `r-one`.", ".")
         elif case_id == "Le5-delta-marker":
-            skill = skill.replace("- `event: delta` — ", "- ")
+            emission = emission.replace("- `event: delta` — ", "- ")
         elif case_id == "Le6-overlap-reasons":
             ref = ref.replace("- **Reasons:** `r-one`\n", "- **Reasons:** `r-one`, `ready`\n")
             types["delta"]["to"] = {"s-one", "s-two", "r-one", "ready"}
         elif case_id == "Le7-overlap-stages":
             ref = ref.replace("- **Stages:** `build`, `ship`\n", "- **Stages:** `build`, `ship`, `ready`\n")
             schema["stages"] = ["build", "ship", "ready"]
-        return skill, ref, schema
+        return skill, ref, schema, emission
 
     failures: List[str] = []
     for case_id in ["L0-baseline"] + list(EVENT_SELFTEST_MUTANTS):
         try:
-            skill, ref, schema = build(case_id)
+            skill, ref, schema, emission = build(case_id)
             folder = tmp / case_id
             folder.mkdir(parents=True)
             (folder / "SKILL.md").write_text(skill, encoding="utf-8")
             (folder / "event-log.md").write_text(ref, encoding="utf-8")
+            (folder / "emission.md").write_text(emission, encoding="utf-8")
             findings = _event_log_compare(
                 (folder / "SKILL.md").read_text(encoding="utf-8"),
                 (folder / "event-log.md").read_text(encoding="utf-8"),
                 schema,
+                (folder / "emission.md").read_text(encoding="utf-8"),
             )
             messages = [message for _, _, message in findings]
             if case_id == "L0-baseline":
@@ -1478,10 +1507,10 @@ def _selftest_helper(helper: Path) -> List[str]:
 def check_event_log_contract(root: Path) -> None:
     """Check 9 — event-log contract: helper `schema` = reference table and
     vocabularies = the agentic-backlog skill's status and stage lists; every
-    `event: <type>` marker in the skill names a known type; every type has a
-    marker in the skill's '## Event log' section; inline logic self-tests and
+    `event: <type>` marker in the skill and in EE_REF names a known type; every type has a
+    marker in the '## Emission points' section of EE_REF; inline logic self-tests and
     helper self-tests pass.
-    Also: Sources/Reasons vocabularies, their disjointness from Statuses and their mention in the section.
+    Also: Sources/Reasons vocabularies, their disjointness from Statuses and their mention in that section.
 
     Validates:  root → an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
@@ -1493,6 +1522,7 @@ def check_event_log_contract(root: Path) -> None:
     paths = {
         "skill": root / EVENT_SKILL,
         "reference": root / EVENT_REF,
+        "emission": root / EE_REF,
         "helper": root / EVENT_HELPER,
         "lint": root / "scripts" / "lint_plugin.py",
     }
@@ -1505,10 +1535,13 @@ def check_event_log_contract(root: Path) -> None:
 
     skill_text = read(paths["skill"])
     ref_text = read(paths["reference"])
+    emission_text = read(paths["emission"])
     if skill_text is None:
         report(paths["skill"], 1, EVENT_PREFIX + "file does not exist", root)
     if ref_text is None:
         report(paths["reference"], 1, EVENT_PREFIX + f"{EVENT_REF} does not exist", root)
+    if emission_text is None:
+        report(paths["emission"], 1, EVENT_PREFIX + f"{EE_REF} does not exist", root)
     helper_exists = paths["helper"].is_file()
     if not helper_exists:
         report(paths["helper"], 1, EVENT_PREFIX + f"{EVENT_HELPER} does not exist", root)
@@ -1525,7 +1558,7 @@ def check_event_log_contract(root: Path) -> None:
             self_tests.append(f"temporary directory unavailable: {error}")
         self_tests.extend(_selftest_helper(paths["helper"]))
 
-    for key, line, message in _event_log_compare(skill_text, ref_text, helper_schema):
+    for key, line, message in _event_log_compare(skill_text, ref_text, helper_schema, emission_text):
         report(paths[key], line, EVENT_PREFIX + message, root)
 
     try:
@@ -3553,7 +3586,10 @@ LS_SKILL = "skills/agentic-backlog/SKILL.md"
 LS_STATUS_SKILL = "skills/workflow-status/SKILL.md"
 LS_README = "README.md"
 LS_FILE_HEADING = "### File source"
-LS_GITHUB_HEADING = "### GitHub source"
+# GitHub source moved out of the core (card: odd/P160-context-diet/outcomes/O-04-github-source-emission-points.md):
+# its section, with LS_SECTION_STRINGS, is read from GH_REF under LS_GITHUB_HEADING.
+GH_REF = "references/backlog-github-source.md"
+LS_GITHUB_HEADING = "## GitHub source"        # was "### GitHub source" (the core stub, now pinned by check 16)
 LS_MARKER = "<!-- agentic-backlog-state "
 LS_LABEL = "agent:unblocked"
 LS_SECTION_STRINGS: Tuple[str, ...] = (LS_MARKER, LS_LABEL)        # in BOTH sections, report order
@@ -3661,8 +3697,9 @@ def _ls_check_example(root: Path, path: Path, start: int, body: List[Tuple[int, 
 
 
 def check_loop_state_contract(root: Path) -> None:
-    """Check 15 — loop-state contract (spec §3.2–§3.3): both source sections of the
-    agentic-backlog skill name LS_MARKER and LS_LABEL; the File source has a state
+    """Check 15 — loop-state contract (spec §3.2–§3.3): the File source section of the
+    agentic-backlog skill and the LS_GITHUB_HEADING section of GH_REF name LS_MARKER and
+    LS_LABEL; the File source has a state
     block example with exactly LS_BLOCK_KEYS; the skill carries LS_SKILL_STRINGS;
     the skill keeps a line starting with each LS_REMOTE_ROWS prefix and LS_REST_FILE (RM_REF) carries
     each of those rows with a REST fallback; workflow-status has the
@@ -3674,25 +3711,32 @@ def check_loop_state_contract(root: Path) -> None:
     Invariants: additive — reads files under root only, writes nothing, appends to
                 `problems` only, never alters checks 1–12; an unreadable file reports
                 row 1 and skips the remaining checks of that file only (a
-                missing LS_REST_FILE reports at LS_REST_FILE:1 and skips the row loop)
+                missing LS_REST_FILE reports at LS_REST_FILE:1 and skips the row loop);
+                an unreadable GH_REF reports row 1 at GH_REF:1 and skips its section check only
     """
     skill = root / LS_SKILL
     text = _ls_read(skill)
     if text is None:
         report(skill, 1, LS_PREFIX + "file does not exist", root)
-    else:
-        for heading in (LS_FILE_HEADING, LS_GITHUB_HEADING):
-            section = _ls_section(text, heading)
-            if section is None:
-                report(skill, 1, LS_PREFIX + f"no '{heading}' section", root)
-                continue
-            start, body = section
-            joined = "\n".join(line for _, line in body)
-            for needle in LS_SECTION_STRINGS:
-                if needle not in joined:
-                    report(skill, start, LS_PREFIX + f"'{heading}' section does not mention '{needle}'", root)
-            if heading == LS_FILE_HEADING and LS_MARKER in joined:
-                _ls_check_example(root, skill, start, body)
+    github = root / GH_REF
+    github_text = _ls_read(github)
+    if github_text is None:
+        report(github, 1, LS_PREFIX + "file does not exist", root)
+    for path, source, heading in ((skill, text, LS_FILE_HEADING), (github, github_text, LS_GITHUB_HEADING)):
+        if source is None:
+            continue
+        section = _ls_section(source, heading)
+        if section is None:
+            report(path, 1, LS_PREFIX + f"no '{heading}' section", root)
+            continue
+        start, body = section
+        joined = "\n".join(line for _, line in body)
+        for needle in LS_SECTION_STRINGS:
+            if needle not in joined:
+                report(path, start, LS_PREFIX + f"'{heading}' section does not mention '{needle}'", root)
+        if heading == LS_FILE_HEADING and LS_MARKER in joined:
+            _ls_check_example(root, path, start, body)
+    if text is not None:
         for needle in LS_SKILL_STRINGS:
             if needle not in text:
                 report(skill, 1, LS_PREFIX + f"missing fixed string '{needle}'", root)
@@ -3896,6 +3940,18 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
         reference=IR_REF,
         trigger=("Before running salvage-and-restore (for the dead stage of tick-start step 5.2, or before an `infra` retry or block of a stage that writes files under [Infra failures](#infra-failures)), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md`, because it holds where salvage applies (only the unit's own branch, with an `inflight` entry naming it) and its five steps: clear a stale `.git/index.lock`, create `.agentic-backlog/salvage`, save the patch, restore the branch only when the patch is complete (otherwise stop and touch nothing), and record the patch path in the report."),
         when=("Before running salvage-and-restore (the dead stage of tick-start step 5.2; an `infra` retry or block of a stage that writes files)"),
+    ),
+    OnDemandSection(
+        heading="### GitHub source",
+        reference=GH_REF,
+        trigger=("When `--source` is `github:<label>`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-github-source.md` at the start of every tick, before tick-start step 2 reads state, because it holds how this source implements the contract above: which open issues are items, the status kept as exactly one `agent:*` label, where the other loop-managed fields live, which items are eligible, how a human unblocks or resumes an item, how SPLIT creates child issues, which fields stay in the local `state.json`, and the `ERROR` end of the tick when `gh auth status` fails."),
+        when=("At the start of every tick whose `--source` is `github:<label>`, before tick-start step 2"),
+    ),
+    OnDemandSection(
+        heading="### Emission points",
+        reference=EE_REF,
+        trigger=("Before the tick's first item-level change that this log records (the earliest is a [Reconstruction](#file-source) at tick-start step 3; the others are a status change, an `inflight` entry written or moved, a persisted stage outcome, a gate step result, a PR opened, pushed or merged, a relaunch, an infra retry and a recorded consultation), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-event-emission.md`, because it holds the 14 emission points: which event type each change appends, with its `from`, `to` and `ref` values, and when and in which order the `decision` and `needs-human` events are appended."),
+        when=("Before the tick's first item-level change that the event log records (the earliest is a Reconstruction at tick-start step 3)"),
     ),
 )
 
@@ -4104,7 +4160,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 93136
+CORE_CEILING_BYTES = 83952
 
 
 def _core_size(path: Path) -> Optional[int]:

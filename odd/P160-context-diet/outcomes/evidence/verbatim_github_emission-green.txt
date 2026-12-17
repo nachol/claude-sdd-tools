@@ -1,0 +1,8 @@
+gs-ref: ok — references/backlog-github-source.md equals the head and baseline 139-145 (13 lines)
+ee-ref: ok — references/backlog-event-emission.md equals the head and baseline 278-317 (46 lines)
+core-diff: ok — core equals the baseline with the two replacements (628 lines)
+lint-diff: ok — lint module equals the baseline except the section 5.2 changes
+new-text: ok — no trigger or bridge text can satisfy a binding row
+negatives: ok — GS and EE have no BA_NAME and no GO_HANDOFF_RETIRED entry
+evals-scope: ok — no file under evals/ changed or untracked
+verbatim: ok
