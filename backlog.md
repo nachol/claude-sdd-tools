@@ -302,11 +302,12 @@ links:
 ```yaml
 id: P150-state-spec
 title: Loop-state spec cleanup
-status: hold
+status: ready
 links:
   - specs/loop-state-in-pr/spec.md
   - specs/loop-state-in-pr/plan/00-overview.md
   - skills/agentic-backlog/SKILL.md
+  - odd/P150-scan/map.md
 ```
 
 **Change.** Bring `specs/loop-state-in-pr/` in line with the merged code. PR #14 was merged on 2026-12-16 with these spec and plan findings still open from its last quality review. Its code, tests and merge passed. Four groups:
@@ -317,8 +318,9 @@ links:
 2. **NFR-1 cost.** The case `backlog-reconstructs-from-pr-block` costs US$0.31–0.38 per run against a US$0.30 target. Accept the overrun in a Decision Log row, or make the case cheaper.
 3. **Plan checklist.** The Delivery Checklist and Conventions of `plan/00-overview.md` name lint docstring item 12; the loop-state check is item 15.
 4. **Wording.** §3.3 runtime rows 3–4 lack the "review only" note that EC-11 and EC-23 carry.
+5. **P150-scan map.** North-star SC-2 in `odd/P150-scan/map.md` still reads "green 3/3 on the branch" as a smoke eval, but D-8 made the header scan best-effort and its eval `backlog-header-scan` a `manual` case. Restate SC-2 as review-only (non-gating), in line with D-8.
 
-**Why.** These are text mismatches, not defects in the shipped skill. The item is on hold because P150-text-gate-1 makes such mismatches notes rather than failures once the plugin is updated. Change 1 has one behavioural option, keeping one queued entry per item and operation, which would also cap the retry cost.
+**Why.** These are text mismatches, not defects in the shipped skill. The item waited until the plugin was updated to 1.5.0, where P150-text-gate-1 makes such mismatches notes rather than failures. Change 1 has one behavioural option, keeping one queued entry per item and operation, which would also cap the retry cost.
 
 **Success criteria.**
 1. Every NFR-2 row is true for the delivered skill, or the skill is narrowed to the row.
@@ -345,7 +347,7 @@ links:
 ```yaml
 id: P160-context-diet
 title: Leaner loop context
-status: hold
+status: ready
 links:
   - skills/agentic-backlog/SKILL.md
   - references/defensive-programming.md
@@ -353,7 +355,7 @@ links:
   - README.md
 ```
 
-**Change.** Make the loop and its agents load less text and follow it better. The item is on hold until 1.5.0 ships. Three changes:
+**Change.** Make the loop and its agents load less text and follow it better. The item waited until 1.5.0 shipped. Three changes:
 1. **Split the loop skill.** Keep a short core in `skills/agentic-backlog/SKILL.md`: the arguments, the tick algorithm and the Result block. Move what a tick reads only sometimes into `references/` files that it loads when needed: tick-start reconciliation when something is in flight, the GitHub source, and the REST fallbacks.
 2. **Short checklists for the agents.** The long references get a one-page version that the agents load by default. The long version is read only when a step needs it.
 3. **One sentence instead of the lint bullet.** `CLAUDE.md` keeps the lint command and one sentence. The list of lint contracts moves to a reference file.
@@ -372,14 +374,14 @@ links:
 ```yaml
 id: P160-hooks
 title: Hook-enforced loop rules
-status: hold
+status: ready
 links:
   - skills/agentic-backlog/SKILL.md
   - templates/agentic-backlog.yaml
   - README.md
 ```
 
-**Change.** Enforce the loop's "never" rules with a `PreToolUse` hook instead of prose alone. The item is on hold until 1.5.0 ships. The plugin ships the hook: one `hooks/hooks.json` and one short script. The script reads the command, prints one line with the rule it applied, and rejects a tool call that would:
+**Change.** Enforce the loop's "never" rules with a `PreToolUse` hook instead of prose alone. The item waited until 1.5.0 shipped. The plugin ships the hook: one `hooks/hooks.json` and one short script. The script reads the command, prints one line with the rule it applied, and rejects a tool call that would:
 1. force-push, rewrite pushed history, or push to the default branch;
 2. commit or push a change that contains an absolute path under a user's home directory;
 3. commit while `scripts/__pycache__` is staged;
