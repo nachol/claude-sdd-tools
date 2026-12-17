@@ -1,0 +1,5 @@
+ref-paragraphs: FAILED — Ref 'references/backlog-rest-fallbacks.md' does not exist
+table-rows: FAILED — Ref 'references/backlog-rest-fallbacks.md' does not exist
+core-diff: FAILED — first difference at core line 177: have 'Every git-remote and GitHub operation goes through this table. Use the primary c', want 'Every git-remote and GitHub operation runs the Primary command of its row in the'
+pins-kept: FAILED — RM_PHRASES: entries [1, 15, 26, 39] differ from the baseline after the link substitution; EK_PHRASES: entries [1, 25] differ from the baseline after the link substitution
+verbatim: FAILED

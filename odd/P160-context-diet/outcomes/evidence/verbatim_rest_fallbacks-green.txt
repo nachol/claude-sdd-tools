@@ -1,0 +1,5 @@
+ref-paragraphs: ok — baseline lines 177, 179, 181 are in Ref byte for byte
+table-rows: ok — 20 rows: core Primary + Ref REST cells equal the baseline rows in order
+core-diff: ok — core equals the baseline with only the allowed changes (849 lines)
+pins-kept: ok — 5 constants equal the baseline entry for entry (after link substitution)
+verbatim: ok
