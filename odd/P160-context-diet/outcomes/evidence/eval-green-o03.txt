@@ -1,0 +1,9 @@
+Case: backlog-tick-start-inflight (tags: manual, backlog), finished branch (Steps 1-3), 2026-12-17
+Command: claude plugin eval . --case backlog-tick-start-inflight --ablation none --runs 3 --trust-plugin --no-publish --scaffold
+
+run  scenario-a-dead-salvage-relaunch  scenario-b-live-stopped  score  cost
+1/3  pass                              pass                     1.00   $0.31
+2/3  pass                              pass                     1.00   $0.29
+3/3  pass                              pass                     1.00   $0.28
+Total: 100% pass, 3 runs, $0.88; no max-turns stop; Case unchanged.
+J-8: all 3 runs green, but run 1 cost $0.31 (> $0.30 smoke bound), so tags stay [manual, backlog].

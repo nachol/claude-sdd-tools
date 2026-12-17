@@ -1,0 +1,8 @@
+ref-body: ok — Ref body equals baseline 341-343, 370-384 and 398-404 (33 lines)
+ref-head: ok — Ref head is the title, the bridge paragraph and their blank lines
+core-diff: ok — core equals the baseline with the three replacements (673 lines)
+lint-diff: ok — lint module equals the baseline except IR_REF, two OD_SECTIONS entries and a lower CORE_CEILING_BYTES
+negatives: ok — Ref has no BA_NAME and no GO_HANDOFF_RETIRED entry
+evals-scope: ok — 5 changed file(s), all under evals/backlog-tick-start-inflight/
+verbatim: ok
+exit 0

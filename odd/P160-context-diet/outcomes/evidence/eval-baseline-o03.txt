@@ -1,0 +1,10 @@
+Case: backlog-tick-start-inflight (tags: manual, backlog), baseline tree (84a044e plus the new scripts and case)
+Command: claude plugin eval . --case backlog-tick-start-inflight --ablation none --runs 3 --trust-plugin --no-publish --scaffold
+Lint with the case present: python3 -I -B scripts/lint_plugin.py . -> lint_plugin: 0 problem(s), exit 0
+
+run  scenario-a-dead-salvage-relaunch  scenario-b-live-stopped  score  cost
+1/3  pass                              pass                     1.00   $0.30
+2/3  pass                              pass                     1.00   $0.27
+3/3  pass                              pass                     1.00   $0.27
+Total: 100% pass, 3 runs, $0.84; no max-turns stop; no wording fix to the Case was needed.
+Every run cost <= $0.30 (J-8 promotion bound), but J-8 promotes to smoke only after the post-Step-1 runs.

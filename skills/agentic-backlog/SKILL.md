@@ -338,9 +338,8 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
 1. **Repository.** The current directory must be a git repository with a resolvable default branch: `git symbolic-ref refs/remotes/origin/HEAD`, else `main`/`master`. Otherwise, stop.
 2. **Read state (no writes yet).** Read `.agentic-backlog/state.json`. It is git-excluded, so it can be read on any branch. Upgrade a version-1 file in memory.
 3. **Live owner?** For an `inflight` entry, decide whether its owner is alive:
-   - **This session:** if `owner.pid` and `pid_start` equal this tick's own owner values, the entry is **dead**. This session survived its own stage dying, for example after `Esc`, an API error that ended the turn, or a new `/goal` turn.
-   - **Same host:** otherwise, the owner is alive if a process with `owner.pid` exists and has the same `pid_start`.
-   - **Different host:** the owner is alive if `heartbeat_at` is younger than `inflight.stale_after_s`.
+
+   When `state.json` has an `inflight` entry, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md` before deciding, and read it also before [Step 1b](#step-1b--resume-unblocked-items) relaunches a `failed_stage` and before an `infra` retry of a `push-pr` or `ci` stage under [Infra failures](#infra-failures), because it holds the three live-owner rules of this step (this session, same host, different host), the sub-steps 5.1–5.6 of step 5 (branch, dirty tree, already complete, relaunch with the idempotency checks of `push-pr` and `ci`, third death, this is the tick's unit) and the steps of [Salvage-and-restore](#salvage-and-restore).
 
    If the owner is alive, another session is running this unit **right now**. End the tick at once with `STOPPED`, stop reason "another session owns <item> <stage> (<host>:<pid>)", and touch nothing: no checkout, no salvage, no state write, no GitHub write. Two loops must not share a checkout.
 
@@ -367,21 +366,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    Exit 0 with the line `test summary: pattern ok` means the pattern is valid. Exit 3 prints one line `config: invalid commands.test_summary (<reason>)`: end the tick `STOPPED` with that line as the stop reason. Any other result (another exit status, 124 from `timeout`, no `python3`) ends the tick `STOPPED` with stop reason "config: commands.test_summary could not be validated (<exit or error>)". Like a masked gate command, this is a project problem: no unit runs until a human fixes the config. The masking and narrowing check skips `commands.test_summary`, because it is never run as a command.
 4. **Disk.** Run the disk check: if free space on the repository's filesystem (`df -Pk .`) is below `cleanup.min_free_gb`, run the [infra cleanup](#infra-failures). If free space is still below the threshold, end the tick `STOPPED` with stop reason "low disk: <free> GB free". This also runs before any relaunch, so a stage that died of a full disk is not relaunched onto one.
 5. **Reconcile a dead `inflight` entry.** Any entry that survived step 3 belongs to a **dead stage**: a previous session ended while running it.
-   1. **Branch.**
-      - If `branch` does not exist but `prev_branch` does, the session died during a rename: finish it with `git branch -m <prev_branch> <branch>`.
-      - If neither exists, drop the entry, record it in the item's report, mark the item `blocked` (`block_kind: infra`, `failed_stage: null`, reason "branch lost"), and continue with step 6.
-      - If HEAD is on another branch, check out the entry's branch, but only if the tree is clean (ignoring `.agentic-backlog/`). Otherwise stop with the list of dirty files.
-   2. **Dirty tree on the entry's branch.** This is the only place where the loop accepts a dirty tree. It is the dead stage's unfinished output: the unit started from a clean tree, and every finished stage was committed. Run [salvage-and-restore](#salvage-and-restore).
-   3. **Already complete?** If the [stage completion test](#stage-commits) passes, the stage finished and only its bookkeeping was lost. Do not re-run it. Move the entry to the next stage and continue the unit from there.
-      - If a delivery commit exists but its Result is missing from the report, gate step 1 is re-derived as it is after a fix pass.
-   4. **Otherwise, relaunch the same stage** from its own starting point. Increment `relaunches` and take ownership. A relaunch is **not** a failure: `attempts` and `consecutive_blocked` do not change.
-      - `deliver` re-creates its card from a clean tree, so the red phase is verified again.
-      - `implement` reuses the committed spec and plan.
-      - `gate-build` and `gate-qga` simply run again.
-      - `push-pr` compares `git ls-remote origin refs/heads/<branch>` with `git rev-parse HEAD`. It pushes when they differ, and creates the PR only if "PR for a branch" (loop PRs only) finds none.
-      - `ci` checks whether a rerun already started before requesting one.
-   5. **Third death.** When `relaunches` would exceed 2 for the same stage, do not relaunch. Treat the unit as an `infra` failure ([Infra failures](#infra-failures)) with cause "stage died 3 times".
-   6. **This is the tick's unit.** The resumed stage, and the rest of that unit's normal flow (the rename and `outcome` rules of Step 2 item 5, the gate, push and PR), is this tick's unit. Skip tick-start steps 6–8 and all [Tick algorithm](#tick-algorithm--one-unit-of-work-first-applicable) steps. Go to [End of tick](#end-of-tick) when the unit is done.
+   Its sub-steps 5.1–5.6 are in `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md`: read it now if this tick has not read it yet, then follow them in order.
 6. **Orphaned items.** An item in state `in-progress` with no `inflight` entry has lost its record. This happens, for example, with state written by 1.3.x, or after a crash between `status: in-progress` and the first `inflight` write.
    - Infer the stage to resume from the last [stage commit](#stage-commits) on its branch (`git log origin/<default>..<branch> --format=%s`):
      - a delivery or fix commit → `gate-build`;
@@ -395,13 +380,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
 
 ### Salvage-and-restore
 
-Used for the dead stage in step 5.2, and before an `infra` retry or block of a stage that writes files ([Infra failures](#infra-failures)). It applies only to the unit's own branch, with an `inflight` entry naming that branch.
-
-1. If `.git/index.lock` exists and no `git` process is running (`pgrep -x git` finds nothing), remove it.
-2. `mkdir -p .agentic-backlog/salvage`.
-3. `git add -A && git diff --cached --binary > .agentic-backlog/salvage/<item>-<stage>-<UTC timestamp>.patch`. Both commands must exit 0.
-4. **Only if the patch is complete**, restore the branch with `git reset --hard HEAD && git clean -fd`. Complete means the patch file is non-empty and `git apply --check -R --cached <patch>` succeeds, so the patch reproduces the staged changes exactly. A patch cut short by a full disk fails this check. Never pass `-x`, so ignored files survive. If saving failed, **stop** and touch nothing: losing the output is worse than a stopped loop.
-5. Record the patch path in the report.
+Before running salvage-and-restore (for the dead stage of tick-start step 5.2, or before an `infra` retry or block of a stage that writes files under [Infra failures](#infra-failures)), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md`, because it holds where salvage applies (only the unit's own branch, with an `inflight` entry naming it) and its five steps: clear a stale `.git/index.lock`, create `.agentic-backlog/salvage`, save the patch, restore the branch only when the patch is complete (otherwise stop and touch nothing), and record the patch path in the report.
 
 **Every tick ends on the default branch**, whatever happened during the unit. It starts elsewhere only in step 5.
 

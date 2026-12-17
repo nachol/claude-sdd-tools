@@ -1,0 +1,17 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=93136, core=93136 bytes
+B2 ceiling below O-02 ceiling: ok — CORE_CEILING_BYTES=93136 < 95539
+T1 TS trigger removed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T2 TS trigger moved below the tick algorithm heading: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T3 SR trigger removed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T4 SR trigger moved before the SR heading (binding): ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md; forbidden message absent
+T5 SR heading renamed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T6 TS heading renamed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T7 reference deleted: ok — exit 1; found expected message at references/backlog-inflight-reconciliation.md
+T8 TS README row deleted: ok — exit 1; found expected message at README.md
+T9 SR README row deleted: ok — exit 1; found expected message at README.md
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+L1 Ref link into the core broken: ok — exit 1; found expected message at references/backlog-inflight-reconciliation.md
+L2 Ref self link broken: ok — exit 1; found expected message at references/backlog-inflight-reconciliation.md
+rows: 15; ok: 15; failed: 0
+exit 0

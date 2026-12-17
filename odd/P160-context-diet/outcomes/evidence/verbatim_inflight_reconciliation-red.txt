@@ -1,0 +1,7 @@
+ref-body: FAILED — Ref 'references/backlog-inflight-reconciliation.md' does not exist
+ref-head: FAILED — Ref 'references/backlog-inflight-reconciliation.md' does not exist
+core-diff: FAILED — first difference at line 341: have "   - **This session:** if `owner.pid` and `pid_start` equal this tick'", want ''
+lint-diff: FAILED — no IR_REF; OD_SECTIONS has 2 entries, expected 4; CORE_CEILING_BYTES 95539 is not lower than the baseline 95539
+negatives: FAILED — Ref 'references/backlog-inflight-reconciliation.md' does not exist
+evals-scope: ok — 0 changed file(s), all under evals/backlog-tick-start-inflight/
+verbatim: FAILED
