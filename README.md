@@ -899,6 +899,8 @@ The loop's core skill (`skills/agentic-backlog/SKILL.md`) keeps the heading of e
 |---------|----------------|------------------------|
 | Remote operations | `references/backlog-rest-fallbacks.md` | Before the tick's first GitHub call when the project config sets `remote.mode` to a value other than `auto` or sets `remote.mark_ready` or `remote.mark_draft`; before retrying, classifying or reporting a failed Primary command |
 | Quality gate | `references/backlog-quality-gate.md` | Before running any gate step (a committed delivery stage, a re-gate after a fix pass, a merge-in or a red CI, a relaunched `gate-build`, `gate-qga` or `push-pr` stage); before handing a gate failure to a fix pass; at tick start when `commands.build`, `commands.lint` or `commands.test` is unset (command detection) |
+| Tick start — reconciliation and preconditions | `references/backlog-inflight-reconciliation.md` | When `state.json` has an `inflight` entry (tick-start step 3, before the live-owner decision); before Step 1b relaunches a `failed_stage`; before an `infra` retry of a `push-pr` or `ci` stage |
+| Salvage-and-restore | `references/backlog-inflight-reconciliation.md` | Before running salvage-and-restore (the dead stage of tick-start step 5.2; an `infra` retry or block of a stage that writes files) |
 
 ### Requirements for the loop
 

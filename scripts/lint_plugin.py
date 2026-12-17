@@ -3848,6 +3848,10 @@ class OnDemandSection(NamedTuple):
     when: str
 
 
+# In-flight parts of tick start moved out of the core
+# (card: odd/P160-context-diet/outcomes/O-03-inflight-reconciliation.md).
+IR_REF = "references/backlog-inflight-reconciliation.md"
+
 OD_SECTIONS: Tuple[OnDemandSection, ...] = (
     OnDemandSection(
         heading="## Remote operations",
@@ -3880,6 +3884,18 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
              "a red CI, a relaunched `gate-build`, `gate-qga` or `push-pr` stage); before handing a gate failure to a fix "
              "pass; at tick start when `commands.build`, `commands.lint` or `commands.test` is unset (command "
              "detection)"),
+    ),
+    OnDemandSection(
+        heading="## Tick start — reconciliation and preconditions",
+        reference=IR_REF,
+        trigger=("When `state.json` has an `inflight` entry, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md` before deciding, and read it also before [Step 1b](#step-1b--resume-unblocked-items) relaunches a `failed_stage` and before an `infra` retry of a `push-pr` or `ci` stage under [Infra failures](#infra-failures), because it holds the three live-owner rules of this step (this session, same host, different host), the sub-steps 5.1–5.6 of step 5 (branch, dirty tree, already complete, relaunch with the idempotency checks of `push-pr` and `ci`, third death, this is the tick's unit) and the steps of [Salvage-and-restore](#salvage-and-restore)."),
+        when=("When `state.json` has an `inflight` entry (tick-start step 3, before the live-owner decision); before Step 1b relaunches a `failed_stage`; before an `infra` retry of a `push-pr` or `ci` stage"),
+    ),
+    OnDemandSection(
+        heading="### Salvage-and-restore",
+        reference=IR_REF,
+        trigger=("Before running salvage-and-restore (for the dead stage of tick-start step 5.2, or before an `infra` retry or block of a stage that writes files under [Infra failures](#infra-failures)), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md`, because it holds where salvage applies (only the unit's own branch, with an `inflight` entry naming it) and its five steps: clear a stale `.git/index.lock`, create `.agentic-backlog/salvage`, save the patch, restore the branch only when the patch is complete (otherwise stop and touch nothing), and record the patch path in the report."),
+        when=("Before running salvage-and-restore (the dead stage of tick-start step 5.2; an `infra` retry or block of a stage that writes files)"),
     ),
 )
 
@@ -4088,7 +4104,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 95539
+CORE_CEILING_BYTES = 93136
 
 
 def _core_size(path: Path) -> Optional[int]:

@@ -1,0 +1,16 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=95539, core=95539 bytes
+B2 ceiling below O-02 ceiling: PENDING — CORE_CEILING_BYTES=95539 is not below the O-02 ceiling 95539
+T1 TS trigger removed: PENDING — registry OD_SECTIONS has no entry '## Tick start — reconciliation and preconditions'
+T2 TS trigger moved below the tick algorithm heading: PENDING — registry OD_SECTIONS has no entry '## Tick start — reconciliation and preconditions'
+T3 SR trigger removed: PENDING — registry OD_SECTIONS has no entry '### Salvage-and-restore'
+T4 SR trigger moved before the SR heading (binding): PENDING — registry OD_SECTIONS has no entry '### Salvage-and-restore'
+T5 SR heading renamed: PENDING — registry OD_SECTIONS has no entry '### Salvage-and-restore'
+T6 TS heading renamed: PENDING — registry OD_SECTIONS has no entry '## Tick start — reconciliation and preconditions'
+T7 reference deleted: PENDING — registry OD_SECTIONS has no entry '## Tick start — reconciliation and preconditions'
+T8 TS README row deleted: PENDING — registry OD_SECTIONS has no entry '## Tick start — reconciliation and preconditions'
+T9 SR README row deleted: PENDING — registry OD_SECTIONS has no entry '### Salvage-and-restore'
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+L1 Ref link into the core broken: PENDING — reference file 'references/backlog-inflight-reconciliation.md' does not exist
+L2 Ref self link broken: PENDING — reference file 'references/backlog-inflight-reconciliation.md' does not exist
+rows: 15; ok: 3; failed: 12
