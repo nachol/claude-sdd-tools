@@ -44,7 +44,7 @@ PR #14 (P150-state, "Loop state that survives ephemeral containers") was merged 
 |------|-----------|
 | `Q_b` | For one item at tick start: the number of `pending_sync` entries with that `item` and `op: pr-state-block` |
 | `Q_l` | For one item at tick start: the number of `pending_sync` entries with that `item` and `op: pr-label-remove` |
-| `C` | For one item in a tick: the number of comments on its PR that pass the `author_association`, first-line and `blocked_at` checks of Step 1b's **Unblock from the PR** pre-step |
+| `C` | For one item in a tick: the number of comments on its PR that pass the `author_association` and first-line checks of Step 1b's **Unblock from the PR** pre-step (the skill does not order the `blocked_at` check before the permission read) |
 | Worst case | The largest number of calls a reading of the skill text allows. Where the text is ambiguous, this is the reading that allows more calls |
 
 ## 2. Chosen Solution
@@ -111,7 +111,7 @@ NFR-2 call bounds. Calls are counted per item per tick, except the login lookup,
 
 new:
 ```
-NFR-2 call bounds. Calls are counted per item per tick, except the login lookup, which is per tick. A REST-fallback retry is one more attempt of the same operation and is not counted as a separate call. `pending_sync` retries at tick start are counted under the same rows. Operation names are the rows of "Remote operations" in `skills/agentic-backlog/SKILL.md`, except where noted. The bounds use three per-item counts: `Q_b`, the item's queued `pr-state-block` entries at tick start; `Q_l`, its queued `pr-label-remove` entries at tick start; and `C`, the comments on its PR that pass the `author_association`, first-line and `blocked_at` checks of the pre-step. Each bound is a worst case: where the skill text allows more than one reading, the row counts the larger one. The skill appends to `pending_sync` and never replaces an entry. A successful `pr-state-block` write drops every queued `pr-state-block` entry of the item, a successful `pr-label-remove` retry drops only its own entry, and a failed retry keeps its entry. So `Q_b` grows by at most 1 per tick (an End-of-tick write that fails, or the queued write of a tick that stops before End of tick), and `Q_l` by at most 2 (a failed removal in the pre-step and a failed removal at End of tick). Neither queue has a cap across ticks: while the writes keep failing, the per-tick bounds grow by these amounts each tick (D-23; Appendix B, question 4).
+NFR-2 call bounds. Calls are counted per item per tick, except the login lookup, which is per tick. A REST-fallback retry is one more attempt of the same operation and is not counted as a separate call. `pending_sync` retries at tick start are counted under the same rows. Operation names are the rows of "Remote operations" in `skills/agentic-backlog/SKILL.md`, except where noted. The bounds use three per-item counts: `Q_b`, the item's queued `pr-state-block` entries at tick start; `Q_l`, its queued `pr-label-remove` entries at tick start; and `C`, the comments on its PR that pass the `author_association` and first-line checks of the pre-step (the skill does not order the `blocked_at` check before the permission read, so a comment older than `blocked_at` still counts). Each bound is a worst case: where the skill text allows more than one reading, the row counts the larger one. The skill appends to `pending_sync` and never replaces an entry. A successful `pr-state-block` write drops every queued `pr-state-block` entry of the item, a successful `pr-label-remove` retry drops only its own entry, and a failed retry keeps its entry. So `Q_b` grows by at most 1 per tick (an End-of-tick write that fails, or the queued write of a tick that stops before End of tick), and `Q_l` by at most 2 (a failed removal in the pre-step and a failed removal at End of tick). Neither queue has a cap across ticks: while the writes keep failing, the per-tick bounds grow by these amounts each tick (D-23; Appendix B, question 4).
 ```
 
 **E-2 — `specs/loop-state-in-pr/spec.md`, §5 NFR-2 table rows.** Replace these five rows; the other rows stay unchanged.
@@ -158,7 +158,7 @@ old (row 10):
 ```
 new:
 ```
-| Collaborator permission | Pre-step, once per comment that passes the `author_association`, first-line and `blocked_at` checks; the skill does not reuse a result for a second comment by the same author | `C` (one per such comment) |
+| Collaborator permission | Pre-step, once per comment that passes the `author_association` and first-line checks, whether or not it is later than `blocked_at`; the skill does not reuse a result for a second comment by the same author | `C` (one per such comment) |
 ```
 
 **E-3 — `specs/loop-state-in-pr/spec.md`, §5 NFR-1 row.**
@@ -385,6 +385,7 @@ No README, CHANGELOG or skill documentation changes: the behaviour is unchanged.
 | D-7 | 2 | Verification | Lint plus inspection; no eval | from-input | Triage constraint |
 | D-8 | 3 | Spec review | Checklist passed; write the spec | self-decided | Least certain: D-3 (conservative reading chosen) |
 | D-9 | 4 | plan-agent gap: SC-3 required no `docstring item \`12.\`` in the plan, but the historical A-12 line (`plan/00-overview.md`, "Assumptions this plan fixes") also matches | SC-3 narrowed to the Conventions and Delivery Checklist lines. A-12 stays as a historical record; no 13th edit. Also: SC-4 made exact, §2 edit count and the insert anchors stated | self-decided | The input names only the Delivery Checklist and the Conventions. History is append-only; spec D-20 of the loop-state spec covers older numbers |
+| D-10 | 5 | Implementation review: `C` required the `blocked_at` check, but SKILL.md Step 1b lists the "Collaborator permission" check before the `createdAt` / `blocked_at` check, so the permission read can happen for a comment older than `blocked_at` | `C` counts comments that pass the `author_association` and first-line checks only (Glossary, E-1 and E-2 row 10 new text, applied verbatim to the loop-state spec) | self-decided | NFR-2 counts the larger reading; the narrower `C` was not a true bound |
 
 ## Appendix B. Open Questions for the Requester
 
