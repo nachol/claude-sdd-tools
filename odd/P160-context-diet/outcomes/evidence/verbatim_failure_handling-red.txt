@@ -1,0 +1,6 @@
+fh-ref: FAILED — 'references/backlog-failure-handling.md' does not exist
+core-diff: FAILED — first difference at line 471: have 'A unit fails when the delivery skill returns `BLOCKED`/`PARTIAL`, a ga', want 'When a unit fails (a delivery `BLOCKED` or `PARTIAL`, a failed gate st'
+lint-diff: FAILED — module docstring is not the baseline with entry 13 replaced; changed top-level functions or classes are [], expected ['check_cheap_gate_contract', 'check_gate_output_contract']; new assignments are [], expected ['CG_ANCHORS_IN_FAILURE', 'CG_FAILURE', 'FH_REF', 'GO_FAILURE', 'GO_HANDOFF_IN_FAILURE']; removed assignments are [], expected ['GO_HANDOFF_IN_CORE']; changed assignments are [], expected ['CG_ANCHORS_IN_CORE', 'CORE_CEILING_BYTES', 'GO_HANDOFF_ANCHORS', 'OD_SECTIONS']; CG_ANCHORS_IN_CORE is not frozenset({0}); GO_HANDOFF_ANCHORS entry 5 is not Anchor 5; OD_SECTIONS has 6 entries, expected 9; CORE_CEILING_BYTES 83952 is not lower than the baseline 83952; no FH_REF
+new-text: ok — no trigger or bridge text can satisfy a binding row
+evals-scope: ok — no file under evals/ changed or untracked
+verbatim: FAILED
