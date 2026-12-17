@@ -20,15 +20,17 @@ Checks, with the standard library only:
   8. Docs contract-sweep contract: the four delivery skills pass docs-agent the
      governing artifact, request the contract sweep and handle code-side rows (O-02).
   9. Event-log contract: the helper's schema, references/event-log.md and the
-     agentic-backlog skill agree; event markers (the skill and its emission reference);
-     helper self-tests.
+     agentic-backlog skill agree; event markers (every type has one in the skill's emission
+     reference; every marker in the skill and every reference of its on-demand registry,
+     OD_SCAN_FILES, names a known type); helper self-tests.
   10. Test-summary contract: test_summary is documented in the skill, the template and
       README; the skill or its gate reference carries the helper's fixed strings and the SC-4 anchors;
       helper self-tests.
   11. Plugin-version contract: both parsed Result blocks end with a Plugin version line equal
       to plugin.json; a plugin-version*.md eval grader encodes it; mismatch message; README.
   12. Backlog-archive contract: the agentic-backlog skill keeps both "never writes the
-      backlog file" pins and never names backlog-archive; skills/backlog-archive/SKILL.md
+      backlog file" pins; neither it nor any reference of its on-demand registry
+      (OD_SCAN_FILES) names backlog-archive; skills/backlog-archive/SKILL.md
       exists and carries its five rule phrases.
   13. Cheap-gate contract: commands.preflight and commands.reuse_suite are documented in the skill,
       the template and README; the skill's gate reference carries both check blocks verbatim, the
@@ -695,7 +697,8 @@ EVENT_HELPER_TIMEOUT_S = 30
 EVENT_TABLE_SEPARATOR = re.compile(r"^\|[-| :]+\|$")
 
 # A finding before it is reported: (file key, 1-based line, message without EVENT_PREFIX).
-# File key: "skill" | "reference" | "helper" | "lint".
+# File key: "skill" | "reference" | "emission" | "helper" | "lint" | the repo-relative path of
+# another OD_SCAN_FILES file.
 Finding = Tuple[str, int, str]
 # Value sets use None for JSON null.
 ValueSet = Set[Optional[str]]
@@ -747,6 +750,10 @@ EVENT_SELFTEST_SCHEMA: Schema = {
     "statuses": ["ready", "done"],
     "stages": ["build", "ship"],
 }
+EVENT_SELFTEST_OTHER = (
+    "## Other\n"
+    "See `event: alpha`.\n"
+)
 # id -> (mutation description, expected substring of one finding message)
 EVENT_SELFTEST_MUTANTS: Dict[str, Tuple[str, str]] = {
     "La-unknown-marker": (
@@ -785,6 +792,8 @@ EVENT_SELFTEST_MUTANTS: Dict[str, Tuple[str, str]] = {
         "a marker `event: gamma` after the emission section", "names an unknown type"),
     "Lf-emission-section-missing": (
         "the emission heading renamed '## Emission'", "no '## Emission points' section"),
+    "La3-unknown-marker-other": (
+        "a marker `event: gamma` in the other-reference fixture", "names an unknown type"),
 }
 
 
@@ -1008,14 +1017,16 @@ def _schema_from_helper_json(data: object) -> Optional[Schema]:
 
 def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
                        helper_schema: Optional[Schema],
-                       emission_text: Optional[str]) -> List[Finding]:
+                       emission_text: Optional[str],
+                       other_texts: List[Tuple[str, Optional[str]]]) -> List[Finding]:
     """Pure core of check 9; used by the real check and by the logic self-tests.
     None for a text or the schema means "absent" (the caller reports that) and
     skips every comparison that needs it.
       (c1) helper_schema vs reference: type sets, per-type from/to sets and
            status_carrying, statuses and stages lists (ordered).
       (c2) reference vs skill: statuses and stages lists (ordered).
-      (a)  every EVENT_MARKER anywhere in skill_text and in emission_text names a known type.
+      (a)  every EVENT_MARKER anywhere in skill_text, in emission_text and in each text of
+           other_texts names a known type.
       (b)  every known type has a marker inside the EVENT_EMISSION_SECTION section of
            emission_text; skill_text keeps its EVENT_SECTION section.
       (d)  reference: statuses are disjoint from stages, sources and reasons.
@@ -1025,9 +1036,10 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
     helper's types, else none ((a) and (b) are skipped).
 
     Validates:  none — internal, inputs read or built by the caller
-    Fails with: never raises; returns Findings (file key "skill" | "reference" | "emission")
-    Invariants: pure; deterministic order (reference, skill vocab, markers of the skill then
-                of the emission text, the skill's section, the emission section)
+    Fails with: never raises; returns Findings (file key "skill" | "reference" | "emission" |
+                the path of an other_texts pair)
+    Invariants: pure; deterministic order (reference, skill vocab, markers of the skill, of the
+                emission text, then of other_texts in order, the skill's section, the emission section)
     """
     findings: List[Finding] = []
     ref_schema: Optional[Schema] = None
@@ -1092,7 +1104,7 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
         known = set(helper_schema["types"])
 
     if known is not None:
-        for key, text in (("skill", skill_text), ("emission", emission_text)):
+        for key, text in (("skill", skill_text), ("emission", emission_text), *other_texts):
             if text is None:
                 continue
             for n, line in enumerate(text.split("\n"), start=1):
@@ -1168,8 +1180,8 @@ def _helper_schema(helper: Path, tmp: Path) -> Tuple[Optional[Schema], Optional[
 
 def _selftest_compare(tmp: Path) -> List[str]:
     """Logic self-tests: for the synthetic baseline and each mutant of
-    EVENT_SELFTEST_MUTANTS, write the skill, reference and emission texts to
-    `tmp/<id>/SKILL.md`, `tmp/<id>/event-log.md` and `tmp/<id>/emission.md`, read them back, and run
+    EVENT_SELFTEST_MUTANTS, write the skill, reference, emission and other-reference texts to
+    `tmp/<id>/SKILL.md`, `tmp/<id>/event-log.md`, `tmp/<id>/emission.md` and `tmp/<id>/other.md`, read them back, and run
     _event_log_compare on them with the (mutant) schema. Returns one failure
     text per failed self-test ('<id>: <detail>'); [] when all pass.
 
@@ -1179,8 +1191,9 @@ def _selftest_compare(tmp: Path) -> List[str]:
     """
     beta_line = "- `event: beta` — when a stage ends.\n"
 
-    def build(case_id: str) -> Tuple[str, str, Schema, str]:
+    def build(case_id: str) -> Tuple[str, str, Schema, str, str]:
         skill, ref, emission = EVENT_SELFTEST_SKILL, EVENT_SELFTEST_REF, EVENT_SELFTEST_EMISSION
+        other = EVENT_SELFTEST_OTHER
         types = {t: {"from": set(v["from"]), "to": set(v["to"]), "status_carrying": v["status_carrying"]}
                  for t, v in EVENT_SELFTEST_SCHEMA["types"].items()}
         schema: Schema = {"types": types,
@@ -1190,6 +1203,8 @@ def _selftest_compare(tmp: Path) -> List[str]:
             skill += "See `event: gamma`.\n"
         elif case_id == "La2-unknown-marker-emission":
             emission += "See `event: gamma`.\n"
+        elif case_id == "La3-unknown-marker-other":
+            other += "See `event: gamma`.\n"
         elif case_id == "Lf-emission-section-missing":
             emission = emission.replace("## Emission points\n", "## Emission\n")
         elif case_id == "Lb-marker-outside-section":
@@ -1225,22 +1240,24 @@ def _selftest_compare(tmp: Path) -> List[str]:
         elif case_id == "Le7-overlap-stages":
             ref = ref.replace("- **Stages:** `build`, `ship`\n", "- **Stages:** `build`, `ship`, `ready`\n")
             schema["stages"] = ["build", "ship", "ready"]
-        return skill, ref, schema, emission
+        return skill, ref, schema, emission, other
 
     failures: List[str] = []
     for case_id in ["L0-baseline"] + list(EVENT_SELFTEST_MUTANTS):
         try:
-            skill, ref, schema, emission = build(case_id)
+            skill, ref, schema, emission, other = build(case_id)
             folder = tmp / case_id
             folder.mkdir(parents=True)
             (folder / "SKILL.md").write_text(skill, encoding="utf-8")
             (folder / "event-log.md").write_text(ref, encoding="utf-8")
             (folder / "emission.md").write_text(emission, encoding="utf-8")
+            (folder / "other.md").write_text(other, encoding="utf-8")
             findings = _event_log_compare(
                 (folder / "SKILL.md").read_text(encoding="utf-8"),
                 (folder / "event-log.md").read_text(encoding="utf-8"),
                 schema,
                 (folder / "emission.md").read_text(encoding="utf-8"),
+                [("other", (folder / "other.md").read_text(encoding="utf-8"))],
             )
             messages = [message for _, _, message in findings]
             if case_id == "L0-baseline":
@@ -1507,7 +1524,7 @@ def _selftest_helper(helper: Path) -> List[str]:
 def check_event_log_contract(root: Path) -> None:
     """Check 9 — event-log contract: helper `schema` = reference table and
     vocabularies = the agentic-backlog skill's status and stage lists; every
-    `event: <type>` marker in the skill and in EE_REF names a known type; every type has a
+    `event: <type>` marker in the skill, in EE_REF and in every other OD_SCAN_FILES file names a known type; every type has a
     marker in the '## Emission points' section of EE_REF; inline logic self-tests and
     helper self-tests pass.
     Also: Sources/Reasons vocabularies, their disjointness from Statuses and their mention in that section.
@@ -1542,6 +1559,15 @@ def check_event_log_contract(root: Path) -> None:
         report(paths["reference"], 1, EVENT_PREFIX + f"{EVENT_REF} does not exist", root)
     if emission_text is None:
         report(paths["emission"], 1, EVENT_PREFIX + f"{EE_REF} does not exist", root)
+    other_texts: List[Tuple[str, Optional[str]]] = []
+    for rel in OD_SCAN_FILES:
+        if rel in (EVENT_SKILL, EE_REF):
+            continue
+        paths[rel] = root / rel
+        other_text = read(paths[rel])
+        if other_text is None:
+            report(paths[rel], 1, EVENT_PREFIX + f"{rel} does not exist", root)
+        other_texts.append((rel, other_text))
     helper_exists = paths["helper"].is_file()
     if not helper_exists:
         report(paths["helper"], 1, EVENT_PREFIX + f"{EVENT_HELPER} does not exist", root)
@@ -1558,7 +1584,8 @@ def check_event_log_contract(root: Path) -> None:
             self_tests.append(f"temporary directory unavailable: {error}")
         self_tests.extend(_selftest_helper(paths["helper"]))
 
-    for key, line, message in _event_log_compare(skill_text, ref_text, helper_schema, emission_text):
+    for key, line, message in _event_log_compare(skill_text, ref_text, helper_schema,
+                                                 emission_text, other_texts):
         report(paths[key], line, EVENT_PREFIX + message, root)
 
     try:
@@ -2401,7 +2428,7 @@ GO_HANDOFF_RETIRED: Tuple[str, ...] = (
     "last 50 lines of the captured log",
     "Give it the failure output or gate report",
 )
-GO_RETIRED_FILES: Tuple[str, ...] = (GO_SKILL, GO_GATE)   # GO_HANDOFF_RETIRED must occur in neither (J-6)
+# GO_RETIRED_FILES (the files GO_HANDOFF_RETIRED must not occur in) is derived from OD_SECTIONS; defined after it.
 
 # One helper self-test case:
 #   (id, helper args - "{log}" -> str(<tmp>/<log_name>), "{tmp}" -> str(<tmp>),
@@ -2637,7 +2664,7 @@ def check_gate_output_contract(root: Path) -> None:
     logs and summary block (sentences, capture line, anchors); the fix-pass handoff
     anchors are present (the one in GO_HANDOFF_IN_CORE in the agentic-backlog skill,
     the others in GO_GATE) and the retired handoff wording is absent from the skill
-    and the reference (GO_RETIRED_FILES); the helper
+    and every reference of its on-demand registry (GO_RETIRED_FILES = OD_SCAN_FILES); the helper
     exists and passes its self-tests; the pinned capture line works in bash.
 
     Validates:  root -> an existing directory (guaranteed by main())
@@ -2648,7 +2675,7 @@ def check_gate_output_contract(root: Path) -> None:
                 to `problems` only, never alters other checks; called last in main()
     """
     texts: Dict[str, Optional[str]] = {}
-    for rel in (GO_SKILL, GO_GATE):
+    for rel in dict.fromkeys((GO_SKILL, GO_GATE) + GO_RETIRED_FILES):
         try:
             texts[rel] = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -3233,7 +3260,7 @@ BA_PREFIX = "backlog-archive contract: "
 BA_LOOP_SKILL = "skills/agentic-backlog/SKILL.md"
 BA_SKILL = "skills/backlog-archive/SKILL.md"
 BA_NAME = "backlog-archive"   # must never appear in BA_NAME_FILES: the loop never runs the archive skill
-BA_NAME_FILES: Tuple[str, ...] = (BA_LOOP_SKILL, QG_REF)   # BA_NAME must occur in none of these (J-6)
+# BA_NAME_FILES (the files BA_NAME must not occur in) is derived from OD_SECTIONS; defined after it.
 BA_LOOP_PINS: Tuple[str, ...] = (
     "The loop never writes this file",
     "Never write the human-authored backlog file",
@@ -3261,8 +3288,8 @@ def _ba_read(root: Path, rel: str) -> Optional[str]:
 
 def check_backlog_archive_contract(root: Path) -> None:
     """Backlog-archive contract: the agentic-backlog skill still carries both
-    "never writes the backlog file" sentences; neither it nor the quality gate
-    reference (BA_NAME_FILES) names the archive skill; skills/backlog-archive/SKILL.md exists and carries its rule phrases.
+    "never writes the backlog file" sentences; neither it nor any reference of its
+    on-demand registry (BA_NAME_FILES = OD_SCAN_FILES) names the archive skill; skills/backlog-archive/SKILL.md exists and carries its rule phrases.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
@@ -3954,6 +3981,12 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
         when=("Before the tick's first item-level change that the event log records (the earliest is a Reconstruction at tick-start step 3)"),
     ),
 )
+# The core plus every distinct OD_SECTIONS reference: core first, then registry order
+# (map D-28, D-40). The negative pins and check 9's marker scan (a) read every file.
+OD_SCAN_FILES: Tuple[str, ...] = (OD_CORE,) + tuple(
+    dict.fromkeys(section.reference for section in OD_SECTIONS if section.reference != OD_CORE))
+BA_NAME_FILES: Tuple[str, ...] = OD_SCAN_FILES      # BA_NAME must occur in none of these
+GO_RETIRED_FILES: Tuple[str, ...] = OD_SCAN_FILES   # GO_HANDOFF_RETIRED must occur in none of these
 
 
 def _od_row(section: OnDemandSection) -> str:

@@ -1,0 +1,17 @@
+O-08 — earlier runners on the finished branch (2026-12-17)
+
+python3 -I -B mut_rest_fallbacks.py <repo> <scratch>
+rows: 93; ok: 93; failed: 0; pending: 0
+exit 0
+
+python3 -I -B mut_quality_gate.py <repo> <scratch>
+rows: 90; ok: 90; failed: 0
+exit 0
+
+python3 -I -B mut_inflight_reconciliation.py <repo> <scratch>
+rows: 15; ok: 15; failed: 0
+exit 0
+
+python3 -I -B mut_github_emission.py <repo> <scratch>
+rows: 32; ok: 32; failed: 0
+exit 0
