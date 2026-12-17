@@ -81,7 +81,7 @@ Phase 1 MUST be complete, with all three red observations recorded in `specs/loo
   - One public function per check. It calls `report(path, line, msg, root)` and is called from `main()`.
   - Check 12 is additive:
     - the constants and functions go after `check_plugin_version_contract` and before `main()`;
-    - docstring item `12.` goes right after item 11;
+    - docstring item `15.` goes right after item 14 (it was item `12.` when this plan was executed; renumbered by spec D-19 and D-20, recorded in spec D-25);
     - one call `check_loop_state_contract(root)` goes on the line right after `check_artifact_notes_contract(root)` (spec D-19, D-20).
   - No existing line changes, imports included (`json`, `Path`, `List`, `Optional`, `Tuple` and the module-level `FENCE`, `HEADING`, `report` already exist). `git diff --numstat -- scripts/lint_plugin.py` shows 0 deleted lines.
   - Every file is read from `root`, so temp-copy mutants work.
@@ -212,7 +212,7 @@ Items marked **[after 3.3]** can only pass once the deferred Steps 3.2 and 3.3 h
 
 - [ ] All steps completed and verified against their Done-when criteria
 - [ ] No compiler/interpreter errors: `python3 -I -B -c "import ast; ast.parse(open('scripts/lint_plugin.py').read(), feature_version=(3, 8))"` exits 0, and `bash -n evals/backlog-reconstructs-from-pr-block/fixture.sh` exits 0
-- [ ] All exported symbols have doc comments: `check_loop_state_contract` and its `_ls_*` helpers have docstrings with their Defensive contract; the module docstring lists item `12.`
+- [ ] All exported symbols have doc comments: `check_loop_state_contract` and its `_ls_*` helpers have docstrings with their Defensive contract; the module docstring lists item `15.` (item `12.` at delivery; spec D-20, D-25)
 - [ ] No internal types leaked through public API: the only new interfaces are the PR state block, the `/unblock` comment, the `agent:unblocked` file-source use, the two `pending_sync` ops, the workflow-status section 8, and the `loop-state contract:` lint messages of spec §3.3. No Result field changed
 - [ ] Code follows project conventions defined above
 - [ ] `python3 -I scripts/lint_plugin.py` exits 0 and prints `lint_plugin: 0 problem(s); plugin version 1.4.1`
