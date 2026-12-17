@@ -1,0 +1,11 @@
+O-09 AC-7 — scoped eval run on the finished branch (2026-12-17)
+
+Precondition: `git diff --exit-code e8d3a19 -- evals/` exited 0 (printed "evals-unchanged"); no case file changed.
+Command: claude plugin eval . --case gate-fix-pass-handoff --ablation none --runs 1 --trust-plugin --no-publish --scaffold
+
+| Case | Runs | Score | Graders | Cost per run (after O-09) | Baseline cost per run (O-02 J-9) |
+|------|------|-------|---------|---------------------------|----------------------------------|
+| gate-fix-pass-handoff | 1 | 1.00 | 4/4 (handoff-carries-summary, handoff-full-gate-log, no-deep-sentinel, no-near-tail-sentinel) | $0.42 | $0.37–0.41 ($0.40 after O-02) |
+
+Total: 1 run, 1 green, $0.42, at or below the D-23 limit of $0.45. The run finished within the case's unchanged max_turns (20): the runner reports no max_turns stop, and every grader passed.
+The run was made on the final skill and reference text; the later docs stage edited only CLAUDE.md and README.md, which the case does not read.

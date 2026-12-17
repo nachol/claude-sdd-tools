@@ -1,0 +1,32 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=78163, core=78163 bytes
+B2 ceiling below O-08 ceiling: ok — CORE_CEILING_BYTES=78163 is below the O-08 ceiling
+B3 ceiling at most 78300: ok — CORE_CEILING_BYTES=78163 is at most the O-09 target
+T1 FH trigger removed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T2 FH trigger moved after the End of tick heading: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T3 FH stub heading renamed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T4 IF trigger removed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T5 IF trigger moved after the Failure handling heading: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T6 IF stub heading renamed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T7 CF trigger removed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T8 CF trigger moved after the End of tick heading: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T9 CF stub heading renamed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T10 FH deleted: ok — exit 1; found expected message at references/backlog-failure-handling.md
+T11 FH README row deleted: ok — exit 1; found expected message at README.md
+T12 IF README row deleted: ok — exit 1; found expected message at README.md
+T13 CF README row deleted: ok — exit 1; found expected message at README.md
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+G1 Anchor 5 deleted from FH: ok — exit 1; found expected message at references/backlog-failure-handling.md
+G2 Anchor 5 moved from FH to the core (binding): ok — exit 1; found expected message at references/backlog-failure-handling.md
+G3 Anchor 5 link changed back in FH: ok — exit 1; found expected message at references/backlog-failure-handling.md
+K1 Anchor 10 deleted from FH: ok — exit 1; found expected message at references/backlog-failure-handling.md
+K2 Anchor 10 moved from FH to the core (binding): ok — exit 1; found expected message at references/backlog-failure-handling.md
+K3 Anchor 1 deleted from the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+N1 backlog-archive appended to FH: ok — exit 1; found expected message at references/backlog-failure-handling.md
+N2 GO_HANDOFF_RETIRED[0] appended to FH: ok — exit 1; found expected message at references/backlog-failure-handling.md
+E1 event: pr-pushed marker appended to FH: ok — exit 1; found expected message at references/backlog-failure-handling.md
+L1 FH in-file link broken: ok — exit 1; found expected message at references/backlog-failure-handling.md
+L2 FH link into the core broken: ok — exit 1; found expected message at references/backlog-failure-handling.md
+M1 FH deleted (gate-output): ok — exit 1; found expected message at references/backlog-failure-handling.md
+M2 FH deleted (cheap-gate): ok — exit 1; found expected message at references/backlog-failure-handling.md
+rows: 31; ok: 31; failed: 0
