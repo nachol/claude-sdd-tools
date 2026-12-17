@@ -1,0 +1,9 @@
+lint-diff: module docstring is not the baseline with entries 9 and 12 replaced by the section 5.1 text
+lint-diff: changed functions []; expected ['_event_log_compare', '_selftest_compare', 'check_backlog_archive_contract', 'check_event_log_contract', 'check_gate_output_contract']
+lint-diff: new top-level assignments []; expected ['EVENT_SELFTEST_OTHER', 'OD_SCAN_FILES']
+lint-diff: changed assignments []; expected ['BA_NAME_FILES', 'EVENT_SELFTEST_MUTANTS', 'GO_RETIRED_FILES']
+lint-diff: BA_NAME_FILES is not the Name OD_SCAN_FILES
+lint-diff: BA_NAME_FILES does not come after the OD_SECTIONS assignment
+lint-diff: GO_RETIRED_FILES is not the Name OD_SCAN_FILES
+lint-diff: GO_RETIRED_FILES does not come after the OD_SECTIONS assignment
+lint-diff: EVENT_SELFTEST_MUTANTS new keys []; expected ['La3-unknown-marker-other']

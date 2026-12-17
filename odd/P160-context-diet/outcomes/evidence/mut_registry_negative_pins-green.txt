@@ -1,0 +1,25 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling unchanged and equals core size: ok — CORE_CEILING_BYTES=83952, core=83952 bytes, expected 83952
+N1 backlog-archive appended to references/backlog-rest-fallbacks.md: ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+N2 backlog-archive appended to references/backlog-inflight-reconciliation.md: ok — exit 1; found expected message at references/backlog-inflight-reconciliation.md; reported once
+N3 backlog-archive appended to references/backlog-github-source.md: ok — exit 1; found expected message at references/backlog-github-source.md
+N4 backlog-archive appended to references/backlog-event-emission.md: ok — exit 1; found expected message at references/backlog-event-emission.md
+R1 GO_HANDOFF_RETIRED[0] appended to references/backlog-rest-fallbacks.md: ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+R2 GO_HANDOFF_RETIRED[1] appended to references/backlog-rest-fallbacks.md: ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+R3 GO_HANDOFF_RETIRED[2] appended to references/backlog-rest-fallbacks.md: ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+R4 GO_HANDOFF_RETIRED[0] appended to references/backlog-inflight-reconciliation.md: ok — exit 1; found expected message at references/backlog-inflight-reconciliation.md; reported once
+R5 GO_HANDOFF_RETIRED[0] appended to references/backlog-github-source.md: ok — exit 1; found expected message at references/backlog-github-source.md
+R6 GO_HANDOFF_RETIRED[0] appended to references/backlog-event-emission.md: ok — exit 1; found expected message at references/backlog-event-emission.md
+E1 event: pr-pushed marker appended to references/backlog-rest-fallbacks.md: ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+E2 event: pr-pushed marker appended to references/backlog-quality-gate.md: ok — exit 1; found expected message at references/backlog-quality-gate.md
+E3 event: pr-pushed marker appended to references/backlog-inflight-reconciliation.md: ok — exit 1; found expected message at references/backlog-inflight-reconciliation.md; reported once
+E4 event: pr-pushed marker appended to references/backlog-github-source.md: ok — exit 1; found expected message at references/backlog-github-source.md
+K1 known marker event: pr-push appended to RF (no false positive): ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+K2 pr-push marker line moved from EE to RF (binding): ok — exit 1; found expected message at references/backlog-event-emission.md
+D1 probe reference names backlog-archive: ok — exit 1; found expected message at references/backlog-zz-probe.md
+D2 probe reference holds GO_HANDOFF_RETIRED[1]: ok — exit 1; found expected message at references/backlog-zz-probe.md
+D3 probe reference holds event: bogus-type: ok — exit 1; found expected message at references/backlog-zz-probe.md
+M1 RF deleted (backlog-archive): ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+M2 RF deleted (gate-output): ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+M3 RF deleted (event-log): ok — exit 1; found expected message at references/backlog-rest-fallbacks.md
+rows: 24; ok: 24; failed: 0
