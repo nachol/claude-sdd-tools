@@ -258,7 +258,7 @@ Count = occurrences in baseline lines 501–670 / in the rest of the core.
 | 16 on-demand | Stub, trigger, file, README row | `OD_SECTIONS[1]` | — | core, Ref, README (new entry) |
 | 17 core-ceiling | Core size | `CORE_CEILING_BYTES` | — | core (lowered) |
 
-Checks 1–6, 8, 9, 11, 12, 15, pr-servicing, remote-mode, endpoint-keys and backlog-scan pin no text of the moved lines (count 0 inside, or generic substrings that occur in the rest of the core). They are not changed.
+Checks 1–6, 8, 9, 11, 15, pr-servicing, remote-mode, endpoint-keys and backlog-scan pin no text of the moved lines (count 0 inside, or generic substrings that occur in the rest of the core). Their code is not changed; the only hunk next to `check_endpoint_keys_contract` adds the gate-output constant `GO_GATE`. Check 12 (backlog-archive) is changed: its `BA_NAME` scan runs over `BA_NAME_FILES` (J-6, change request CR-5), and its `BA_LOOP_PINS` still read the core.
 
 ### Defensive contract
 
@@ -415,7 +415,7 @@ def _selftest_artifact_notes(qga: str, sweep: str, gate: str, skill: str, readme
 - `check_test_summary_contract`: after the `TS_KEY_FILES` loop, read `TS_GATE_FILE`. Then loop over `enumerate(TEST_SUMMARY_REASONS)` and `enumerate(TS_ANCHORS)` in the existing order, choosing the core or the gate text by the `*_IN_CORE` sets, and report at the chosen file.
 - `check_gate_output_contract`: read the core as now and `GO_GATE` alongside it. The span, sentences, capture line and `GO_FILE_ANCHORS` use the gate text and lines, reported at `GO_GATE`. The handoff anchors choose by `GO_HANDOFF_IN_CORE`. The retired loop runs over `GO_RETIRED_FILES`, each file's text and line numbers. Keep the message order: span block, file anchors, handoff anchors, retired.
 - `check_cheap_gate_contract`: add `CG_GATE` to the texts read with `_cg_read`. Step 5 (blocks) and step 6 (`CG_LINES`) use `lines[CG_GATE]` / `texts[CG_GATE]`, reported at `CG_GATE`. Step 7 chooses each anchor's text by `CG_ANCHORS_IN_CORE`.
-- `check_scoped_verification_contract`: only the `SV_BACKLOG` constant changes.
+- `check_scoped_verification_contract`: only the `SV_BACKLOG` constant changes in code; its docstring names the reference file (section 5.2).
 - `check_backlog_archive_contract`: the `BA_NAME` line scan runs over `BA_NAME_FILES`, each read with `_ba_read`. The core read for `BA_LOOP_PINS` is reused, not repeated.
 - `check_artifact_notes_contract`: read the five files in the J-7 order and pass `gate` through `_an_findings`, `_an_mutant_failures` and `_selftest_artifact_notes` as J-7 says.
 - Update the touched docstrings and the module docstring wording (section 5.2). No new assertion, no removed assertion.
@@ -516,6 +516,7 @@ Eval cost per run, before (card J-9) → after: `gate-step1-lint-segment` $0.29�
 - The module docstring entries name "its gate reference" or "the quality gate reference" in place of the card's literal phrase "the agentic-backlog skill or its gate reference". The intent is met.
 - Change request CR-3: card section 5.2 now states the shipped docstring wording per entry (each names the gate reference file), as map D-25 did for the trigger. Entry 16 keeps its text.
 - Change request CR-4: AC-6 records cost only; the eval CLI reports no per-run turn counts, so the `max_turns` bound is shown by every grader passing with no max-turns stop.
+- Change request CR-5: section 5.3's closing sentence no longer lists check 12 as unchanged (its `BA_NAME` scan reads `BA_NAME_FILES`, J-6), and Step 2 notes the scoped-verification docstring edit. Every card claim about unchanged lint code was reconciled with `git diff ca806e2...HEAD -- scripts/lint_plugin.py`.
 
 **Learnings:**
 (a) Map A-2 holds for the Quality gate: the four gate cases and `backlog-services-conflicted-pr` passed unchanged, `gate-step1-lint-segment` passed 3/3 within `max_turns: 12`, and costs did not rise.
