@@ -1,0 +1,91 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=95539, core=95539 bytes
+B2 ceiling below O-01 ceiling: ok — CORE_CEILING_BYTES=95539 < 117821
+T1 trigger removed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T2 trigger below commit message: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T3 stub heading renamed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T4 reference deleted: ok — exit 1; found expected message at references/backlog-quality-gate.md
+T5 README row deleted: ok — exit 1; found expected message at README.md
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+G1 capture line deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G2 capture line moved to the core: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G3 section start deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G4 section end deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-1 gate-output sentence 1/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-2 gate-output sentence 2/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-3 gate-output sentence 3/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-4 gate-output sentence 4/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-5 gate-output sentence 5/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-6 gate-output sentence 6/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-7 gate-output sentence 7/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-8 gate-output sentence 8/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-9 gate-output sentence 9/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-10 gate-output sentence 10/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-11 gate-output sentence 11/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-12 gate-output sentence 12/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-13 gate-output sentence 13/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-14 gate-output sentence 14/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G5-15 gate-output sentence 15/15 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G6 file anchor deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G7-1 handoff anchor 1 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G7-2 handoff anchor 2 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G7-3 handoff anchor 3 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G7-4 handoff anchor 4 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G7-5 handoff anchor 5 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G8 handoff anchor 6 deleted from the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+G9-1 retired handoff wording 1 appended to Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G9-2 retired handoff wording 2 appended to Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G9-3 retired handoff wording 3 appended to Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+G9-core retired handoff wording 1 appended to the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+S1-1 test-summary fixed string 1 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S1-2 test-summary fixed string 2 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S1-3 test-summary fixed string 3 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S1-4 test-summary fixed string 4 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S1-5 test-summary fixed string 5 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S1-6 test-summary fixed string 6 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S2-1 test-summary anchor 3 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S2-2 test-summary anchor 4 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S2-3 test-summary anchor 5 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S2-4 test-summary anchor 6 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+S3 test-summary anchor 4 moved to the core: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K1 reuse block first line deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K2 pre-flight block first line deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K3 reuse block else changed: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K4 pre-flight block moved to the core: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K5-1 cheap-gate fixed line 1/7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K5-2 cheap-gate fixed line 2/7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K5-3 cheap-gate fixed line 3/7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K5-4 cheap-gate fixed line 4/7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K5-5 cheap-gate fixed line 5/7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K5-6 cheap-gate fixed line 6/7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K5-7 cheap-gate fixed line 7/7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-1 cheap-gate anchor 2 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-2 cheap-gate anchor 3 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-3 cheap-gate anchor 4 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-4 cheap-gate anchor 5 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-5 cheap-gate anchor 6 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-6 cheap-gate anchor 7 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-7 cheap-gate anchor 8 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-8 cheap-gate anchor 9 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+K6-9 cheap-gate anchor 10 deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+V1 scoped-verification pin 1 line deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+V2 scoped-verification pin 2 line deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+V3 scoped-verification pin 1 line moved to the core: ok — exit 1; found expected message at references/backlog-quality-gate.md
+I1 Execution default line deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+I2 Execution default line moved to the core: ok — exit 1; found expected message at references/backlog-quality-gate.md
+A1 step 3 pin deleted from Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+A2 step 3 pin moved after step 4: ok — exit 1; found expected message at references/backlog-quality-gate.md
+A3 step 3 pin moved to the core: ok — exit 1; found expected message at references/backlog-quality-gate.md
+A4 PR body pin deleted from the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+X1 archive skill named in Ref: ok — exit 1; found expected message at references/backlog-quality-gate.md
+X2 archive skill named in the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+L1 Ref link into the core broken: ok — exit 1; found expected message at references/backlog-quality-gate.md
+L2 Ref self link broken: ok — exit 1; found expected message at references/backlog-quality-gate.md
+M1 Ref missing, inline: ok — exit 1; found expected message at references/backlog-quality-gate.md:1
+M2 Ref missing, test-summary: ok — exit 1; found expected message at references/backlog-quality-gate.md:1
+M3 Ref missing, gate-output: ok — exit 1; found expected message at references/backlog-quality-gate.md:1
+M4 Ref missing, cheap-gate: ok — exit 1; found expected message at references/backlog-quality-gate.md:1
+M5 Ref missing, scoped-verification: ok — exit 1; found expected message at references/backlog-quality-gate.md:1
+M6 Ref missing, artifact-notes: ok — exit 1; found expected message at references/backlog-quality-gate.md:1
+M7 Ref missing, backlog-archive: ok — exit 1; found expected message at references/backlog-quality-gate.md:1
+rows: 90; ok: 90; failed: 0

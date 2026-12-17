@@ -1,0 +1,5 @@
+ref-body: FAILED — Ref 'references/backlog-quality-gate.md' does not exist
+ref-head: FAILED — Ref 'references/backlog-quality-gate.md' does not exist
+core-diff: FAILED — first difference at line 503: have '1. **Result block validation.** Parse the delivery Result block stored', want 'Before running any step of this gate, read `${CLAUDE_PLUGIN_ROOT}/refe'
+pins-kept: ok — 23 constants equal the baseline entry for entry
+verbatim: FAILED
