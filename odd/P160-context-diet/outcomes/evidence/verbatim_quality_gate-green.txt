@@ -1,0 +1,5 @@
+ref-body: ok — Ref body equals baseline 503-670 (160 lines, pointer line for 523-531)
+ref-head: ok — Ref head is the title, the bridge paragraph and their blank lines
+core-diff: ok — core equals the baseline with only the stub change (694 lines)
+pins-kept: ok — 23 constants equal the baseline entry for entry
+verbatim: ok

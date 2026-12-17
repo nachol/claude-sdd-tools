@@ -1,0 +1,89 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=117821, core=117821 bytes
+B2 ceiling below O-01 ceiling: PENDING — CORE_CEILING_BYTES=117821 is not below the O-01 ceiling 117821
+T1 trigger removed: PENDING — registry OD_SECTIONS has no entry '## Quality gate'
+T2 trigger below commit message: PENDING — registry OD_SECTIONS has no entry '## Quality gate'
+T3 stub heading renamed: PENDING — registry OD_SECTIONS has no entry '## Quality gate'
+T4 reference deleted: PENDING — registry OD_SECTIONS has no entry '## Quality gate'
+T5 README row deleted: PENDING — registry OD_SECTIONS has no entry '## Quality gate'
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+G1 capture line deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G2 capture line moved to the core: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G3 section start deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G4 section end deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-1 gate-output sentence 1/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-2 gate-output sentence 2/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-3 gate-output sentence 3/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-4 gate-output sentence 4/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-5 gate-output sentence 5/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-6 gate-output sentence 6/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-7 gate-output sentence 7/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-8 gate-output sentence 8/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-9 gate-output sentence 9/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-10 gate-output sentence 10/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-11 gate-output sentence 11/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-12 gate-output sentence 12/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-13 gate-output sentence 13/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-14 gate-output sentence 14/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G5-15 gate-output sentence 15/15 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G6 file anchor deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G7-1 handoff anchor 1 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G7-2 handoff anchor 2 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G7-3 handoff anchor 3 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G7-4 handoff anchor 4 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G7-5 handoff anchor 5 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G8 handoff anchor 6 deleted from the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+G9-1 retired handoff wording 1 appended to Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G9-2 retired handoff wording 2 appended to Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+G9-3 retired handoff wording 3 appended to Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S1-1 test-summary fixed string 1 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S1-2 test-summary fixed string 2 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S1-3 test-summary fixed string 3 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S1-4 test-summary fixed string 4 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S1-5 test-summary fixed string 5 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S1-6 test-summary fixed string 6 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S2-1 test-summary anchor 3 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S2-2 test-summary anchor 4 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S2-3 test-summary anchor 5 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S2-4 test-summary anchor 6 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+S3 test-summary anchor 4 moved to the core: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K1 reuse block first line deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K2 pre-flight block first line deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K3 reuse block else changed: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K4 pre-flight block moved to the core: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K5-1 cheap-gate fixed line 1/7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K5-2 cheap-gate fixed line 2/7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K5-3 cheap-gate fixed line 3/7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K5-4 cheap-gate fixed line 4/7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K5-5 cheap-gate fixed line 5/7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K5-6 cheap-gate fixed line 6/7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K5-7 cheap-gate fixed line 7/7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-1 cheap-gate anchor 2 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-2 cheap-gate anchor 3 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-3 cheap-gate anchor 4 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-4 cheap-gate anchor 5 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-5 cheap-gate anchor 6 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-6 cheap-gate anchor 7 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-7 cheap-gate anchor 8 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-8 cheap-gate anchor 9 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+K6-9 cheap-gate anchor 10 deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+V1 scoped-verification pin 1 line deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+V2 scoped-verification pin 2 line deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+V3 scoped-verification pin 1 line moved to the core: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+I1 Execution default line deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+I2 Execution default line moved to the core: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+A1 step 3 pin deleted from Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+A2 step 3 pin moved after step 4: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+A3 step 3 pin moved to the core: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+A4 PR body pin deleted from the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+X1 archive skill named in Ref: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+L1 Ref link into the core broken: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+L2 Ref self link broken: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+M1 Ref missing, inline: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+M2 Ref missing, test-summary: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+M3 Ref missing, gate-output: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+M4 Ref missing, cheap-gate: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+M5 Ref missing, scoped-verification: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+M6 Ref missing, artifact-notes: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+M7 Ref missing, backlog-archive: PENDING — reference file 'references/backlog-quality-gate.md' does not exist
+rows: 88; ok: 5; failed: 83

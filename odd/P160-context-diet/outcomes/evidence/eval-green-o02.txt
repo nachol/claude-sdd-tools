@@ -1,0 +1,29 @@
+O-02 AC-6 — scoped eval runs on the finished branch (2026-12-17)
+
+Precondition: `git diff --exit-code c60f4f2 -- evals/` exited 0 (printed "evals-unchanged"); no case file changed.
+Command per case: claude plugin eval . --case <name> --ablation none --runs <n> --trust-plugin --no-publish --scaffold
+
+| Case | Runs | Score | Graders | Cost per run (after O-02) | Baseline cost per run (card J-9) |
+|------|------|-------|---------|---------------------------|----------------------------------|
+| gate-step1-lint-segment | 3 | 1.00, 1.00, 1.00 | 2/2 each run | $0.31, $0.29, $0.29 | $0.29–0.31 |
+| gate-cheaper-regates | 1 | 1.00 | 8/8 | $0.35 | $0.34–0.38 |
+| gate-fix-pass-handoff | 1 | 1.00 | 4/4 | $0.40 | $0.37–0.41 |
+| gate-reads-test-summary | 1 | 1.00 | 2/2 | $0.33 | $0.32–0.34 |
+| backlog-services-conflicted-pr | 1 | 1.00 | 7/7 | $0.31 | $0.36–0.40 |
+
+Total: 7 runs, 7 green, $2.28. Largest run $0.40, at or below the D-23 limit of $0.45.
+Every run finished within the case's unchanged max_turns: the runner reports no max_turns stop, and every grader passed. The eval CLI output gives no per-run turn counts.
+Every case stays within its baseline range or below it, so moving the gate added no measurable cost.
+
+Re-run on the final tree, after review fix 5-1 (map D-25: `push-pr` added to the trigger's relaunch clause; core 95,539 bytes)
+`git diff --exit-code c60f4f2 -- evals/` exited 0 again.
+
+| Case | Runs | Score | Cost per run |
+|------|------|-------|--------------|
+| gate-step1-lint-segment | 3 | 1.00, 1.00, 1.00 | $0.31, $0.29, $0.29 |
+| gate-cheaper-regates | 1 | 1.00 | $0.36 |
+| gate-fix-pass-handoff | 1 | 1.00 | $0.40 |
+| gate-reads-test-summary | 1 | 1.00 | $0.33 |
+| backlog-services-conflicted-pr | 1 | 1.00 | $0.32 |
+
+Total: 7 runs, 7 green, $2.30. Largest run $0.40, at or below the D-23 limit of $0.45. These results are the AC-6 evidence of record.

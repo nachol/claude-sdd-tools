@@ -15,13 +15,14 @@ Checks, with the standard library only:
   6. Result-block contract: each agentic skill has a "## Rules" section with the
      bilingual-safe rule, and its Result block heading is unique in the repo.
   7. Inline-roles contract: the delivery skills, references/inline-roles.md and
-     the agentic-backlog loop carry the inline-execution contract (D-9).
+     the agentic-backlog loop (the skill, and its gate reference for the Execution default)
+     carry the inline-execution contract (D-9).
   8. Docs contract-sweep contract: the four delivery skills pass docs-agent the
      governing artifact, request the contract sweep and handle code-side rows (O-02).
   9. Event-log contract: the helper's schema, references/event-log.md and the
      agentic-backlog skill agree; event markers; helper self-tests.
   10. Test-summary contract: test_summary is documented in the skill, the template and
-      README; the skill carries the helper's fixed strings and the SC-4 anchors;
+      README; the skill or its gate reference carries the helper's fixed strings and the SC-4 anchors;
       helper self-tests.
   11. Plugin-version contract: both parsed Result blocks end with a Plugin version line equal
       to plugin.json; a plugin-version*.md eval grader encodes it; mismatch message; README.
@@ -29,12 +30,12 @@ Checks, with the standard library only:
       backlog file" pins and never names backlog-archive; skills/backlog-archive/SKILL.md
       exists and carries its five rule phrases.
   13. Cheap-gate contract: commands.preflight and commands.reuse_suite are documented in the skill,
-      the template and README; the skill carries both check blocks verbatim, the seven fixed report
-      lines and the rule anchors; both blocks are executed in temporary directories (the reuse
+      the template and README; the skill's gate reference carries both check blocks verbatim, the
+      seven fixed report lines and the rule anchors (two anchors stay in the skill); both blocks are executed in temporary directories (the reuse
       block on temporary git repositories).
   14. Scoped-verification contract: both agentic delivery skills carry the scoped-verification
       sentence and the scoped Tests line and never the full-suite wording; test-agent has the
-      Scoped verification mode; the gate and README carry who runs the full suite.
+      Scoped verification mode; the gate (its reference file) and README carry who runs the full suite.
   15. Loop-state contract: the agentic-backlog File and GitHub source sections name the PR
       state block marker and agent:unblocked; the skill carries the /unblock form, the trust
       rule, the loop-PR filter, five Remote-operations rows and the state block example keys;
@@ -49,7 +50,7 @@ Checks, with the standard library only:
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
   and the fix list; contract-sweep names the exception; gate step 3 of the
-  agentic-backlog skill copies notes under Needs human attention and the PR body
+  agentic-backlog skill (its gate reference) copies notes under Needs human attention and the PR body
   bullet names them; README states the rule; self-tested on every run.
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
@@ -268,6 +269,11 @@ AGENT_STOP_REASON = "agent tool unavailable — the loop cannot launch quality-g
 AGENT_STOP_REASON_SHORT = "agent tool unavailable"
 ABSENT_DEFAULT = "absent means delegated"                    # compared lower-case
 INLINE_PREFIX = "inline contract: "
+# Quality gate steps moved out of the core (card: odd/P160-context-diet/outcomes/O-02-quality-gate.md).
+QG_REF = "references/backlog-quality-gate.md"
+# Check 7 (inline-roles): ABSENT_DEFAULT is read from this file; AGENT_STOP_REASON and the
+# tick Result's Stop reason line stay on skills/agentic-backlog/SKILL.md.
+INLINE_ABSENT_FILE = QG_REF
 
 
 def normalize(text: str) -> str:
@@ -380,23 +386,30 @@ def _check_inline_reference(root: Path) -> None:
 
 def _check_backlog_inline(root: Path) -> None:
     """skills/agentic-backlog/SKILL.md carries the loop side: AGENT_STOP_REASON
-    somewhere in the file; ABSENT_DEFAULT (case-insensitive) somewhere in the
-    file; the tick Result's '- **Stop reason:**' line lists AGENT_STOP_REASON_SHORT.
+    somewhere in the file; the tick Result's '- **Stop reason:**' line lists
+    AGENT_STOP_REASON_SHORT. ABSENT_DEFAULT (case-insensitive) is read from
+    INLINE_ABSENT_FILE, the quality gate reference that holds the Execution field default.
 
     Validates:  none — internal
-    Fails with: never raises; a missing file is reported as a problem
+    Fails with: never raises; a missing file is reported as a problem (a missing
+                INLINE_ABSENT_FILE skips only the ABSENT_DEFAULT assertion)
     Invariants: only appends to `problems`
     """
     backlog = root / "skills" / "agentic-backlog" / "SKILL.md"
     if not backlog.exists():
         report(backlog, 1, INLINE_PREFIX + "file does not exist", root)
+    else:
+        text = backlog.read_text(encoding="utf-8")
+        flat = normalize(text)
+        if AGENT_STOP_REASON not in flat:
+            report(backlog, 1, INLINE_PREFIX + f"missing stop reason '{AGENT_STOP_REASON}'", root)
+    absent = root / INLINE_ABSENT_FILE
+    if not absent.exists():
+        report(absent, 1, INLINE_PREFIX + "file does not exist", root)
+    elif ABSENT_DEFAULT not in normalize(absent.read_text(encoding="utf-8")).lower():
+        report(absent, 1, INLINE_PREFIX + f"missing '{ABSENT_DEFAULT}' (default of the Execution field)", root)
+    if not backlog.exists():
         return
-    text = backlog.read_text(encoding="utf-8")
-    flat = normalize(text)
-    if AGENT_STOP_REASON not in flat:
-        report(backlog, 1, INLINE_PREFIX + f"missing stop reason '{AGENT_STOP_REASON}'", root)
-    if ABSENT_DEFAULT not in flat.lower():
-        report(backlog, 1, INLINE_PREFIX + f"missing '{ABSENT_DEFAULT}' (default of the Execution field)", root)
     stop_at, stop_line = 1, ""
     for n, line in enumerate(text.split("\n"), start=1):
         if normalize(line).startswith(STOP_REASON_PREFIX):
@@ -498,7 +511,8 @@ SV_ODD_PINS = ["Scoped verification mode", "skills/agentic-implement/SKILL.md"]
 SV_TEST_AGENT = "agents/test-agent.md"
 SV_TEST_AGENT_HEADING = "### Scoped verification mode:"
 SV_TEST_AGENT_PIN = "Never run the full test suite in this mode."
-SV_BACKLOG = "skills/agentic-backlog/SKILL.md"
+# Check 14 (scoped-verification): both SV_BACKLOG_PINS live in gate steps 1 and 2.
+SV_BACKLOG = QG_REF                      # was "skills/agentic-backlog/SKILL.md"
 SV_BACKLOG_PINS = [
     "This is the unit's only full-suite run",
     "the lint: segment of Tests: reports exit <n> with n ≠ 0",
@@ -588,7 +602,7 @@ def check_scoped_verification_contract(root: Path) -> None:
     SV_SENTENCE, the scoped Tests line in their Result block, SV_DEFERRED and never
     SV_RETIRED; agentic-implement has '## Scoped verification'; agentic-odd-deliver
     names the mode and the agentic-implement section; test-agent has the mode heading
-    and pin; the backlog gate carries both pins; README has 'Who runs what' with tokens.
+    and pin; the backlog gate (SV_BACKLOG, its reference file) carries both pins; README has 'Who runs what' with tokens.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; a missing file or each violation becomes one
@@ -1558,6 +1572,12 @@ TS_ANCHORS: Tuple[str, ...] = (
     "helper failure is `infra`",
     "summary FAIL is `code-test`",
 )
+# Gate steps live in the quality gate reference (QG_REF); the indices below stay on TS_SKILL
+# (the Project config row, the kept masking bullet, tick start validation); every other index
+# of TEST_SUMMARY_REASONS / TS_ANCHORS is read from TS_GATE_FILE.
+TS_GATE_FILE = QG_REF
+TS_REASONS_IN_CORE = frozenset({TS_R_OK, TS_R_CONFIG})   # "test summary: pattern ok", "config: invalid ..."
+TS_ANCHORS_IN_CORE = frozenset({0, 1})                    # 'agentic_test_summary.py" validate', "skips `commands.test_summary`"
 TS_VALUE_MAX = 40          # rule c: repr(captured)[:40] (plan assumption A-1)
 TS_P = r"(?P<passed>[0-9]+) passed, (?P<failed>[0-9]+) failed"
 TS_PS = TS_P + r"(?:, (?P<skipped>[0-9]+) skipped)?"
@@ -1757,9 +1777,11 @@ def _selftest_test_summary(helper: Path) -> List[str]:
 
 def check_test_summary_contract(root: Path) -> None:
     """Check 10 — test-summary contract: `test_summary` appears in the
-    agentic-backlog skill, the config template and README; the skill carries
-    every TEST_SUMMARY_REASONS template and every TS_ANCHORS anchor verbatim;
-    the helper exists and passes its self-tests.
+    agentic-backlog skill, the config template and README; every
+    TEST_SUMMARY_REASONS template and every TS_ANCHORS anchor is carried
+    verbatim by the file it is bound to (the skill for the indices in
+    TS_REASONS_IN_CORE / TS_ANCHORS_IN_CORE, the quality gate reference
+    TS_GATE_FILE for the others); the helper exists and passes its self-tests.
 
     Validates:  root → an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
@@ -1783,13 +1805,22 @@ def check_test_summary_contract(root: Path) -> None:
         if rel == TS_SKILL:
             skill_text = text
     skill_path = root / TS_SKILL
-    if skill_text is not None:
-        for template in TEST_SUMMARY_REASONS:
-            if template not in skill_text:
-                report(skill_path, 1, TS_PREFIX + f"missing fixed string '{template}'", root)
-        for anchor in TS_ANCHORS:
-            if anchor not in skill_text:
-                report(skill_path, 1, TS_PREFIX + f"missing anchor '{anchor}'", root)
+    gate_path = root / TS_GATE_FILE
+    try:
+        gate_text: Optional[str] = gate_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        gate_text = None
+        report(gate_path, 1, TS_PREFIX + "file does not exist", root)
+    for i, template in enumerate(TEST_SUMMARY_REASONS):
+        in_core = i in TS_REASONS_IN_CORE
+        text, path = (skill_text, skill_path) if in_core else (gate_text, gate_path)
+        if text is not None and template not in text:
+            report(path, 1, TS_PREFIX + f"missing fixed string '{template}'", root)
+    for i, anchor in enumerate(TS_ANCHORS):
+        in_core = i in TS_ANCHORS_IN_CORE
+        text, path = (skill_text, skill_path) if in_core else (gate_text, gate_path)
+        if text is not None and anchor not in text:
+            report(path, 1, TS_PREFIX + f"missing anchor '{anchor}'", root)
     helper = root / TS_HELPER
     if not helper.is_file():
         report(helper, 1, TS_PREFIX + f"{TS_HELPER} does not exist", root)
@@ -2287,6 +2318,8 @@ def check_endpoint_keys_contract(root: Path) -> None:
 GO_PREFIX = "gate-output contract: "
 GO_HELPER = "scripts/agentic_gate_summary.py"
 GO_SKILL = "skills/agentic-backlog/SKILL.md"
+# Gate-output: GO_SECTION span, GO_SENTENCES, GO_CAPTURE_LINE and GO_FILE_ANCHORS are read from GO_GATE.
+GO_GATE = QG_REF
 GO_SECTION = "**Gate logs and summary.**"                       # span start (line containing it)
 GO_SECTION_END = "**Test summary (`commands.test_summary` set).**"  # span end, exclusive; absent -> EOF
 GO_CAPTURE_LINE = 'bash -o pipefail -c "$CMD" > .agentic-backlog/gate/<item>-<name>.log 2>&1'
@@ -2310,7 +2343,7 @@ GO_SENTENCES: Tuple[str, ...] = (
     "0 only when step 2 passes",
     "or 1 when step 2 failed with no non-zero command",
 )
-# Required verbatim anywhere in GO_SKILL.
+# Required verbatim anywhere in GO_GATE.
 GO_FILE_ANCHORS: Tuple[str, ...] = (
     "as in **Gate logs and summary** in step 2.4",
 )
@@ -2318,7 +2351,8 @@ GO_CAPTURE_TIMEOUT_S = 30
 
 # Fix-pass handoff (card: odd/P150-gate-output/outcomes/O-02-fix-pass-handoff.md). Whole-file checks.
 GO_HANDOFF_LINE = "Full gate log: <path> (read it by line ranges)"
-# Required verbatim anywhere in GO_SKILL, in report order.
+# Required verbatim anywhere in GO_GATE, in report order, except the indices in
+# GO_HANDOFF_IN_CORE, which are required in GO_SKILL.
 GO_HANDOFF_ANCHORS: Tuple[str, ...] = (
     "**Fix-pass handoff.**",
     f"`{GO_HANDOFF_LINE}`",
@@ -2327,12 +2361,14 @@ GO_HANDOFF_ANCHORS: Tuple[str, ...] = (
     "the `check` line plus the fix-pass handoff of step 2",
     "the fix-pass handoff of [Quality gate](#quality-gate) step 2",
 )
-# Must not occur anywhere in GO_SKILL (R-5: replaced, not supplemented), in report order.
+GO_HANDOFF_IN_CORE = frozenset({5})      # "the fix-pass handoff of [Quality gate](#quality-gate) step 2" (Failure handling)
+# Must not occur anywhere in GO_RETIRED_FILES (R-5: replaced, not supplemented), in report order.
 GO_HANDOFF_RETIRED: Tuple[str, ...] = (
     "keep the failing output (trimmed)",
     "last 50 lines of the captured log",
     "Give it the failure output or gate report",
 )
+GO_RETIRED_FILES: Tuple[str, ...] = (GO_SKILL, GO_GATE)   # GO_HANDOFF_RETIRED must occur in neither (J-6)
 
 # One helper self-test case:
 #   (id, helper args - "{log}" -> str(<tmp>/<log_name>), "{tmp}" -> str(<tmp>),
@@ -2564,9 +2600,11 @@ def _selftest_capture_line() -> List[str]:
 
 
 def check_gate_output_contract(root: Path) -> None:
-    """Gate-output contract: the agentic-backlog skill carries the Gate logs and
-    summary block (sentences, capture line, anchors); the fix-pass handoff
-    anchors are present and the retired handoff wording is absent; the helper
+    """Gate-output contract: the quality gate reference (GO_GATE) carries the Gate
+    logs and summary block (sentences, capture line, anchors); the fix-pass handoff
+    anchors are present (the one in GO_HANDOFF_IN_CORE in the agentic-backlog skill,
+    the others in GO_GATE) and the retired handoff wording is absent from the skill
+    and the reference (GO_RETIRED_FILES); the helper
     exists and passes its self-tests; the pinned capture line works in bash.
 
     Validates:  root -> an existing directory (guaranteed by main())
@@ -2576,41 +2614,50 @@ def check_gate_output_contract(root: Path) -> None:
                 TemporaryDirectory instances, never imports the helper, appends
                 to `problems` only, never alters other checks; called last in main()
     """
-    skill_path = root / GO_SKILL
-    try:
-        text: Optional[str] = skill_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        text = None
-    if text is None:
-        report(skill_path, 1, GO_PREFIX + "file does not exist", root)
-    else:
-        lines = text.splitlines()
+    texts: Dict[str, Optional[str]] = {}
+    for rel in (GO_SKILL, GO_GATE):
+        try:
+            texts[rel] = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            texts[rel] = None
+            report(root / rel, 1, GO_PREFIX + "file does not exist", root)
+    gate_path = root / GO_GATE
+    gate_text = texts[GO_GATE]
+    if gate_text is not None:
+        lines = gate_text.splitlines()
         start = next((i for i, ln in enumerate(lines) if GO_SECTION in ln), None)
         if start is None:
-            report(skill_path, 1, GO_PREFIX + f"missing section '{GO_SECTION}'", root)
+            report(gate_path, 1, GO_PREFIX + f"missing section '{GO_SECTION}'", root)
         else:
             end = next((i for i in range(start + 1, len(lines)) if GO_SECTION_END in lines[i]),
                        None)
             if end is None:
-                report(skill_path, start + 1, GO_PREFIX + f"section not before '{GO_SECTION_END}'", root)
+                report(gate_path, start + 1, GO_PREFIX + f"section not before '{GO_SECTION_END}'", root)
                 end = len(lines)
             span = lines[start:end]
             span_text = "\n".join(span)
             for sentence in GO_SENTENCES:
                 if sentence not in span_text:
-                    report(skill_path, start + 1, GO_PREFIX + f"missing sentence '{sentence}'", root)
+                    report(gate_path, start + 1, GO_PREFIX + f"missing sentence '{sentence}'", root)
             if not any(ln.strip() == GO_CAPTURE_LINE for ln in span):
-                report(skill_path, start + 1, GO_PREFIX + f"missing capture line '{GO_CAPTURE_LINE}'", root)
+                report(gate_path, start + 1, GO_PREFIX + f"missing capture line '{GO_CAPTURE_LINE}'", root)
         for anchor in GO_FILE_ANCHORS:
-            if anchor not in text:
-                report(skill_path, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
-        for anchor in GO_HANDOFF_ANCHORS:
-            if anchor not in text:
-                report(skill_path, 1, GO_PREFIX + f"missing handoff anchor '{anchor}'", root)
+            if anchor not in gate_text:
+                report(gate_path, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
+    for i, anchor in enumerate(GO_HANDOFF_ANCHORS):
+        in_core = i in GO_HANDOFF_IN_CORE
+        rel = GO_SKILL if in_core else GO_GATE
+        text = texts[rel]
+        if text is not None and anchor not in text:
+            report(root / rel, 1, GO_PREFIX + f"missing handoff anchor '{anchor}'", root)
+    for rel in GO_RETIRED_FILES:
+        text = texts[rel]
+        if text is None:
+            continue
         for retired in GO_HANDOFF_RETIRED:
             line_no = next((i + 1 for i, ln in enumerate(text.splitlines()) if retired in ln), None)
             if line_no is not None:
-                report(skill_path, line_no, GO_PREFIX + f"retired handoff wording '{retired}'", root)
+                report(root / rel, line_no, GO_PREFIX + f"retired handoff wording '{retired}'", root)
     helper = root / GO_HELPER
     if not helper.is_file():
         report(helper, 1, GO_PREFIX + f"{GO_HELPER} does not exist", root)
@@ -2632,6 +2679,8 @@ CG_SKILL = "skills/agentic-backlog/SKILL.md"
 CG_TEMPLATE = "templates/agentic-backlog.yaml"
 CG_README = "README.md"
 CG_KEY_FILES: Tuple[str, ...] = (CG_SKILL, CG_TEMPLATE, CG_README)   # each must mention every CG_KEYS entry
+# Cheap-gate: CG_REUSE_BLOCK, CG_PREFLIGHT_BLOCK and CG_LINES are read from CG_GATE.
+CG_GATE = QG_REF
 CG_KEYS: Tuple[str, ...] = ("commands.preflight", "commands.reuse_suite")  # raw substrings
 # Whole lines of the template, trailing whitespace ignored, in report order.
 CG_TEMPLATE_LINES: Tuple[str, ...] = (
@@ -2682,7 +2731,8 @@ CG_LINES: Tuple[str, ...] = (
 )
 (CG_L_REUSE, CG_L_NOBASE, CG_L_NODIFF, CG_L_OUTSIDE,
  CG_L_PF_PASS, CG_L_PF_INFRA, CG_L_PF_NOTINFRA) = range(7)
-# Rule anchors (spec §3.2 (d)), required verbatim in CG_SKILL, in report order.
+# Rule anchors (spec §3.2 (d)), required verbatim in CG_GATE, in report order, except the
+# indices in CG_ANCHORS_IN_CORE, which are required in CG_SKILL.
 CG_ANCHORS: Tuple[str, ...] = (
     "Only the literal `true` turns it on",
     "40 lowercase hexadecimal characters",
@@ -2696,6 +2746,8 @@ CG_ANCHORS: Tuple[str, ...] = (
     "fixed strings, case-sensitive",
     "a pre-flight run that ended on an API error",
 )
+CG_ANCHORS_IN_CORE = frozenset({0, 10})  # "Only the literal `true` turns it on" (Project config row),
+                                         # "a pre-flight run that ended on an API error" (Infra failures)
 CG_SELFTEST_TIMEOUT_S = 60
 
 # --- Self-test data ---
@@ -3069,8 +3121,9 @@ def _selftest_preflight_block() -> List[str]:
 
 def check_cheap_gate_contract(root: Path) -> None:
     """Check 13 — cheap-gate contract: commands.preflight and commands.reuse_suite
-    are documented in the skill, the template and README; the skill carries both
-    check blocks verbatim, the seven fixed report lines and the rule anchors; both
+    are documented in the skill, the template and README; the quality gate reference
+    (CG_GATE) carries both check blocks verbatim and the seven fixed report lines,
+    and the rule anchors are carried by CG_GATE or, for CG_ANCHORS_IN_CORE, by the skill; both
     blocks are executed in temporary directories (the reuse block on temporary git
     repositories).
 
@@ -3085,6 +3138,9 @@ def check_cheap_gate_contract(root: Path) -> None:
     lines = {rel: text.splitlines() for rel, text in texts.items()}
     skill, skill_lines = texts[CG_SKILL], lines[CG_SKILL]
     skill_path = root / CG_SKILL
+    gate = _cg_read(root, CG_GATE)
+    gate_lines = gate.splitlines()
+    gate_path = root / CG_GATE
 
     # 1. Key mentions.
     for rel in CG_KEY_FILES:
@@ -3114,19 +3170,20 @@ def check_cheap_gate_contract(root: Path) -> None:
         report(root / CG_README, 1, CG_PREFIX + f"README missing line starting '{CG_STATE_ROW}'", root)
     # 5. Blocks.
     for name, block in (("reuse", CG_REUSE_BLOCK), ("preflight", CG_PREFLIGHT_BLOCK)):
-        start, offset = _cg_block_at(skill_lines, block)
+        start, offset = _cg_block_at(gate_lines, block)
         if start is None:
-            report(skill_path, 1, CG_PREFIX + f"missing block '{name}'", root)
+            report(gate_path, 1, CG_PREFIX + f"missing block '{name}'", root)
         elif offset is not None:
-            report(skill_path, start + offset,
+            report(gate_path, start + offset,
                    CG_PREFIX + f"block '{name}' differs at line {start + offset}", root)
     # 6. Fixed strings, then 7. anchors.
     for fixed in CG_LINES:
-        if fixed not in skill:
-            report(skill_path, 1, CG_PREFIX + f"missing fixed string '{fixed}'", root)
-    for anchor in CG_ANCHORS:
-        if anchor not in skill:
-            report(skill_path, 1, CG_PREFIX + f"missing anchor '{anchor}'", root)
+        if fixed not in gate:
+            report(gate_path, 1, CG_PREFIX + f"missing fixed string '{fixed}'", root)
+    for i, anchor in enumerate(CG_ANCHORS):
+        text, path = (skill, skill_path) if i in CG_ANCHORS_IN_CORE else (gate, gate_path)
+        if anchor not in text:
+            report(path, 1, CG_PREFIX + f"missing anchor '{anchor}'", root)
     # 8. Self-tests: each failed row is one problem on this file.
     lint_path = root / CG_LINT
     missing = [tool for tool in ("bash", "git") if shutil.which(tool) is None]
@@ -3142,7 +3199,8 @@ def check_cheap_gate_contract(root: Path) -> None:
 BA_PREFIX = "backlog-archive contract: "
 BA_LOOP_SKILL = "skills/agentic-backlog/SKILL.md"
 BA_SKILL = "skills/backlog-archive/SKILL.md"
-BA_NAME = "backlog-archive"   # must never appear in BA_LOOP_SKILL: the loop never runs the archive skill
+BA_NAME = "backlog-archive"   # must never appear in BA_NAME_FILES: the loop never runs the archive skill
+BA_NAME_FILES: Tuple[str, ...] = (BA_LOOP_SKILL, QG_REF)   # BA_NAME must occur in none of these (J-6)
 BA_LOOP_PINS: Tuple[str, ...] = (
     "The loop never writes this file",
     "Never write the human-authored backlog file",
@@ -3170,13 +3228,13 @@ def _ba_read(root: Path, rel: str) -> Optional[str]:
 
 def check_backlog_archive_contract(root: Path) -> None:
     """Backlog-archive contract: the agentic-backlog skill still carries both
-    "never writes the backlog file" sentences and never names the archive
-    skill; skills/backlog-archive/SKILL.md exists and carries its rule phrases.
+    "never writes the backlog file" sentences; neither it nor the quality gate
+    reference (BA_NAME_FILES) names the archive skill; skills/backlog-archive/SKILL.md exists and carries its rule phrases.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
                 prefixed BA_PREFIX
-    Invariants: reads BA_LOOP_SKILL and BA_SKILL only; appends to `problems`
+    Invariants: reads BA_LOOP_SKILL, the other BA_NAME_FILES and BA_SKILL only; appends to `problems`
                 only; never alters other checks; called last in main()
     """
     loop = _ba_read(root, BA_LOOP_SKILL)
@@ -3185,9 +3243,13 @@ def check_backlog_archive_contract(root: Path) -> None:
         for pin in BA_LOOP_PINS:
             if pin not in loop:
                 report(loop_path, 1, BA_PREFIX + f"missing pinned text '{pin}'", root)
-        for number, line in enumerate(loop.splitlines(), start=1):
+    for rel in BA_NAME_FILES:
+        name_text = loop if rel == BA_LOOP_SKILL else _ba_read(root, rel)
+        if name_text is None:
+            continue
+        for number, line in enumerate(name_text.splitlines(), start=1):
             if BA_NAME in line:
-                report(loop_path, number,
+                report(root / rel, number,
                        BA_PREFIX + f"names '{BA_NAME}' (the loop never runs the archive skill)", root)
     skill = _ba_read(root, BA_SKILL)
     if skill is not None:
@@ -3207,6 +3269,7 @@ AN_PREFIX = "artifact-notes contract: "
 AN_QGA = "agents/quality-gate-agent.md"
 AN_SWEEP = "references/contract-sweep.md"
 AN_SKILL = "skills/agentic-backlog/SKILL.md"
+AN_GATE = QG_REF       # gate step 3 lives here; the Push and PR body bullet stays in AN_SKILL
 AN_README = "README.md"
 
 AN_HEADING = "## Artifact notes"                     # exact stripped line, outside fences
@@ -3229,10 +3292,12 @@ AN_PR_LINE = "**Needs human attention:**"            # the Push and PR body bull
 AN_PR_PIN = "the artifact notes of gate step 3"      # P-B2
 AN_README_PIN = "An artifact note is not a FAIL."    # P-R1
 
-# Finding label -> repo-relative file the finding is reported against.
+# Finding label -> repo-relative file the finding is reported against. The first key that
+# prefixes a message wins, so the longer "agentic-backlog step 3" comes before "agentic-backlog".
 AN_LABELS: Dict[str, str] = {
     "quality-gate-agent": AN_QGA,
     "contract-sweep": AN_SWEEP,
+    "agentic-backlog step 3": AN_GATE,
     "agentic-backlog": AN_SKILL,
     "README": AN_README,
 }
@@ -3289,8 +3354,10 @@ def _an_result_order_ok(qga: str) -> bool:
     return positions[0] < positions[1] < positions[2]
 
 
-def _an_findings(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
+def _an_findings(qga: str, sweep: str, gate: str, skill: str, readme: str) -> List[str]:
     """Pure: returns one message per violated pin (spec §3.6); [] when all hold.
+    The step-3 span (AN_STEP3_START ... AN_STEP4_START, must contain AN_STEP3_PIN) is
+    searched in `gate`; the PR body pin (a line with AN_PR_LINE and AN_PR_PIN) in `skill`.
 
     Messages carry no AN_PREFIX and start with a key of AN_LABELS:
       "quality-gate-agent missing '## Artifact notes'"
@@ -3316,7 +3383,7 @@ def _an_findings(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
         found.append("quality-gate-agent Result item order")
     if AN_SWEEP_PIN not in sweep:
         found.append(f"contract-sweep missing '{AN_SWEEP_PIN}'")
-    lines = skill.split("\n")
+    lines = gate.split("\n")
     start = next((i for i, line in enumerate(lines) if line.startswith(AN_STEP3_START)), None)
     end = None
     if start is not None:
@@ -3324,7 +3391,7 @@ def _an_findings(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
                     if lines[i].startswith(AN_STEP4_START)), None)
     if start is None or end is None or AN_STEP3_PIN not in "\n".join(lines[start:end]):
         found.append(f"agentic-backlog step 3 missing '{AN_STEP3_PIN}'")
-    if not any(AN_PR_LINE in line and AN_PR_PIN in line for line in lines):
+    if not any(AN_PR_LINE in line and AN_PR_PIN in line for line in skill.split("\n")):
         found.append(f"agentic-backlog PR body missing '{AN_PR_PIN}'")
     if AN_README_PIN not in readme:
         found.append(f"README missing '{AN_README_PIN}'")
@@ -3351,11 +3418,12 @@ def _an_order_mutant(qga: str) -> str:
     return "\n".join(lines)
 
 
-def _an_mutant_failures(qga: str, sweep: str, skill: str, readme: str,
-                        findings: Callable[[str, str, str, str], List[str]]) -> List[str]:
+def _an_mutant_failures(qga: str, sweep: str, gate: str, skill: str, readme: str,
+                        findings: Callable[[str, str, str, str, str], List[str]]) -> List[str]:
     """Run every mutant case of the table below through `findings` and return
     "<label>" for each case whose expected message is absent from the result
-    (or whose call raised; then "<label> (<ExceptionName>)").
+    (or whose call raised; then "<label> (<ExceptionName>)"). P-B1 removed and
+    P-B1 moved mutate `gate`; P-B2 removed and P-B2 moved mutate `skill`.
 
     Validates:  none — internal, called by _selftest_artifact_notes only
     Fails with: never raises; an exception inside a case is caught and
@@ -3363,30 +3431,30 @@ def _an_mutant_failures(qga: str, sweep: str, skill: str, readme: str,
     Invariants: pure apart from calling `findings`; same case order on every
                 run; does not include the read case or the baseline
     """
-    cases: List[Tuple[str, Callable[[], Tuple[Tuple[str, str, str, str], str]]]] = [
-        ("heading", lambda: ((qga.replace(AN_HEADING, ""), sweep, skill, readme),
+    cases: List[Tuple[str, Callable[[], Tuple[Tuple[str, str, str, str, str], str]]]] = [
+        ("heading", lambda: ((qga.replace(AN_HEADING, ""), sweep, gate, skill, readme),
                              f"quality-gate-agent missing '{AN_HEADING}'")),
     ]
     for number, pin in enumerate(AN_QGA_PINS, start=1):
         cases.append((f"P-Q{number}", lambda pin=pin: (
-            (qga.replace(pin, ""), sweep, skill, readme),
+            (qga.replace(pin, ""), sweep, gate, skill, readme),
             f"quality-gate-agent missing '{pin}'")))
     step3 = f"agentic-backlog step 3 missing '{AN_STEP3_PIN}'"
     pr_body = f"agentic-backlog PR body missing '{AN_PR_PIN}'"
     cases += [
-        ("order", lambda: ((_an_order_mutant(qga), sweep, skill, readme),
+        ("order", lambda: ((_an_order_mutant(qga), sweep, gate, skill, readme),
                            "quality-gate-agent Result item order")),
-        ("P-S1", lambda: ((qga, sweep.replace(AN_SWEEP_PIN, ""), skill, readme),
+        ("P-S1", lambda: ((qga, sweep.replace(AN_SWEEP_PIN, ""), gate, skill, readme),
                           f"contract-sweep missing '{AN_SWEEP_PIN}'")),
-        ("P-B1 removed", lambda: ((qga, sweep, skill.replace(AN_STEP3_PIN, ""), readme), step3)),
+        ("P-B1 removed", lambda: ((qga, sweep, gate.replace(AN_STEP3_PIN, ""), skill, readme), step3)),
         ("P-B1 moved", lambda: ((qga, sweep,
-                                 skill.replace(AN_STEP3_PIN, "") + "\n" + AN_STEP3_PIN + "\n",
-                                 readme), step3)),
-        ("P-B2 removed", lambda: ((qga, sweep, skill.replace(AN_PR_PIN, ""), readme), pr_body)),
-        ("P-B2 moved", lambda: ((qga, sweep,
+                                 gate.replace(AN_STEP3_PIN, "") + "\n" + AN_STEP3_PIN + "\n",
+                                 skill, readme), step3)),
+        ("P-B2 removed", lambda: ((qga, sweep, gate, skill.replace(AN_PR_PIN, ""), readme), pr_body)),
+        ("P-B2 moved", lambda: ((qga, sweep, gate,
                                  skill.replace(AN_PR_PIN, "") + "\n" + AN_PR_PIN + "\n",
                                  readme), pr_body)),
-        ("P-R1", lambda: ((qga, sweep, skill, readme.replace(AN_README_PIN, "")),
+        ("P-R1", lambda: ((qga, sweep, gate, skill, readme.replace(AN_README_PIN, "")),
                           f"README missing '{AN_README_PIN}'")),
     ]
     failed: List[str] = []
@@ -3400,7 +3468,7 @@ def _an_mutant_failures(qga: str, sweep: str, skill: str, readme: str,
     return failed
 
 
-def _selftest_artifact_notes(qga: str, sweep: str, skill: str, readme: str) -> List[str]:
+def _selftest_artifact_notes(qga: str, sweep: str, gate: str, skill: str, readme: str) -> List[str]:
     """For each pin, removes it from the corresponding real text and asserts
     _an_findings reports at least one finding; also asserts the unmodified
     texts give []. Returns one message per self-test failure.
@@ -3424,11 +3492,11 @@ def _selftest_artifact_notes(qga: str, sweep: str, skill: str, readme: str) -> L
     """
     failures: List[str] = []
     try:
-        if _an_findings(qga, sweep, skill, readme):
+        if _an_findings(qga, sweep, gate, skill, readme):
             failures.append("self-test: baseline not clean")
     except Exception:  # a broken case must fail the self-test, not the lint
         failures.append("self-test: baseline not clean")
-    for label in _an_mutant_failures(qga, sweep, skill, readme, _an_findings):
+    for label in _an_mutant_failures(qga, sweep, gate, skill, readme, _an_findings):
         name, _, detail = label.partition(" (")
         failures.append(f"self-test: {name} not detected" + (f" ({detail}" if detail else ""))
     try:
@@ -3444,7 +3512,7 @@ def _selftest_artifact_notes(qga: str, sweep: str, skill: str, readme: str) -> L
         return []
 
     try:
-        stubbed = _an_mutant_failures(qga, sweep, skill, readme, stub)
+        stubbed = _an_mutant_failures(qga, sweep, gate, skill, readme, stub)
         if not calls or len(stubbed) != len(calls):
             failures.append("self-test: meta not detected")
     except Exception:  # a broken case must fail the self-test, not the lint
@@ -3453,7 +3521,7 @@ def _selftest_artifact_notes(qga: str, sweep: str, skill: str, readme: str) -> L
 
 
 def check_artifact_notes_contract(root: Path) -> None:
-    """Reads the four files, reports every _an_findings message and every
+    """Reads the five files, reports every _an_findings message and every
     self-test failure with AN_PREFIX; never alters other checks.
 
     Validates:  root -> an existing directory (guaranteed by main())
@@ -3461,20 +3529,20 @@ def check_artifact_notes_contract(root: Path) -> None:
                 prefixed AN_PREFIX: "cannot read <path>" at that path, line 1;
                 an _an_findings message at the AN_LABELS file of its label,
                 line 1; a self-test failure at scripts/lint_plugin.py, line 1
-    Invariants: reads AN_QGA, AN_SWEEP, AN_SKILL and AN_README only; appends
+    Invariants: reads AN_QGA, AN_SWEEP, AN_GATE, AN_SKILL and AN_README only, in that order; appends
                 to `problems` only; never alters other checks; called from
                 main() after the existing checks
     """
     texts: List[str] = []
-    for rel in (AN_QGA, AN_SWEEP, AN_SKILL, AN_README):
+    for rel in (AN_QGA, AN_SWEEP, AN_GATE, AN_SKILL, AN_README):
         text, error = _an_read(root, rel)
         texts.append(text)
         if error is not None:
             report(root / rel, 1, AN_PREFIX + error, root)
-    for message in _an_findings(texts[0], texts[1], texts[2], texts[3]):
+    for message in _an_findings(texts[0], texts[1], texts[2], texts[3], texts[4]):
         label = next(key for key in AN_LABELS if message.startswith(key))
         report(root / AN_LABELS[label], 1, AN_PREFIX + message, root)
-    for message in _selftest_artifact_notes(texts[0], texts[1], texts[2], texts[3]):
+    for message in _selftest_artifact_notes(texts[0], texts[1], texts[2], texts[3], texts[4]):
         report(root / "scripts" / "lint_plugin.py", 1, AN_PREFIX + message, root)
 
 
@@ -3795,6 +3863,24 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
               "other than `auto` or sets `remote.mark_ready` or `remote.mark_draft`; before retrying, "
               "classifying or reporting a failed Primary command"),
     ),
+    OnDemandSection(
+        heading="## Quality gate",
+        reference=QG_REF,
+        trigger=("Before running any step of this gate, read "
+                 "`${CLAUDE_PLUGIN_ROOT}/references/backlog-quality-gate.md`: on a committed delivery stage (Steps "
+                 "1b, 2 and 3), on every re-gate (after a fix pass under [Failure handling](#failure-handling), a "
+                 "merge-in of the default branch or a red CI in Step 1), when a `gate-build`, `gate-qga` or `push-pr` stage is "
+                 "relaunched, before handing a gate failure to a fix pass, and at tick start step 3 when the project "
+                 "config on `origin/<default>` leaves `commands.build`, `commands.lint` or `commands.test` unset, "
+                 "because it holds the detection of those commands and the gate's steps in order: step 1, Result "
+                 "block validation; step 2, the up-to-date, fresh build, lint and full test suite (verifier "
+                 "integrity, `pre_gate`, gate logs and summary, test summary, suite reuse, pre-flight and the "
+                 "fix-pass handoff); step 3, `quality-gate-agent`; step 4, PR CI."),
+        when=("Before running any gate step (a committed delivery stage, a re-gate after a fix pass, a merge-in or "
+             "a red CI, a relaunched `gate-build`, `gate-qga` or `push-pr` stage); before handing a gate failure to a fix "
+             "pass; at tick start when `commands.build`, `commands.lint` or `commands.test` is unset (command "
+             "detection)"),
+    ),
 )
 
 
@@ -4002,7 +4088,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 117821
+CORE_CEILING_BYTES = 95539
 
 
 def _core_size(path: Path) -> Optional[int]:
