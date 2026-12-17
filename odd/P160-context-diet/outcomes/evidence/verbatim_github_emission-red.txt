@@ -1,0 +1,8 @@
+gs-ref: FAILED — 'references/backlog-github-source.md' does not exist
+ee-ref: FAILED — 'references/backlog-event-emission.md' does not exist
+core-diff: FAILED — first difference at line 139: have '- Items are open issues with the given label (default `agent-ready`), ', want 'When `--source` is `github:<label>`, read `${CLAUDE_PLUGIN_ROOT}/refer'
+lint-diff: FAILED — module docstring is not the baseline with entries 9 and 15 replaced; changed top-level functions or classes are [], expected ['_event_log_compare', '_selftest_compare', 'check_event_log_contract', 'check_loop_state_contract']; new assignments are [], expected ['EE_REF', 'EVENT_EMISSION_SECTION', 'EVENT_SELFTEST_EMISSION', 'GH_REF']; changed assignments are [], expected ['CORE_CEILING_BYTES', 'EVENT_SELFTEST_MUTANTS', 'EVENT_SELFTEST_SKILL', 'LS_GITHUB_HEADING', 'OD_SECTIONS']; LS_GITHUB_HEADING is not the card value; EVENT_SELFTEST_SKILL is not the card value; OD_SECTIONS has 4 entries, expected 6; EVENT_SELFTEST_MUTANTS keys: new [], dropped []; CORE_CEILING_BYTES 93136 is not lower than the baseline 93136; no EE_REF; no GH_REF
+new-text: ok — no trigger or bridge text can satisfy a binding row
+negatives: FAILED — missing: ['references/backlog-github-source.md', 'references/backlog-event-emission.md']
+evals-scope: ok — no file under evals/ changed or untracked
+verbatim: FAILED

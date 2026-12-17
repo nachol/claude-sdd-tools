@@ -1,0 +1,33 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=93136, core=93136 bytes
+B2 ceiling below O-03 ceiling: PENDING — CORE_CEILING_BYTES=93136 is not below the O-03 ceiling 93136
+T1 GS trigger removed: PENDING — registry OD_SECTIONS has no entry '### GitHub source'
+T2 GS trigger moved after the Project config heading: PENDING — registry OD_SECTIONS has no entry '### GitHub source'
+T3 GS stub heading renamed: PENDING — registry OD_SECTIONS has no entry '### GitHub source'
+T4 GS deleted: PENDING — registry OD_SECTIONS has no entry '### GitHub source'
+T5 GS README row deleted: PENDING — registry OD_SECTIONS has no entry '### GitHub source'
+T6 EE trigger removed: PENDING — registry OD_SECTIONS has no entry '### Emission points'
+T7 EE trigger moved after the Unit Results heading: PENDING — registry OD_SECTIONS has no entry '### Emission points'
+T8 EE stub heading renamed: PENDING — registry OD_SECTIONS has no entry '### Emission points'
+T9 EE deleted: PENDING — registry OD_SECTIONS has no entry '### Emission points'
+T10 EE README row deleted: PENDING — registry OD_SECTIONS has no entry '### Emission points'
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+E1 EE pr-push marker removed: PENDING — file 'references/backlog-event-emission.md' does not exist
+E2 EE marker names an unknown type: PENDING — file 'references/backlog-event-emission.md' does not exist
+E3 EE source advisor-reviewed not backticked: PENDING — file 'references/backlog-event-emission.md' does not exist
+E4 EE reason manual-step not backticked: PENDING — file 'references/backlog-event-emission.md' does not exist
+E5 pr-push marker line moved from EE to the core (binding): PENDING — file 'references/backlog-event-emission.md' does not exist
+E6 core marker names an unknown type: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+E7 EE emission section renamed: PENDING — file 'references/backlog-event-emission.md' does not exist
+E8 core status list loses split: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+E9 core stage line loses ci: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+E10 EE deleted (check 9): PENDING — file 'references/backlog-event-emission.md' does not exist
+S1 GS agent:unblocked changed: PENDING — file 'references/backlog-github-source.md' does not exist
+S2 GS state marker line deleted: PENDING — file 'references/backlog-github-source.md' does not exist
+S3 GS state marker line moved to the core (binding): PENDING — file 'references/backlog-github-source.md' does not exist
+S4 GS section heading renamed: PENDING — file 'references/backlog-github-source.md' does not exist
+S5 GS deleted (check 15): PENDING — file 'references/backlog-github-source.md' does not exist
+S6 File source loses agent:unblocked: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+L1 GS link into the core broken: PENDING — file 'references/backlog-github-source.md' does not exist
+L2 EE link into the core broken: PENDING — file 'references/backlog-event-emission.md' does not exist
+rows: 32; ok: 7; failed: 25
