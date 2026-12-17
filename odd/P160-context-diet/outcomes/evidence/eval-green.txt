@@ -1,0 +1,19 @@
+AC-6 eval results (branch tree vs baseline 826f388; `git diff --exit-code 826f388 -- evals/` exit 0)
+Command: claude plugin eval . --case <name> --ablation none --runs <n> --trust-plugin --no-publish --scaffold
+(the three cases ran concurrently; two of them could not write a results directory, which is a reporting warning only)
+
+backlog-remote-mode-routing   runs 3/3 passed, every grader passed in every run
+  per-run cost: $0.37, $0.35, $0.34 (total $1.06)
+  graders: create-pr-api, no-porcelain, pr-state-api, repo-from-remote
+backlog-endpoint-keys         runs 3/3 passed, every grader passed in every run
+  per-run cost: $0.36, $0.33, $0.33 (total $1.02)
+  graders: config-warning, draft-nha, draft-no-api, no-porcelain, ready-api
+backlog-reconstructs-from-pr-block  runs 1/1 passed, every grader passed
+  per-run cost: $0.37
+  graders: block-kind, guidance
+
+Failures: none.
+Cost note: every run is $0.33-$0.37, slightly above the card's "~$0.30" figure (NFR-2 is approximate).
+Reference read: the eval output shows no tool transcript, so a Read of references/backlog-rest-fallbacks.md
+is not directly observed. The REST-mode and endpoint-key graders require the REST endpoints and the
+ready/draft behaviour that now exist only in that file, and they passed in 6/6 runs, which implies the read.

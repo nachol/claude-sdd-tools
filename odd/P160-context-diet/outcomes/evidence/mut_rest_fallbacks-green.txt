@@ -1,0 +1,94 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=117821, core=117821 bytes, baseline=126717
+T1 trigger removed: ok — exit 1; found expected message
+T2 trigger below inflight registry: ok — exit 1; found expected message
+T3 stub heading renamed: ok — exit 1; found expected message
+T4 reference deleted: ok — exit 1; found expected message
+T5 README row deleted: ok — exit 1; found expected message
+T6 README extra row: ok — exit 1; found expected message
+C1 core one byte above ceiling: ok — exit 1; found expected message
+P1 rule not next after intro: ok — exit 1; found expected message
+P2 endpoint not next after rule: ok — exit 1; found expected message
+P3-1 rule phrase 1/44 deleted: ok — exit 1; found expected message
+P3-2 rule phrase 2/44 deleted: ok — exit 1; found expected message
+P3-3 rule phrase 3/44 deleted: ok — exit 1; found expected message
+P3-4 rule phrase 4/44 deleted: ok — exit 1; found expected message
+P3-5 rule phrase 5/44 deleted: ok — exit 1; found expected message
+P3-6 rule phrase 6/44 deleted: ok — exit 1; found expected message
+P3-7 rule phrase 7/44 deleted: ok — exit 1; found expected message
+P3-8 rule phrase 8/44 deleted: ok — exit 1; found expected message
+P3-9 rule phrase 9/44 deleted: ok — exit 1; found expected message
+P3-10 rule phrase 10/44 deleted: ok — exit 1; found expected message
+P3-11 rule phrase 11/44 deleted: ok — exit 1; found expected message
+P3-12 rule phrase 12/44 deleted: ok — exit 1; found expected message
+P3-13 rule phrase 13/44 deleted: ok — exit 1; found expected message
+P3-14 rule phrase 14/44 deleted: ok — exit 1; found expected message
+P3-15 rule phrase 15/44 deleted: ok — exit 1; found expected message
+P3-16 rule phrase 16/44 deleted: ok — exit 1; found expected message
+P3-17 rule phrase 17/44 deleted: ok — exit 1; found expected message
+P3-18 rule phrase 18/44 deleted: ok — exit 1; found expected message
+P3-19 rule phrase 19/44 deleted: ok — exit 1; found expected message
+P3-20 rule phrase 20/44 deleted: ok — exit 1; found expected message
+P3-21 rule phrase 21/44 deleted: ok — exit 1; found expected message
+P3-22 rule phrase 22/44 deleted: ok — exit 1; found expected message
+P3-23 rule phrase 23/44 deleted: ok — exit 1; found expected message
+P3-24 rule phrase 24/44 deleted: ok — exit 1; found expected message
+P3-25 rule phrase 25/44 deleted: ok — exit 1; found expected message
+P3-26 rule phrase 26/44 deleted: ok — exit 1; found expected message
+P3-27 rule phrase 27/44 deleted: ok — exit 1; found expected message
+P3-28 rule phrase 28/44 deleted: ok — exit 1; found expected message
+P3-29 rule phrase 29/44 deleted: ok — exit 1; found expected message
+P3-30 rule phrase 30/44 deleted: ok — exit 1; found expected message
+P3-31 rule phrase 31/44 deleted: ok — exit 1; found expected message
+P3-32 rule phrase 32/44 deleted: ok — exit 1; found expected message
+P3-33 rule phrase 33/44 deleted: ok — exit 1; found expected message
+P3-34 rule phrase 34/44 deleted: ok — exit 1; found expected message
+P3-35 rule phrase 35/44 deleted: ok — exit 1; found expected message
+P3-36 rule phrase 36/44 deleted: ok — exit 1; found expected message
+P3-37 rule phrase 37/44 deleted: ok — exit 1; found expected message
+P3-38 rule phrase 38/44 deleted: ok — exit 1; found expected message
+P3-39 rule phrase 39/44 deleted: ok — exit 1; found expected message
+P3-40 rule phrase 40/44 deleted: ok — exit 1; found expected message
+P3-41 rule phrase 41/44 deleted: ok — exit 1; found expected message
+P3-42 rule phrase 42/44 deleted: ok — exit 1; found expected message
+P3-43 rule phrase 43/44 deleted: ok — exit 1; found expected message
+P3-44 rule phrase 44/44 deleted: ok — exit 1; found expected message
+P4-1 endpoint phrase 1/26 deleted: ok — exit 1; found expected message
+P4-2 endpoint phrase 2/26 deleted: ok — exit 1; found expected message
+P4-3 endpoint phrase 3/26 deleted: ok — exit 1; found expected message
+P4-4 endpoint phrase 4/26 deleted: ok — exit 1; found expected message
+P4-5 endpoint phrase 5/26 deleted: ok — exit 1; found expected message
+P4-6 endpoint phrase 6/26 deleted: ok — exit 1; found expected message
+P4-7 endpoint phrase 7/26 deleted: ok — exit 1; found expected message
+P4-8 endpoint phrase 8/26 deleted: ok — exit 1; found expected message
+P4-9 endpoint phrase 9/26 deleted: ok — exit 1; found expected message
+P4-10 endpoint phrase 10/26 deleted: ok — exit 1; found expected message
+P4-11 endpoint phrase 11/26 deleted: ok — exit 1; found expected message
+P4-12 endpoint phrase 12/26 deleted: ok — exit 1; found expected message
+P4-13 endpoint phrase 13/26 deleted: ok — exit 1; found expected message
+P4-14 endpoint phrase 14/26 deleted: ok — exit 1; found expected message
+P4-15 endpoint phrase 15/26 deleted: ok — exit 1; found expected message
+P4-16 endpoint phrase 16/26 deleted: ok — exit 1; found expected message
+P4-17 endpoint phrase 17/26 deleted: ok — exit 1; found expected message
+P4-18 endpoint phrase 18/26 deleted: ok — exit 1; found expected message
+P4-19 endpoint phrase 19/26 deleted: ok — exit 1; found expected message
+P4-20 endpoint phrase 20/26 deleted: ok — exit 1; found expected message
+P4-21 endpoint phrase 21/26 deleted: ok — exit 1; found expected message
+P4-22 endpoint phrase 22/26 deleted: ok — exit 1; found expected message
+P4-23 endpoint phrase 23/26 deleted: ok — exit 1; found expected message
+P4-24 endpoint phrase 24/26 deleted: ok — exit 1; found expected message
+P4-25 endpoint phrase 25/26 deleted: ok — exit 1; found expected message
+P4-26 endpoint phrase 26/26 deleted: ok — exit 1; found expected message
+P5-1 REST row Loop PRs without gh api: ok — exit 1; found expected message
+P5-2 REST row PR body without gh api: ok — exit 1; found expected message
+P5-3 REST row Edit PR body without gh api: ok — exit 1; found expected message
+P5-4 REST row PR labels and comments without gh api: ok — exit 1; found expected message
+P5-5 REST row Labels on a PR without gh api: ok — exit 1; found expected message
+P6 mode row removed: ok — exit 1; found expected message
+P7 endpoint row moved: ok — exit 1; found expected message
+P8 core Loop PRs row removed: ok — exit 1; found expected message
+L1 reference anchor broken: ok — exit 1; found expected message
+U1 README unreadable: ok — found expected message
+U2 core unreadable (check 16): ok — found expected message
+U3 core unreadable (check 17): ok — found expected message
+rows: 93; ok: 93; failed: 0; pending: 0

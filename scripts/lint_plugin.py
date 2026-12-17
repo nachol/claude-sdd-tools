@@ -10,7 +10,8 @@ Checks, with the standard library only:
   3. Agent `tools:` lists only known tool names; `omitClaudeMd` is a boolean.
   4. Every ${CLAUDE_PLUGIN_ROOT}/<path> reference resolves to an existing file.
   5. Every in-file markdown anchor link (#anchor) resolves to a heading in the
-     same file (GitHub slug rules), and every relative file link exists.
+     same file (GitHub slug rules), every relative file link exists, and the
+     anchor of a relative .md link resolves to a heading of the target file.
   6. Result-block contract: each agentic skill has a "## Rules" section with the
      bilingual-safe rule, and its Result block heading is unique in the repo.
   7. Inline-roles contract: the delivery skills, references/inline-roles.md and
@@ -38,6 +39,12 @@ Checks, with the standard library only:
       state block marker and agent:unblocked; the skill carries the /unblock form, the trust
       rule, the loop-PR filter, five Remote-operations rows and the state block example keys;
       workflow-status has the handoff summary and the /goal line, which README also carries.
+  16. On-demand contract: for every moved section of the agentic-backlog skill (registry
+      OD_SECTIONS), the core keeps the stub heading with the trigger sentence inside it, the
+      reference file exists, and README's Loop skill layout table has exactly the registry's rows;
+      self-tested on every run.
+  17. Core-ceiling contract: skills/agentic-backlog/SKILL.md is at most CORE_CEILING_BYTES bytes
+      (a ratchet that outcomes only lower), never above the 1.5.0 size; self-tested on every run.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -52,6 +59,7 @@ Usage: python3 -I scripts/lint_plugin.py [repo root, default: script's parent]
 """
 from __future__ import annotations
 
+import collections
 import json
 import os
 import re
@@ -60,7 +68,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 KNOWN_TOOLS = {
     "Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent", "Skill",
@@ -180,6 +188,7 @@ def check_refs_and_links(root: Path) -> None:
     for f in markdown_files(root):
         text = f.read_text(encoding="utf-8")
         anchors, lines = headings_and_lines(text)
+        target_anchors: dict[Path, Optional[set[str]]] = {}
         for n, line in enumerate(text.split("\n"), start=1):
             for m in PLUGIN_ROOT_REF.finditer(line):
                 target = m.group(1).rstrip(".")
@@ -198,9 +207,19 @@ def check_refs_and_links(root: Path) -> None:
                     if href[1:] not in anchors:
                         report(f, n, f"broken anchor {href}", root)
                     continue
-                path = href.split("#", 1)[0]
+                path, _, fragment = href.partition("#")
                 if path and not (f.parent / path).exists():
                     report(f, n, f"broken relative link {href}", root)
+                elif path and fragment and path.endswith(".md") and (f.parent / path).is_file():
+                    target = (f.parent / path).resolve()
+                    if target not in target_anchors:
+                        try:
+                            target_anchors[target] = headings_and_lines(target.read_text(encoding="utf-8"))[0]
+                        except (OSError, UnicodeDecodeError):
+                            target_anchors[target] = None
+                    found = target_anchors[target]
+                    if found is not None and fragment not in found:
+                        report(f, n, f"broken anchor {href}", root)
 
 
 BILINGUAL = "Bilingual-safe"
@@ -1980,6 +1999,7 @@ def check_pr_servicing_contract(root: Path) -> None:
 # Remote-mode contract (card: odd/P150-rest/outcomes/O-01-rest-mode-routing.md).
 RM_PREFIX = "remote-mode contract: "
 RM_SKILL = "skills/agentic-backlog/SKILL.md"
+RM_REF = "references/backlog-rest-fallbacks.md"   # holds the moved intro, REST-mode rule and endpoint paragraph
 RM_TEMPLATE = "templates/agentic-backlog.yaml"
 RM_KEY = "remote.mode"
 # Files that must mention RM_KEY (raw substring), in report order.
@@ -1996,11 +2016,11 @@ RM_ROW_PHRASES: Tuple[str, ...] = (
     "`rest`",
     "treated as `auto`",
 )
-RM_INTRO = "Every git-remote and GitHub operation goes through this table."  # line prefix
-RM_RULE = "**REST mode.**"     # line prefix: the REST-mode rule, the next paragraph after RM_INTRO
+RM_INTRO = "Every git-remote and GitHub operation goes through this table."  # line prefix, in RM_REF
+RM_RULE = "**REST mode.**"     # line prefix in RM_REF: the REST-mode rule, the next paragraph after RM_INTRO
 # Required verbatim on the RM_RULE line, in report order.
 RM_PHRASES: Tuple[str, ...] = (
-    "With `remote.mode: rest` in the [project config](#project-config)",
+    "With `remote.mode: rest` in the [project config](../skills/agentic-backlog/SKILL.md#project-config)",
     "this rule takes precedence over the paragraph above",
     "every GitHub operation the skill names",
     "in this table or anywhere else in this skill",
@@ -2014,7 +2034,7 @@ RM_PHRASES: Tuple[str, ...] = (
     "any other failing REST call is an `infra` failure",
     "not listed under `Fallbacks used`",
     "Read `remote.mode` before the tick's first GitHub call",
-    "when [Reconstruction](#file-source) needs one, run `git fetch` and read the project config first",
+    "when [Reconstruction](../skills/agentic-backlog/SKILL.md#file-source) needs one, run `git fetch` and read the project config first",
     "the last two path segments of `git remote get-url origin`",
     "ignoring a trailing `/`, then with a trailing `.git` stripped",
     "(for an scp-style `git@host:o/r.git`, the part after the colon)",
@@ -2025,7 +2045,7 @@ RM_PHRASES: Tuple[str, ...] = (
     "or `gh` reporting that it is not logged in",
     'with no token, `gh api` exits 4 with a "gh auth login" message and sends no request',
     "is the authentication `ERROR` for the GitHub source",
-    "for the file source it is handled as `gh` not being authenticated under [Git policy](#git-policy--scoped-exception)",
+    "for the file source it is handled as `gh` not being authenticated under [Git policy](../skills/agentic-backlog/SKILL.md#git-policy--scoped-exception)",
     "no PR or merge is attempted, a branch already pushed stays",
     "the unit stops at `in-review` with the reason recorded",
     "within `ci.watch_timeout_s`",
@@ -2038,7 +2058,7 @@ RM_PHRASES: Tuple[str, ...] = (
     "the tick runs as `auto`",
     "are read with `per_page=100` and `--paginate`",
     "if fewer check-runs (or jobs) are read than the response's `total_count`, CI is pending",
-    "counts as failing past its fallback for [Unsynced GitHub writes](#remote-operations) and [Failure handling](#failure-handling)",
+    "counts as failing past its fallback for [Unsynced GitHub writes](../skills/agentic-backlog/SKILL.md#remote-operations) and [Failure handling](../skills/agentic-backlog/SKILL.md#failure-handling)",
     "classified in this order, so states cannot overlap",
     "(1) no checks: zero check-runs and zero statuses",
     "(2) pending: any check-run not `completed`, a combined status `pending` with at least one status, or the `total_count` shortfall",
@@ -2050,15 +2070,18 @@ RM_PHRASES: Tuple[str, ...] = (
 def check_remote_mode_contract(root: Path) -> None:
     """Remote-mode contract: `remote.mode` appears in the agentic-backlog
     skill, the config template and README; the template has the commented
-    `remote:` / `mode: rest` example; the skill has the Project config row and
-    the REST-mode rule as the first paragraph after the Remote operations
-    intro, with every pinned phrase on the rule line.
+    `remote:` / `mode: rest` example; the skill has the Project config row;
+    RM_REF has the REST-mode rule as the first paragraph after the Remote
+    operations intro, with every pinned phrase on the rule line.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
                 prefixed RM_PREFIX
-    Invariants: reads RM_KEY_FILES only; appends to `problems` only; never
-                alters other checks; called right before check_gate_output_contract
+    Invariants: reads RM_KEY_FILES and RM_REF only; appends to `problems` only;
+                never alters other checks; called right before
+                check_gate_output_contract. A missing or unreadable RM_REF
+                reports at RM_REF:1 and skips the intro, rule and
+                next-paragraph checks
     """
     texts: Dict[str, str] = {}
     for rel in RM_KEY_FILES:
@@ -2092,20 +2115,30 @@ def check_remote_mode_contract(root: Path) -> None:
         for phrase in RM_ROW_PHRASES:
             if phrase not in lines[row]:
                 report(skill_path, row + 1, RM_PREFIX + f"config row missing '{phrase}'", root)
-    intro = next((i for i, ln in enumerate(lines) if ln.startswith(RM_INTRO)), None)
+    ref_path = root / RM_REF
+    try:
+        ref = ref_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        report(ref_path, 1, RM_PREFIX + "file does not exist", root)
+        return
+    except (OSError, UnicodeDecodeError) as error:
+        report(ref_path, 1, RM_PREFIX + f"cannot read file ({type(error).__name__})", root)
+        return
+    ref_lines = ref.splitlines()
+    intro = next((i for i, ln in enumerate(ref_lines) if ln.startswith(RM_INTRO)), None)
     if intro is None:
-        report(skill_path, 1, RM_PREFIX + f"missing intro paragraph '{RM_INTRO}'", root)
-    rule = next((i for i, ln in enumerate(lines) if ln.startswith(RM_RULE)), None)
+        report(ref_path, 1, RM_PREFIX + f"missing intro paragraph '{RM_INTRO}'", root)
+    rule = next((i for i, ln in enumerate(ref_lines) if ln.startswith(RM_RULE)), None)
     if rule is None:
-        report(skill_path, 1, RM_PREFIX + f"missing rule '{RM_RULE}'", root)
+        report(ref_path, 1, RM_PREFIX + f"missing rule '{RM_RULE}'", root)
         return
     for phrase in RM_PHRASES:
-        if phrase not in lines[rule]:
-            report(skill_path, rule + 1, RM_PREFIX + f"rule missing phrase '{phrase}'", root)
+        if phrase not in ref_lines[rule]:
+            report(ref_path, rule + 1, RM_PREFIX + f"rule missing phrase '{phrase}'", root)
     if intro is not None:
-        following = next((i for i in range(intro + 1, len(lines)) if lines[i].strip()), None)
+        following = next((i for i in range(intro + 1, len(ref_lines)) if ref_lines[i].strip()), None)
         if following != rule:
-            report(skill_path, rule + 1,
+            report(ref_path, rule + 1,
                    RM_PREFIX + f"rule out of place: must be the next paragraph after '{RM_INTRO}'", root)
 
 
@@ -2132,10 +2165,10 @@ EK_ROW_PHRASES: Tuple[str, ...] = (
 # Line prefixes required in README.md: its config row and its failure-handling bullet. A key
 # mention elsewhere (for example in the Lint bullet) does not satisfy them.
 EK_README_PREFIXES: Tuple[str, ...] = (EK_ROW, "- **Ready/draft endpoint:**")
-EK_PARA = "**Ready/draft endpoint.**"  # line prefix: the next paragraph after the RM_RULE line
+EK_PARA = "**Ready/draft endpoint.**"  # line prefix in RM_REF: the next paragraph after the RM_RULE line
 # Required verbatim on the EK_PARA line, in report order.
 EK_PHRASES: Tuple[str, ...] = (
-    "The [project config](#project-config) keys `remote.mark_ready` and `remote.mark_draft`",
+    "The [project config](../skills/agentic-backlog/SKILL.md#project-config) keys `remote.mark_ready` and `remote.mark_draft`",
     "Each key is checked on its own when the project config is read",
     "a mapping with exactly the fields `method` and `path` (no request body)",
     "`method` is exactly `POST`, `PUT`, `PATCH` or `DELETE`",
@@ -2159,7 +2192,7 @@ EK_PHRASES: Tuple[str, ...] = (
     'for this request this rule takes precedence over the intro\'s "If the fallback also fails, the operation is an `infra` failure" and over the REST-mode rule\'s error model (`There is no porcelain retry: …`), including its 401, 403 and rate-limit clauses',
     'and over its sentence "In this mode a failed REST call counts as failing past its fallback for …"',
     "because the request runs after the push or the draft PR, so the unit's bookkeeping continues",
-    "a real authentication failure is caught on the next tick (by (c) in `rest` mode, by the [Remote operations](#remote-operations) authentication rule (`gh auth status`) under `auto`)",
+    "a real authentication failure is caught on the next tick (by (c) in `rest` mode, by the [Remote operations](../skills/agentic-backlog/SKILL.md#remote-operations) authentication rule (`gh auth status`) under `auto`)",
     "When a key is unset or invalid, the table row and (f) apply unchanged",
 )
 
@@ -2168,15 +2201,17 @@ def check_endpoint_keys_contract(root: Path) -> None:
     """Endpoint-keys contract: `remote.mark_ready` and `remote.mark_draft`
     appear in the agentic-backlog skill, the config template and README; the
     template has the commented `mark_ready:` / `mark_draft:` example lines;
-    README has its config row and bullet (by line prefix); the skill has the Project config row right after the `remote.mode` row and
-    the ready/draft endpoint paragraph as the next paragraph after the
-    REST-mode rule, with every pinned phrase on the paragraph line.
+    README has its config row and bullet (by line prefix); the skill has the Project config row right after the `remote.mode` row;
+    RM_REF has the ready/draft endpoint paragraph as the next paragraph after
+    the REST-mode rule, with every pinned phrase on the paragraph line.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
                 prefixed EK_PREFIX
-    Invariants: reads RM_KEY_FILES only; appends to `problems` only; never
-                alters other checks; called right after check_remote_mode_contract
+    Invariants: reads RM_KEY_FILES and RM_REF only; appends to `problems` only;
+                never alters other checks; called right after
+                check_remote_mode_contract. A missing or unreadable RM_REF
+                reports at RM_REF:1 and skips the paragraph checks
     """
     texts: Dict[str, str] = {}
     for rel in RM_KEY_FILES:
@@ -2221,19 +2256,29 @@ def check_endpoint_keys_contract(root: Path) -> None:
         if mode_row is None or row != mode_row + 1:
             report(skill_path, row + 1,
                    EK_PREFIX + f"config row out of place: must be the line after '{RM_ROW}'", root)
-    rule = next((i for i, ln in enumerate(lines) if ln.startswith(RM_RULE)), None)
-    para = next((i for i, ln in enumerate(lines) if ln.startswith(EK_PARA)), None)
+    ref_path = root / RM_REF
+    try:
+        ref = ref_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        report(ref_path, 1, EK_PREFIX + "file does not exist", root)
+        return
+    except (OSError, UnicodeDecodeError) as error:
+        report(ref_path, 1, EK_PREFIX + f"cannot read file ({type(error).__name__})", root)
+        return
+    ref_lines = ref.splitlines()
+    rule = next((i for i, ln in enumerate(ref_lines) if ln.startswith(RM_RULE)), None)
+    para = next((i for i, ln in enumerate(ref_lines) if ln.startswith(EK_PARA)), None)
     if para is None:
-        report(skill_path, 1, EK_PREFIX + f"missing paragraph '{EK_PARA}'", root)
+        report(ref_path, 1, EK_PREFIX + f"missing paragraph '{EK_PARA}'", root)
         return
     for phrase in EK_PHRASES:
-        if phrase not in lines[para]:
-            report(skill_path, para + 1, EK_PREFIX + f"paragraph missing phrase '{phrase}'", root)
+        if phrase not in ref_lines[para]:
+            report(ref_path, para + 1, EK_PREFIX + f"paragraph missing phrase '{phrase}'", root)
     following = None
     if rule is not None:
-        following = next((i for i in range(rule + 1, len(lines)) if lines[i].strip()), None)
+        following = next((i for i in range(rule + 1, len(ref_lines)) if ref_lines[i].strip()), None)
     if following != para:
-        report(skill_path, para + 1,
+        report(ref_path, para + 1,
                EK_PREFIX + f"paragraph out of place: must be the next paragraph after '{RM_RULE}'", root)
 
 
@@ -3463,6 +3508,7 @@ LS_REMOTE_ROWS: Tuple[str, ...] = (                                 # line prefi
     "| Loop PRs |", "| PR body |", "| Edit PR body |", "| PR labels and comments |", "| Labels on a PR |",
 )
 LS_REST = "gh api"
+LS_REST_FILE = RM_REF                                               # the file whose LS_REMOTE_ROWS rows must carry LS_REST
 LS_HANDOFF_HEADING = "### 8. Handoff summary"                       # a LS_STATUS_SKILL line whose strip() equals it
 LS_GOAL = ("/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, "
            "STOPPED or ERROR, or stop after 30 turns")
@@ -3549,8 +3595,9 @@ def _ls_check_example(root: Path, path: Path, start: int, body: List[Tuple[int, 
 def check_loop_state_contract(root: Path) -> None:
     """Check 15 — loop-state contract (spec §3.2–§3.3): both source sections of the
     agentic-backlog skill name LS_MARKER and LS_LABEL; the File source has a state
-    block example with exactly LS_BLOCK_KEYS; the skill carries LS_SKILL_STRINGS and
-    the LS_REMOTE_ROWS rows with a REST fallback; workflow-status has the
+    block example with exactly LS_BLOCK_KEYS; the skill carries LS_SKILL_STRINGS;
+    the skill keeps a line starting with each LS_REMOTE_ROWS prefix and LS_REST_FILE (RM_REF) carries
+    each of those rows with a REST fallback; workflow-status has the
     LS_HANDOFF_HEADING line and LS_STATUS_STRINGS; README carries LS_README_STRINGS.
 
     Validates:  root → an existing directory (guaranteed by main())
@@ -3558,7 +3605,8 @@ def check_loop_state_contract(root: Path) -> None:
                 LS_PREFIX (messages and locations: spec §3.3 rows 1–11; order: A-1)
     Invariants: additive — reads files under root only, writes nothing, appends to
                 `problems` only, never alters checks 1–12; an unreadable file reports
-                row 1 and skips the remaining checks of that file only
+                row 1 and skips the remaining checks of that file only (a
+                missing LS_REST_FILE reports at LS_REST_FILE:1 and skips the row loop)
     """
     skill = root / LS_SKILL
     text = _ls_read(skill)
@@ -3580,10 +3628,20 @@ def check_loop_state_contract(root: Path) -> None:
         for needle in LS_SKILL_STRINGS:
             if needle not in text:
                 report(skill, 1, LS_PREFIX + f"missing fixed string '{needle}'", root)
-        lines = text.split("\n")
+    core_lines = text.split("\n") if text is not None else None
+    if core_lines is not None:
         for row in LS_REMOTE_ROWS:
-            if not any(l.startswith(row) and LS_REST in l for l in lines):
-                report(skill, 1, LS_PREFIX + f"Remote operations has no '{row}' row with a REST fallback ('{LS_REST}')", root)
+            if not any(l.startswith(row) for l in core_lines):
+                report(skill, 1, LS_PREFIX + f"Remote operations has no '{row}' row", root)
+    rest = root / LS_REST_FILE
+    rest_text = _ls_read(rest)
+    if rest_text is None:
+        report(rest, 1, LS_PREFIX + "file does not exist", root)
+    else:
+        rest_lines = rest_text.split("\n")
+        for row in LS_REMOTE_ROWS:
+            if not any(l.startswith(row) and LS_REST in l for l in rest_lines):
+                report(rest, 1, LS_PREFIX + f"Remote operations has no '{row}' row with a REST fallback ('{LS_REST}')", root)
     status = root / LS_STATUS_SKILL
     status_text = _ls_read(status)
     if status_text is None:
@@ -3697,6 +3755,341 @@ def check_backlog_scan_contract(root: Path) -> None:
             report(path, line, BSCAN_PREFIX + "Step 3 has no header-scan selection line", root)
 
 
+# --- On-demand contract, check 16 (map: odd/P160-context-diet/map.md, R-2/R-3) ---
+
+OD_PREFIX = "on-demand contract: "
+OD_CORE = "skills/agentic-backlog/SKILL.md"
+OD_README = "README.md"
+OD_README_HEADING = "### Loop skill layout"                                   # exact stripped line
+OD_README_HEADER = "| Section | Reference file | When the loop reads it |"   # exact stripped line
+OD_REFERENCE = re.compile(r"references/backlog-[a-z0-9-]+\.md")             # fullmatch
+
+
+class OnDemandSection(NamedTuple):
+    """One moved section of the core skill.
+
+    heading:   the stub heading line in OD_CORE, exact stripped text (e.g. "## Remote operations")
+    reference: the repo-relative file that holds the moved text
+    trigger:   the trigger sentence, verbatim; must appear inside the stub section
+               and name "${CLAUDE_PLUGIN_ROOT}/" + reference
+    when:      the README layout table's third cell, verbatim
+    """
+    heading: str
+    reference: str
+    trigger: str
+    when: str
+
+
+OD_SECTIONS: Tuple[OnDemandSection, ...] = (
+    OnDemandSection(
+        heading="## Remote operations",
+        reference=RM_REF,
+        trigger=("Before the tick's first GitHub call (when [Reconstruction](#file-source) needs one, run "
+                 "`git fetch` and read the [project config](#project-config) first), read "
+                 "`${CLAUDE_PLUGIN_ROOT}/references/backlog-rest-fallbacks.md` if the project config sets "
+                 "`remote.mode` to any value other than `auto` or sets `remote.mark_ready` or "
+                 "`remote.mark_draft` (valid or not), and read it before retrying, classifying or reporting "
+                 "any failed Primary command of the table below, because it holds the retry and error rules, "
+                 "the REST-mode rule, the ready/draft endpoint paragraph and the REST fallback of every operation."),
+        when=("Before the tick's first GitHub call when the project config sets `remote.mode` to a value "
+              "other than `auto` or sets `remote.mark_ready` or `remote.mark_draft`; before retrying, "
+              "classifying or reporting a failed Primary command"),
+    ),
+)
+
+
+def _od_row(section: OnDemandSection) -> str:
+    """The README layout row of `section`: "| <heading minus leading '#'s and one space> | `<reference>` | <when> |"."""
+    return f"| {re.sub(r'^#+ ?', '', section.heading)} | `{section.reference}` | {section.when} |"
+
+
+def _od_stub_lines(core: str, heading: str) -> Optional[List[str]]:
+    """Lines of the stub section of `heading` in `core` (from the heading up to the
+    next heading of the same or higher level, outside fences), or None when the
+    heading line is absent.
+
+    Validates:  none — internal, called by _od_findings
+    Fails with: never raises
+    Invariants: pure
+    """
+    section: Optional[List[str]] = None
+    level = 0
+    in_fence = False
+    for line in core.split("\n"):
+        if FENCE.match(line):
+            in_fence = not in_fence
+        elif not in_fence:
+            match = HEADING.match(line)
+            if section is None:
+                if line.strip() == heading:
+                    section = []
+                    level = len(match.group(1)) if match else 0
+            elif match and len(match.group(1)) <= level:
+                break
+        if section is not None:
+            section.append(line)
+    return section
+
+
+def _od_readme_rows(readme: str) -> Optional[List[str]]:
+    """Stripped data rows of the table under OD_README_HEADING, or None when the
+    heading or its OD_README_HEADER line is absent.
+
+    Validates:  none — internal, called by _od_findings
+    Fails with: never raises
+    Invariants: pure
+    """
+    lines = readme.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.strip() == OD_README_HEADING), None)
+    if start is None:
+        return None
+    header = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == OD_README_HEADER), None)
+    if header is None:
+        return None
+    rows: List[str] = []
+    for line in lines[header + 2:]:  # header + 1 is the separator
+        if not line.startswith("|"):
+            break
+        rows.append(line.strip())
+    return rows
+
+
+def _od_findings(core: str, readme: str, exists: Callable[[str], bool],
+                 sections: Tuple[OnDemandSection, ...] = OD_SECTIONS) -> List[Tuple[str, str]]:
+    """Pure core of check 16. Returns (repo-relative file, message) pairs, in
+    registry order then README order; [] when clean. Messages (without OD_PREFIX):
+      (OD_CORE)   "registry entry '<heading>': reference '<reference>' is not references/backlog-<topic>.md"
+      (OD_CORE)   "registry entry '<heading>': trigger does not name '${CLAUDE_PLUGIN_ROOT}/<reference>'"
+      (OD_CORE)   "no stub heading '<heading>'"
+      (OD_CORE)   "stub '<heading>' has no trigger sentence for '<reference>'"
+      (reference) "reference file '<reference>' does not exist"
+      (OD_README) "README has no '### Loop skill layout' table"
+      (OD_README) "README layout table missing row '<row>'"
+      (OD_README) "README layout table has unexpected row '<row>'"
+
+    Validates:  none — internal, texts read by check_on_demand_contract (unreadable text arrives as "")
+    Fails with: never raises; every violation -> one (file, message) pair
+    Invariants: pure apart from calling `exists`; output order is registry order, then README order
+    """
+    found: List[Tuple[str, str]] = []
+    for section in sections:
+        heading, reference = section.heading, section.reference
+        if not OD_REFERENCE.fullmatch(reference):
+            found.append((OD_CORE, f"registry entry '{heading}': reference '{reference}' "
+                                   "is not references/backlog-<topic>.md"))
+        if "${CLAUDE_PLUGIN_ROOT}/" + reference not in section.trigger:
+            found.append((OD_CORE, f"registry entry '{heading}': trigger does not name "
+                                   f"'${{CLAUDE_PLUGIN_ROOT}}/{reference}'"))
+        stub = _od_stub_lines(core, heading)
+        if stub is None:
+            found.append((OD_CORE, f"no stub heading '{heading}'"))
+        elif not any(section.trigger in line for line in stub):
+            found.append((OD_CORE, f"stub '{heading}' has no trigger sentence for '{reference}'"))
+        if not exists(reference):
+            found.append((reference, f"reference file '{reference}' does not exist"))
+    rows = _od_readme_rows(readme)
+    if rows is None:
+        found.append((OD_README, f"README has no '{OD_README_HEADING}' table"))
+        return found
+    remaining = collections.Counter(rows)
+    for section in sections:
+        row = _od_row(section)
+        if remaining[row] > 0:
+            remaining[row] -= 1
+        else:
+            found.append((OD_README, f"README layout table missing row '{row}'"))
+    for row in rows:
+        if remaining[row] > 0:
+            remaining[row] -= 1
+            found.append((OD_README, f"README layout table has unexpected row '{row}'"))
+    return found
+
+
+def _selftest_on_demand() -> List[str]:
+    """The fixture (core and README built from OD_SECTIONS) must give []; each mutant
+    of it (stub, trigger, trigger-outside, reference, row-missing, row-extra,
+    readme-table, registry-reference, registry-trigger) must yield its expected message.
+    The real core and README are not used, so a faulty real tree never causes a false
+    self-test line; its findings are reported by check_on_demand_contract itself.
+
+    Validates:  none — internal, called by check_on_demand_contract only
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected";
+                an exception in a case -> "self-test: <label> not detected (<ExceptionName>)";
+                findings on the fixture -> "self-test: fixture not clean"
+    Invariants: writes no file; reads no file; mutants are in-memory copies of the fixture
+    """
+    core = "".join(f"{s.heading}\n\n{s.trigger}\n\n" for s in OD_SECTIONS)
+    readme = "\n".join([OD_README_HEADING, "", OD_README_HEADER, "|---|---|---|"]
+                       + [_od_row(s) for s in OD_SECTIONS]) + "\n"
+    section = OD_SECTIONS[0]
+    row = _od_row(section)
+    heading, reference = section.heading, section.reference
+    absent = lambda rel: True  # noqa: E731 - the baseline and text mutants assume the file exists
+    no_trigger = core.replace(section.trigger, "")
+    cases: List[Tuple[str, str, str, Callable[[str], bool], str]] = [
+        ("stub", core.replace(heading, "## Zz"), readme, absent, f"no stub heading '{heading}'"),
+        ("trigger", no_trigger, readme, absent,
+         f"stub '{heading}' has no trigger sentence for '{reference}'"),
+        ("trigger-outside", no_trigger + "\n## Zz\n" + section.trigger + "\n", readme, absent,
+         f"stub '{heading}' has no trigger sentence for '{reference}'"),
+        ("reference", core, readme, lambda rel: False, f"reference file '{reference}' does not exist"),
+        ("row-missing", core, readme.replace(row + "\n", "", 1), absent,
+         f"README layout table missing row '{row}'"),
+        ("row-extra", core, readme.replace(row + "\n", row + "\n| X | `references/backlog-x.md` | never |\n", 1),
+         absent, "README layout table has unexpected row '| X | `references/backlog-x.md` | never |'"),
+    ]
+    bad_ref = section._replace(reference="references/not-backlog.md",
+                               trigger=section.trigger.replace(reference, "references/not-backlog.md"))
+    bad_trigger = section._replace(trigger=section.trigger.replace("${CLAUDE_PLUGIN_ROOT}/", ""))
+    registry_cases: List[Tuple[str, str, Tuple[OnDemandSection, ...], str]] = [
+        ("readme-table", readme.replace(OD_README_HEADING, "### Zz"), (section,),
+         f"README has no '{OD_README_HEADING}' table"),
+        ("registry-reference", readme, (bad_ref,),
+         f"registry entry '{heading}': reference '{bad_ref.reference}' is not references/backlog-<topic>.md"),
+        ("registry-trigger", readme, (bad_trigger,),
+         f"registry entry '{heading}': trigger does not name '${{CLAUDE_PLUGIN_ROOT}}/{reference}'"),
+    ]
+    failures: List[str] = []
+    for label, mutant_readme, sections, expected in registry_cases:
+        try:
+            found = [message for _, message in _od_findings(core, mutant_readme, absent, sections)]
+            if expected not in found:
+                failures.append(f"self-test: {label} not detected")
+        except Exception as error:  # a broken case must fail the self-test, not the lint
+            failures.append(f"self-test: {label} not detected ({type(error).__name__})")
+    try:
+        if _od_findings(core, readme, lambda rel: True):
+            failures.append("self-test: fixture not clean")
+    except Exception:  # a broken case must fail the self-test, not the lint
+        failures.append("self-test: fixture not clean")
+    for label, mutant_core, mutant_readme, exists, expected in cases:
+        try:
+            if expected not in [message for _, message in _od_findings(mutant_core, mutant_readme, exists)]:
+                failures.append(f"self-test: {label} not detected")
+        except Exception as error:  # a broken case must fail the self-test, not the lint
+            failures.append(f"self-test: {label} not detected ({type(error).__name__})")
+    return failures
+
+
+def check_on_demand_contract(root: Path) -> None:
+    """Check 16 — on-demand contract: every OD_SECTIONS entry has its stub heading
+    and trigger sentence in the core, its reference file, and its README layout row;
+    the README table has no other row; self-tested on every run (against a fixture, not the real texts).
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; unreadable core or README -> "cannot read file (<ExceptionName>)"
+                at that file:1 and that text is treated as ""; each finding -> report(root / file,
+                1, OD_PREFIX + message); each self-test failure -> report(scripts/lint_plugin.py, 1, ...)
+    Invariants: reads OD_CORE, OD_README and checks existence of each reference only; appends to
+                `problems` only; never alters other checks
+    """
+    texts: Dict[str, str] = {}
+    for rel in (OD_CORE, OD_README):
+        try:
+            texts[rel] = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            texts[rel] = ""
+            report(root / rel, 1, OD_PREFIX + f"cannot read file ({type(error).__name__})", root)
+    for rel, message in _od_findings(texts[OD_CORE], texts[OD_README], lambda rel: (root / rel).is_file()):
+        report(root / rel, 1, OD_PREFIX + message, root)
+    for message in _selftest_on_demand():
+        report(root / "scripts" / "lint_plugin.py", 1, OD_PREFIX + message, root)
+
+
+# --- Core-ceiling contract, check 17 (map: R-4) ---
+
+CC_PREFIX = "core-ceiling contract: "
+CORE_SKILL = "skills/agentic-backlog/SKILL.md"
+CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
+# Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
+CORE_CEILING_BYTES = 117821
+
+
+def _core_size(path: Path) -> Optional[int]:
+    """UTF-8 byte count of the file (len(path.read_bytes())), or None when unreadable.
+
+    Validates:  none — internal, path built from root
+    Fails with: OSError -> None; never raises
+    Invariants: read-only; counts bytes, not characters or lines
+    """
+    try:
+        return len(path.read_bytes())
+    except OSError:
+        return None
+
+
+def _ceiling_findings(size: int, ceiling: int = CORE_CEILING_BYTES,
+                      baseline: int = CORE_BASELINE_BYTES) -> List[str]:
+    """Pure core of check 17. Messages (without CC_PREFIX):
+      "<size> bytes, above the ceiling CORE_CEILING_BYTES = <ceiling>"     when size > ceiling
+      "CORE_CEILING_BYTES = <ceiling> is above the 1.5.0 size <baseline>"  when ceiling > baseline
+
+    Validates:  none — internal, size from _core_size (non-negative int)
+    Fails with: never raises
+    Invariants: pure; size == ceiling gives no size finding (strict `>`)
+    """
+    found: List[str] = []
+    if size > ceiling:
+        found.append(f"{size} bytes, above the ceiling CORE_CEILING_BYTES = {ceiling}")
+    if ceiling > baseline:
+        found.append(f"CORE_CEILING_BYTES = {ceiling} is above the 1.5.0 size {baseline}")
+    return found
+
+
+def _selftest_core_ceiling() -> List[str]:
+    """In a fresh tempfile.TemporaryDirectory(): a file of CORE_CEILING_BYTES + 1
+    bytes must give the size finding ("padded"); a file of exactly
+    CORE_CEILING_BYTES bytes must not ("at-ceiling").
+
+    Validates:  none — internal
+    Fails with: never raises; missed case -> "self-test: <padded|at-ceiling> not detected";
+                temporary directory unavailable -> "self-test: temporary directory unavailable (<ExceptionName>)"
+    Invariants: writes only inside a fresh tempfile.TemporaryDirectory(), removed on exit
+    """
+    failures: List[str] = []
+    if not _ceiling_findings(0, CORE_BASELINE_BYTES + 1, CORE_BASELINE_BYTES):
+        failures.append("self-test: ceiling-above-baseline not detected")
+    if _ceiling_findings(0, CORE_BASELINE_BYTES, CORE_BASELINE_BYTES):
+        failures.append("self-test: ceiling-at-baseline not detected")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, extra, expect_finding in (("padded", 1, True), ("at-ceiling", 0, False)):
+                try:
+                    path = Path(tmp) / f"{label}.md"
+                    path.write_bytes(b"x" * (CORE_CEILING_BYTES + extra))
+                    size = _core_size(path)
+                    hit = size is not None and any(
+                        message.startswith(f"{size} bytes, above the ceiling")
+                        for message in _ceiling_findings(size))
+                    if hit != expect_finding:
+                        failures.append(f"self-test: {label} not detected")
+                except Exception as error:  # a broken case must fail the self-test, not the lint
+                    failures.append(f"self-test: {label} not detected ({type(error).__name__})")
+    except Exception as error:  # a broken case must fail the self-test, not the lint
+        failures.append(f"self-test: temporary directory unavailable ({type(error).__name__})")
+    return failures
+
+
+def check_core_ceiling_contract(root: Path) -> None:
+    """Check 17 — core-ceiling contract: the core skill is at most
+    CORE_CEILING_BYTES bytes, and the ceiling is not above the 1.5.0 size;
+    self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; unreadable core -> "cannot read file" at CORE_SKILL:1; each finding ->
+                report(root / CORE_SKILL, 1, CC_PREFIX + message); self-test failures at
+                scripts/lint_plugin.py:1
+    Invariants: reads CORE_SKILL only; appends to `problems` only; never alters other checks
+    """
+    size = _core_size(root / CORE_SKILL)
+    if size is None:
+        report(root / CORE_SKILL, 1, CC_PREFIX + "cannot read file", root)
+    for message in _ceiling_findings(0 if size is None else size):
+        report(root / CORE_SKILL, 1, CC_PREFIX + message, root)
+    for message in _selftest_core_ceiling():
+        report(root / "scripts" / "lint_plugin.py", 1, CC_PREFIX + message, root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -3718,6 +4111,8 @@ def main() -> int:
     check_artifact_notes_contract(root)
     check_loop_state_contract(root)
     check_backlog_scan_contract(root)
+    check_on_demand_contract(root)
+    check_core_ceiling_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
