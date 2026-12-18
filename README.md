@@ -35,6 +35,10 @@ The toolkit is **polyglot**: skills and agents adapt to the project's language a
                                                  └────────────┘
 ```
 
+## What's new in 1.5.1
+
+- **Explicit Sonnet defaults.** `triage-agent` now defaults to Sonnet instead of Opus; `docs-agent` explicitly defaults to Sonnet instead of inheriting the coordinator's model. Other agent models and routing behavior are unchanged. This configuration change does not establish quality equivalence between models.
+
 ## What's new in 1.5.0
 
 These are the changes since 1.4.1. The release is tagged `v1.5.0` on `main`.
@@ -401,6 +405,8 @@ Findings that fail this gate are removed entirely — not downgraded.
 
 #### docs-agent
 
+**Model:** Defaults explicitly to Sonnet (`model: sonnet`).
+
 **What it does:** Generates and updates project documentation — README, ARCHITECTURE, CONTRIBUTING, OpenAPI specs, PERSISTENCE docs, CHANGELOG entries, and code comments on exported symbols.
 
 **When to use it:** Automatically invoked by `/implement` after review-agent completes, and by `/odd-deliver` once per outcome. Both pass it the governing artifact (the plan folder plus `spec.md` when it exists, or the outcome card and the map) and ask for the contract sweep. Can also be used independently for initial documentation generation or to sync docs after code changes.
@@ -643,6 +649,8 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 ```
 
 ### triage-agent
+
+**Model:** Defaults explicitly to Sonnet (`model: sonnet`).
 
 **What it does:** Routes one backlog item to a delivery method. It never specifies, plans or implements, and it is read-only.
 
