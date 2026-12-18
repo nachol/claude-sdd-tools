@@ -154,7 +154,7 @@ End your response with this block (always, even when sections are empty), so an 
 - **Next action:** <the first recommended next action>
 - **Report file:** <path | "not written">
 - **Error:** <only when ERROR or PARTIAL: what could not be read>
-- **Plugin version:** 1.5.0
+- **Plugin version:** 1.5.1
 ```
 
 `Plugin version` is copied verbatim from this template: it is the version of the skill text that ran. Never read it from a file.

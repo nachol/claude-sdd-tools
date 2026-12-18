@@ -1,7 +1,7 @@
 ---
 name: docs-agent
 description: Use this agent to generate AND update project documentation. Handles README files, architecture docs, contributing guidelines, API documentation, code comments, CHANGELOG entries, and exported symbols documentation. USE THIS AGENT both for initial documentation generation and as the final step after code changes to keep documentation in sync. Examples: <example>Context: User has completed a new microservice and needs full documentation suite. user: 'I just finished building a REST API for user management. Can you generate all the necessary documentation?' assistant: 'I'll use the docs-agent agent to create comprehensive documentation including README, API docs, and architecture documentation.' <commentary>Since the user needs complete project documentation, use the docs-agent agent to analyze the codebase and generate all necessary documentation files.</commentary></example> <example>Context: Code changes are done and reviewed. user: 'Update the docs for the changes in this branch.' assistant: 'I'll use the docs-agent agent to update CHANGELOG, README, and exported symbols documentation to reflect the code changes.' <commentary>Code changed, so docs-agent updates all affected documentation to keep it in sync.</commentary></example>
-model: inherit
+model: sonnet
 color: blue
 ---
 
