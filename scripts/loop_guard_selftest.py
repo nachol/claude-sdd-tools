@@ -5,13 +5,16 @@ CLI:
   loop_guard_selftest.py <repo>
 
 Runs each PreToolUse allow fixture under <repo>/hooks/fixtures/cases/ through the
-guard at <repo>/scripts/loop_guard.py (via subprocess, never imported), plus an
-embedded N-malformed deny assertion (the guard fed '{}' and 'not json' must exit 2
-with a 'malformed input' stderr). Prints one '<id>: ok|FAILED <detail>' line per
-fixture, an 'N-malformed: ok|FAILED' line, an optional 'latency <id>: X ms' line
-per allow case that passes (median of 3 runs), and a final
-'cases: <n>; ok: <n>; failed: <n>' summary where <n> is the fixture count and the
-embedded case is reflected only in <failed>. Exit 0 iff every assertion holds.
+guard at <repo>/scripts/loop_guard.py (via subprocess, never imported), an embedded
+N-malformed deny assertion (the guard fed '{}' and 'not json' must exit 2 with a
+'malformed input' stderr), and a '--status' assertion (the guard invoked with
+'--status' must exit 0 and print a line containing both 'loop_guard active' and
+'allow-by-default'). Prints one '<id>: ok|FAILED <detail>' line per fixture, an
+'N-malformed: ok|FAILED' line, a '--status: ok|FAILED <detail>' line, an optional
+'latency <id>: X ms' line per allow case that passes (median of 3 runs), and a
+final 'cases: <n>; ok: <n>; failed: <n>' summary where <n> is the fixture count and
+the embedded N-malformed and --status assertions are reflected only in <failed>.
+Exit 0 iff every assertion holds.
 
 Contract (section 5.3 of odd/P160-hooks/outcomes/O-01-hook-skeleton.md):
   loop_guard_selftest.py.main(repo)
@@ -189,6 +192,36 @@ def main() -> int:
         print("N-malformed: ok")
     else:
         print("N-malformed: FAILED guard did not exit 2 with a 'malformed input' stderr")
+        failed += 1
+
+    # AC-4 (--status): the guard's self-report must exit 0 and print a single
+    # line carrying both 'loop_guard active' and 'allow-by-default'.  The report
+    # line is styled '--status: ok|FAILED <detail>' (leading '-' so check 18's
+    # per-fixture ok-line regexp does not count it as a fixture).
+    status_ok = True
+    status_detail = ""
+    if guard.is_file():
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(guard), "--status"],
+            input=b"", capture_output=True,
+            cwd=str(guard.parent.parent), timeout=30,
+        )
+        status_out = done.stdout.decode("utf-8", errors="replace")
+        status_line = next(
+            (l for l in status_out.splitlines()
+             if "loop_guard active" in l and "allow-by-default" in l), "")
+        if done.returncode != 0:
+            status_ok, status_detail = False, f"exit {done.returncode}"
+        elif not status_line:
+            status_ok, status_detail = False, "no 'loop_guard active' + 'allow-by-default' line"
+        else:
+            print(status_line)
+    else:
+        status_ok, status_detail = False, f"{GUARD_REL} missing"
+    if status_ok:
+        print("--status: ok")
+    else:
+        print(f"--status: FAILED {status_detail}")
         failed += 1
 
     n = len(fixtures)
