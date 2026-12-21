@@ -52,9 +52,11 @@ Checks, with the standard library only:
       (a ratchet that outcomes only lower), never above the 1.5.0 size; self-tested on every run.
   18. Hook contract: hooks/hooks.json has a PreToolUse group whose exact-name-alternation matcher
       covers Bash, Write and Edit (J-1); the handler command resolves to scripts/loop_guard.py;
-      both scripts and the four allow fixtures exist; the loop skill names the hook in its
-      Forbidden section; the README has a '### Hook' section that documents the disable path;
-      and the self-test Harness passes the semantic gate (SC-1) from a temporary directory.
+      both scripts, the four allow fixtures and the three rule-2 block fixtures exist; the loop
+      skill names the hook and the home-directory rule in its Forbidden section; the README has
+      a '### Hook' section that documents the disable path; the self-test Harness passes the
+      semantic gate (SC-1) from a temporary directory, and the wired-invocation gate
+      (evidence/wired_hook_homepath.py) must print 'wired: ok' from a temp scratch (D-6).
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -4302,6 +4304,10 @@ HOOK_DISABLE = "disable"                         # normalized README disable-pat
 HOOK_FIXTURES = "hooks/fixtures/cases"
 HOOK_FORBIDDEN = "Forbidden, always:"
 HOOK_SEED_IDS = {"A-bash-branch", "A-bash-lint", "A-commit-py", "A-write-report"}
+HOOK_RULE2_IDS = {"B-home-path-argv", "B-home-path-diff", "B-home-path-write"}
+HOOK_SKILL_RULE2 = "home-directory"          # normalized rule-2 token in the Forbidden section
+WIRED_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
+                                "wired_hook_homepath.py")
 
 
 def _hook_matches(tools: Set[str], matcher: str) -> bool:
@@ -4321,11 +4327,13 @@ def _hook_matches(tools: Set[str], matcher: str) -> bool:
 
 
 def check_hook_contract(root: Path) -> None:
-    """Check 18 — hook contract (O-01): the PreToolUse hook covers Bash/Write/Edit
+    """Check 18 — hook contract (O-01 + O-02): the PreToolUse hook covers Bash/Write/Edit
     with an exact-name alternation, its handler command resolves to scripts/loop_guard.py,
-    both scripts exist, the loop skill names the hook in its Forbidden section, the README
-    has the '### Hook' section and a disable path, and the self-test Harness passes the
-    semantic gate (SC-1) from a temporary directory.
+    both scripts and the three rule-2 block fixtures exist, the loop skill names the hook and
+    the home-directory rule in its Forbidden section, the README has the '### Hook' section
+    and a disable path, the self-test Harness passes the semantic gate (SC-1) from a
+    temporary directory, and the wired-invocation gate (evidence/wired_hook_homepath.py,
+    D-6) must print 'wired: ok' from a temp scratch.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; each violation -> one report(...) line prefixed HOOK_PREFIX
@@ -4420,6 +4428,8 @@ def check_hook_contract(root: Path) -> None:
                     inside = True
         if HOOK_SKILL_TOKEN not in forbidden:
             report(skill, 1, HOOK_PREFIX + "loop skill does not name the hook in its Forbidden section", root)
+        if HOOK_SKILL_RULE2 not in normalize(forbidden):
+            report(skill, 1, HOOK_PREFIX + "loop skill does not name the home-path rule", root)
 
         readme_section = ""
         readme = root / HOOK_README
@@ -4451,12 +4461,28 @@ def check_hook_contract(root: Path) -> None:
         failed = int(summary_m.group(3)) if summary_m else -1
         gate_ok = (code == 0 and failed == 0 and bool(expected_ids)
                    and HOOK_SEED_IDS.issubset(expected_ids)
+                   and HOOK_RULE2_IDS.issubset(expected_ids)
                    and len(ok_ids) == len(expected_ids) and set(expected_ids).issubset(ok_ids)
                    and "N-malformed: ok" in combined.splitlines())
         if not gate_ok:
             fail_lines = [l for l in combined.splitlines() if "FAILED" in l or "missing" in l]
             first = fail_lines[0] if fail_lines else _first_line(combined)
             report(root / HOOK_SELFTEST, 1, HOOK_PREFIX + f"self-test gate: {first}", root)
+
+        # The D-6 wired-invocation gate: run evidence/wired_hook_homepath.py from a
+        # TemporaryDirectory with argv [<root>, <tmp>] and require exit 0 + 'wired: ok'.
+        wired_runner = root / WIRED_RUNNER_REL
+        if not wired_runner.is_file():
+            report(wired_runner, 1, HOOK_PREFIX + f"missing {WIRED_RUNNER_REL}", root)
+        else:
+            with tempfile.TemporaryDirectory(dir=str(root)) as tmp:
+                code_w, out_w, err_w = _run_helper(
+                    wired_runner, [str(root), str(tmp)], "", Path(tmp))
+            combined_w = out_w + "\n" + err_w
+            if code_w != 0 or "wired: ok" not in combined_w:
+                fail_lines_w = [l for l in combined_w.splitlines() if "FAILED" in l]
+                first_w = fail_lines_w[0] if fail_lines_w else _first_line(combined_w)
+                report(wired_runner, 1, HOOK_PREFIX + f"wired gate: {first_w}", root)
     except (OSError, ValueError, UnicodeError, RuntimeError, RecursionError) as error:
         report(root / HOOK_JSON_PATH, 1,
                HOOK_PREFIX + f"cannot check hook contract ({type(error).__name__})", root)

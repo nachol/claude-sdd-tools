@@ -1,0 +1,14 @@
+{
+  "id": "B-home-path-diff",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "Rule 2 staged/evidence case (O-02, SC-3): a commit whose staged content carries a home path in an evidence file is rejected by the staged-content scan.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit -m \"deliver O-02\""
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "odd/P160-hooks/outcomes/evidence/gen-home.txt": "/home/alice/secret\n"
+  }
+}

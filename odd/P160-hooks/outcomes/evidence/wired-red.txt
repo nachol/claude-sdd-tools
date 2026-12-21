@@ -1,0 +1,5 @@
+wired: FAILED argv: FAILED guard exit 0 (expected 2)
+argv: FAILED guard exit 0 (expected 2)
+diff: FAILED guard exit 0 (expected 2)
+clean: ok
+clean-latency: 18 ms

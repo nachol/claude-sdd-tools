@@ -56,8 +56,8 @@ Allowed:
 
 Forbidden, always:
 
-Scaffold: `scripts/loop_guard.py` (no rules).
-- Pushing to default, force-pushing (`--force`, `--force-with-lease`), rewriting history (rebase pushed branches, amend pushed commits, reset shared refs).
+Enforced by `scripts/loop_guard.py`: home-directory rule live; rules 1, 3, 4 pending O-03..O-05.
+- Pushing to default, force-pushing (`--force`, `--force-with-lease`), rewriting pushed history.
 - Stashing, discarding, or committing others' changes. Empty CI-retrigger commits.
 - Merging without `--auto-merge` and green CI.
 

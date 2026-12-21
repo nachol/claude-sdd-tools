@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
-"""Scope-Runner for the O-01 hook contract (AC-7).
+"""Scope-Runner for the O-02 hook contract additions (card AC-7).
 
 CLI:
   python3 -I -B scope_hook_contract.py <repo>
 
 Holds three checks, printing 'scope: ok' on success or 'scope: FAIL <check>: <detail>'
 per failing check, and exiting 0 iff all hold:
-  (a) hook-check  — check 18 (check_hook_contract, with its _hook_matches helper) is the
-                    ONLY new top-level lint function: every pre-existing lint function and
-                    the _run_helper helper are byte-identical to the pre-O-01 baseline
-                    (git 7b264ae:scripts/lint_plugin.py), and main() runs the same checks as
-                    the baseline plus exactly one new registration of check_hook_contract.
+  (a) hook-check  — vs the O-02 baseline (git e9083a7:scripts/lint_plugin.py, the O-01
+                    merge): O-02 adds NO new top-level lint function (NEW_FUNCS = {}),
+                    only check_hook_contract and _hook_matches MAY differ byte-wise
+                    (MODIFIED_ALLOWED), every other pre-existing lint function stays
+                    byte-identical to the baseline, and main()'s check-call sequence is
+                    unchanged (cur_main == base_main).
   (b) ceiling      — skills/agentic-backlog/SKILL.md is at most CORE_CEILING_BYTES (83952),
-                    so the net-neutral skill scaffold does not break check 17.
+                    so the net-neutral skill change does not break check 17.
   (c) tree-diff    — every changed/untracked path is under hooks/, is scripts/lint_plugin.py,
                     scripts/loop_guard*.py, README.md, CLAUDE.md, skills/agentic-backlog/SKILL.md,
                     or odd/P160-hooks/, AND the hooked deliverables (hooks.json, the guard, the
-                    harness, the four allow fixtures) are present in the tree.
+                    harness, the wired runner, the four allow fixtures and the three rule-2
+                    block fixtures) are present in the tree.
 
-Contract (card section 5.3):
+Contract (card O-02 section 5.6):
   scope_hook_contract.py.main(repo)
-    Validates:  repo -> an existing git directory whose baseline commit 7b264ae holds the
-                pre-O-01 scripts/lint_plugin.py
+    Validates:  repo -> an existing git directory whose baseline commit e9083a7 holds the
+                O-01 scripts/lint_plugin.py
     Fails with: a failing check -> one 'scope: FAIL <check>: <detail>' line; the baseline
                 commit or git unavailability -> a hook-check failure with the reason
     Invariants: read-only over <repo> and git; never imports the guard, harness or the lint
@@ -36,21 +38,28 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-BASELINE_COMMIT = "7b264ae"                          # the pre-O-01 tree (card baseline)
+BASELINE_COMMIT = "e9083a7"                          # the O-01 merge (card O-02 baseline)
 CORE_CEILING_BYTES = 83952                           # map NFR / check 17 (card AC-7)
 LINT_REL = "scripts/lint_plugin.py"
 SKILL_REL = "skills/agentic-backlog/SKILL.md"
-NEW_FUNCS = {"check_hook_contract", "_hook_matches"}  # the only new top-level lint functions
+WIRED_RUNNER = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
+                            "wired_hook_homepath.py")
+MODIFIED_ALLOWED = {"check_hook_contract", "_hook_matches"}  # O-02 may change these two bodies
+NEW_FUNCS: Set[str] = set()                          # O-02 adds no top-level lint functions
 REQUIRED_ARTIFACTS = (
     "hooks/hooks.json",
     "scripts/loop_guard.py",
     "scripts/loop_guard_selftest.py",
+    WIRED_RUNNER,
 )
 ALLOW_FIXTURES = (
     "hooks/fixtures/cases/A-bash-branch.json",
     "hooks/fixtures/cases/A-bash-lint.json",
     "hooks/fixtures/cases/A-commit-py.json",
     "hooks/fixtures/cases/A-write-report.json",
+    "hooks/fixtures/cases/B-home-path-argv.json",
+    "hooks/fixtures/cases/B-home-path-diff.json",
+    "hooks/fixtures/cases/B-home-path-write.json",
 )
 # A changed path is in scope if it equals one of these exact paths or starts with
 # one of these directory prefixes.
@@ -104,7 +113,9 @@ def _main_checks(source: str, known: Set[str]) -> List[str]:
 
 
 def check_hook_check(repo: Path) -> List[str]:
-    """(a) — check 18 is the only new top-level lint function; everything else unchanged."""
+    """(a) — O-02 adds no top-level lint function; only check_hook_contract /
+    _hook_matches may differ from the O-01 baseline; main() is byte-exempt but its
+    check-call sequence must be unchanged (cur_main == base_main)."""
     problems: List[str] = []
     lint = repo / LINT_REL
     if not lint.is_file():
@@ -119,32 +130,33 @@ def check_hook_check(repo: Path) -> List[str]:
     new_fns = set(cur_top) - set(base_top)
     if "check_hook_contract" not in cur_top:
         problems.append("hook contract: check 18 (check_hook_contract) is not present")
-    if not NEW_FUNCS.issuperset(new_fns):
+    if new_fns:
         problems.append(
             "hook contract: unexpected new top-level lint functions: "
-            + ", ".join(sorted(new_fns - NEW_FUNCS))
-            + " (only check_hook_contract / _hook_matches may be new)")
+            + ", ".join(sorted(new_fns))
+            + " (O-02 adds no top-level lint functions)")
 
-    # `main` is exempt from the byte-identical set: check 18 must register
-    # check_hook_contract(root) there, so its single, verified change is the
-    # added registration (asserted below by the main-call-sequence check).
+    # `main` and the MODIFIED_ALLOWED bodies are exempt from the byte-identical set;
+    # main's call sequence is verified separately below.
     for name, base_node in base_top.items():
         if name not in cur_top:
             problems.append(f"hook contract: lint function '{name}' removed")
             continue
-        if name == "main":
+        if name == "main" or name in MODIFIED_ALLOWED:
             continue
         seg_now = ast.get_source_segment(current, cur_top[name])
         seg_base = ast.get_source_segment(baseline, base_node)
         if seg_now is None or seg_base is None or seg_now != seg_base:
-            problems.append(f"hook contract: existing lint function '{name}' changed (only check_hook_contract may be new)")
+            problems.append(
+                f"hook contract: existing lint function '{name}' changed "
+                f"(only check_hook_contract / _hook_matches may change)")
 
     base_main = _main_checks(baseline, set(base_top))
-    cur_main = _main_checks(current, set(base_top) | {"check_hook_contract"})
-    stripped = [c for c in cur_main if c != "check_hook_contract"]
-    if cur_main.count("check_hook_contract") != 1 or stripped != base_main:
+    cur_main = _main_checks(current, set(base_top))
+    if cur_main != base_main:
         problems.append(
-            "hook contract: main() check call sequence changed; add exactly check_hook_contract(root)")
+            "hook contract: main() check call sequence changed vs baseline "
+            f"{BASELINE_COMMIT}")
     return problems
 
 

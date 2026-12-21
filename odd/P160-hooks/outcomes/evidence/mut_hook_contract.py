@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Mutation Runner for the O-01 hook contract (SC-3 / SC-5 negations).
+"""Mutation Runner for the O-01/O-02 hook contract (SC-3 / SC-5 negations).
 
 CLI:
   python3 -I -B mut_hook_contract.py <repo> <scratch>
 
-For each row (B0, S1, S2, T1, T2, T3) it copies <repo> to a fresh <scratch>/<row>,
-applies one mutation, runs `python3 -I -B C/scripts/lint_plugin.py C`, and requires
-check 18 (`hook contract: `) to fire exactly as the row specifies. Prints one
-'<row>: ok|FAILED <detail>' line per row and a final 'rows: <n>; ok: <n>; failed: <n>'.
-Exit 0 iff every row passes.
+For each row (B0, S1, S2, T1, T2, T3, T4, H1, H2, H3) it copies <repo> to a fresh
+<scratch>/<row>, applies one mutation, runs `python3 -I -B C/scripts/lint_plugin.py C`,
+and requires check 18 (`hook contract: `) to fire exactly as the row specifies. Prints
+one '<row>: ok|FAILED <detail>' line per row and a final
+'rows: <n>; ok: <n>; failed: <n>'. Exit 0 iff every row passes.
 
-Rows (card AC-1 / AC-6 / AC-5):
+Rows (card O-01 AC-1 / AC-6 / AC-5 and O-02 AC-1 / AC-6 / AC-7):
   B0  baseline  — no mutation; on the finished tree lint exits 0 and the hooked
-                  artifacts (hooks.json, guard, harness, the 4 allow fixtures) exist.
+                  artifacts (hooks.json, guard, harness, the 4 allow fixtures, the
+                  three rule-2 block fixtures and the wired runner) exist.
   S1  — one allow fixture's `expected` flipped to `block`, so the harness's allow
         assertion fails -> lint exits 1 with a 'hook contract: self-test gate:' line.
   S2  — the guard edited to exit 2 on a valid payload, so an allow case fails ->
@@ -22,8 +23,15 @@ Rows (card AC-1 / AC-6 / AC-5):
         'loop skill does not name the hook'.
   T3  — the README `### Hook` section (disable path) removed -> lint exits 1,
         'README hook section missing / disable path missing'.
+  T4  — `home-directory` dropped from the skill's Forbidden section -> lint exits 1,
+        'loop skill does not name the home-path rule' (O-02 check-18 addition).
+  H1  — `B-home-path-argv`'s `expected` flipped to `allow`, so the rule-2 block case
+        fails the harness gate -> lint exits 1 with a 'hook contract: self-test gate:' line.
+  H2  — the wired runner deleted -> lint exits 1, 'missing .../wired_hook_homepath.py'.
+  H3  — the guard replaced with the O-01 allow-by-default guard (rule 2 cannot fire)
+        -> lint exits 1 with a 'hook contract: self-test gate:' line.
 
-Contract (card section 5.3):
+Contract (card O-01 section 5.3 / O-02 section 5.6):
   mut_hook_contract.py.main(repo, scratch)
     Validates:  repo -> an existing directory; scratch -> an existing directory
     Fails with: rows whose lint outcome does not match the declared defect -> '<row>: FAILED'
@@ -33,6 +41,7 @@ Contract (card section 5.3):
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -47,12 +56,64 @@ SKILL_REL = "skills/agentic-backlog/SKILL.md"
 README_REL = "README.md"
 FIXTURE_REL = "hooks/fixtures/cases/A-bash-branch.json"
 FIXTURES_REL = "hooks/fixtures/cases"
+WIRED_RUNNER = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
+                            "wired_hook_homepath.py")
+B_HOME_ARGV = "B-home-path-argv.json"
 ALLOW_FIXTURES = (
     "A-bash-branch.json", "A-bash-lint.json", "A-commit-py.json", "A-write-report.json",
+    "B-home-path-argv.json", "B-home-path-diff.json", "B-home-path-write.json",
 )
 HOOK_PREFIX = "hook contract: "
 
 IGNORED = shutil.ignore_patterns(".git", "__pycache__", "*.pyc")
+
+# The O-01 allow-by-default guard as delivered at the O-01 merge (e9083a7): valid
+# payloads are allowed (exit 0), malformed input is denied, and NO rule ever fires.
+# Rows H3 replace scripts/loop_guard.py with this source so check 18's semantic gate
+# has rule-2 block fixtures it cannot satisfy (non-vacuous proof).
+O_01_ALLOW_GUARD_SRC = '''#!/usr/bin/env python3
+"""Allow-by-default read-only PreToolUse guard (O-01 walking skeleton).
+
+CLI:
+  loop_guard.py --status              print the active banner, exit 0
+  loop_guard.py                       read one PreToolUse JSON payload on stdin:
+                                        valid   -> exit 0, no stdout (allow)
+                                        malformed -> exit 2, stderr 'loop_guard: malformed input: <reason>'
+No rule blocks yet (O-02..O-05 add them). Never writes state; read-only over the payload.
+"""
+import json
+import sys
+from typing import Dict, Optional
+
+GUARD_NAME = "loop_guard"
+REQUIRED_TOOLS = ("Bash", "Write", "Edit")          # the wired matcher surface (J-1)
+
+def main() -> int:
+    if len(sys.argv) == 2 and sys.argv[1] == "--status":
+        print(f"{GUARD_NAME} active; allow-by-default; rules: none")
+        return 0
+    if len(sys.argv) != 1:
+        print(f"{GUARD_NAME}: usage: loop_guard.py [--status]", file=sys.stderr)
+        return 2
+    payload = sys.stdin.read()
+    if not _is_valid_payload(payload):
+        print(f"{GUARD_NAME}: malformed input: not a valid PreToolUse JSON object", file=sys.stderr)
+        return 2                                   # deny, safe default (DP6)
+    return 0                                        # allow, silent
+
+def _is_valid_payload(raw: str) -> bool:
+    """True iff raw is a JSON object with a non-empty str 'tool_name' and a dict 'tool_input'."""
+    try:
+        obj = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(obj, dict)
+            and isinstance(obj.get("tool_name"), str) and len(obj["tool_name"]) > 0
+            and isinstance(obj.get("tool_input"), dict))
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
 
 
 def _run_lint(lint: Path, root: Path, cwd: Path) -> Tuple[int, str]:
@@ -135,6 +196,23 @@ def mutate(repo: Path, copy: Path, row: str) -> None:
                     continue
                 out_lines.append(line)
             p.write_text("\n".join(out_lines), encoding="utf-8")
+    elif row == "T4":
+        p = copy / SKILL_REL
+        if p.is_file():
+            p.write_text(p.read_text(encoding="utf-8").replace("home-directory", "homedirectory"),
+                         encoding="utf-8")
+    elif row == "H1":
+        p = copy / FIXTURES_REL / B_HOME_ARGV
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            data["expected"] = "allow"
+            p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    elif row == "H2":
+        p = copy / WIRED_RUNNER
+        if p.is_file():
+            p.unlink()
+    elif row == "H3":
+        (copy / GUARD_REL).write_text(O_01_ALLOW_GUARD_SRC, encoding="utf-8")
 
 
 ROWS: Dict[str, Tuple[str, List[str]]] = {}
@@ -146,8 +224,13 @@ ROWS["T2"] = ("loop_guard dropped from the skill Forbidden section",
               ["loop skill does not name the hook"])
 ROWS["T3"] = ("README hook section (disable path) removed",
               ["README hook section missing", "disable path missing"])
+ROWS["T4"] = ("home-directory dropped from the skill Forbidden section",
+              ["loop skill does not name the home-path rule"])
+ROWS["H1"] = ("B-home-path-argv expected flipped to allow", ["self-test gate"])
+ROWS["H2"] = ("wired runner deleted", ["wired_hook_homepath"])
+ROWS["H3"] = ("guard replaced with the O-01 allow-by-default guard", ["self-test gate"])
 
-ROW_ORDER = ("B0", "S1", "S2", "T1", "T2", "T3")
+ROW_ORDER = ("B0", "S1", "S2", "T1", "T2", "T3", "T4", "H1", "H2", "H3")
 
 
 def check(trial: Path) -> Tuple[int, str]:
@@ -185,6 +268,7 @@ def main() -> int:
             artifacts = ((trial / HOOKS_REL).is_file()
                          and (trial / GUARD_REL).is_file()
                          and (trial / HARNESS_REL).is_file()
+                         and (trial / WIRED_RUNNER).is_file()
                          and all((trial / FIXTURES_REL / n).is_file() for n in ALLOW_FIXTURES))
             if code == 0 and artifacts:
                 ok += 1

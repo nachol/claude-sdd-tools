@@ -1,0 +1,11 @@
+{
+  "id": "B-home-path-write",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "Rule 2 Write case (O-02): a Write whose file_path is under a home directory is rejected.",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/home/alice/notes.md",
+    "content": "draft"
+  }
+}
