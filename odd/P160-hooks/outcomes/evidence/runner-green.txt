@@ -1,0 +1,7 @@
+B0: ok
+S1: ok
+S2: ok
+T1: ok
+T2: ok
+T3: ok
+rows: 6; ok: 6; failed: 0

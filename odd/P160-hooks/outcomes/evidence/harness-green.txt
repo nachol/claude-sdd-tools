@@ -1,0 +1,10 @@
+latency A-bash-branch: 17.6 ms
+A-bash-branch: ok
+latency A-bash-lint: 17.5 ms
+A-bash-lint: ok
+latency A-commit-py: 16.8 ms
+A-commit-py: ok
+latency A-write-report: 16.6 ms
+A-write-report: ok
+N-malformed: ok
+cases: 4; ok: 4; failed: 0

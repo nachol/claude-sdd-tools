@@ -55,8 +55,10 @@ Allowed:
 - Merge a PR **only** when `--auto-merge` was given **and** its CI is green **and** its gate passed.
 
 Forbidden, always:
-- Pushing to the default branch, force-pushing (`--force`, `--force-with-lease`), rewriting history (rebase of pushed branches, amend of pushed commits, reset of shared refs).
-- Stashing, discarding, or committing changes the loop did not make. Pushing an empty commit to retrigger CI.
+
+Scaffold: `scripts/loop_guard.py` (no rules).
+- Pushing to default, force-pushing (`--force`, `--force-with-lease`), rewriting history (rebase pushed branches, amend pushed commits, reset shared refs).
+- Stashing, discarding, or committing others' changes. Empty CI-retrigger commits.
 - Merging without `--auto-merge` and green CI.
 
 If the repository has no remote or `gh` is not authenticated, commits on local branches still happen, but no push/PR/merge is attempted; units stop at `in-review` with the reason recorded, and the tick reports it.
