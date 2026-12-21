@@ -1,7 +1,11 @@
-B0: FAILED baseline copy must be green and seed the artifacts: lint exit 0, artifact(s) missing
-S1: FAILED (lint exit 0; expected exit 1 with a 'hook contract: ' line naming ['self-test gate']); got: (none)
-S2: FAILED (lint exit 0; expected exit 1 with a 'hook contract: ' line naming ['self-test gate']); got: (none)
-T1: FAILED (lint exit 0; expected exit 1 with a 'hook contract: ' line naming ["does not cover 'Write'"]); got: (none)
-T2: FAILED (lint exit 0; expected exit 1 with a 'hook contract: ' line naming ['loop skill does not name the hook']); got: (none)
-T3: FAILED (lint exit 0; expected exit 1 with a 'hook contract: ' line naming ['README hook section missing', 'disable path missing']); got: (none)
-rows: 6; ok: 0; failed: 6
+B0: FAILED baseline copy must be green and seed the artifacts: lint exit 1, artifact(s) missing
+S1: ok
+S2: ok
+T1: ok
+T2: ok
+T3: ok
+T4: FAILED (lint exit 1; expected exit 1 with a 'hook contract: ' line naming ['loop skill does not name the home-path rule']); got: self-test gate: B-home-path-argv: FAILED block: guard exit 0 (expected 2)
+H1: ok
+H2: FAILED (lint exit 1; expected exit 1 with a 'hook contract: ' line naming ['wired_hook_homepath']); got: self-test gate: B-home-path-argv: FAILED block: guard exit 0 (expected 2)
+H3: ok
+rows: 10; ok: 7; failed: 3

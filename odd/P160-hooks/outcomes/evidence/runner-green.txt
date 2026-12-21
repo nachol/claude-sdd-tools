@@ -4,4 +4,8 @@ S2: ok
 T1: ok
 T2: ok
 T3: ok
-rows: 6; ok: 6; failed: 0
+T4: ok
+H1: ok
+H2: ok
+H3: ok
+rows: 10; ok: 10; failed: 0

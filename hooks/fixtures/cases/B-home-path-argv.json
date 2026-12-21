@@ -1,0 +1,10 @@
+{
+  "id": "B-home-path-argv",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "Rule 2 argv case (O-02): a Bash commit command whose argv carries a home-directory absolute path is rejected before it runs.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit -m \"add /home/alice/secret.md\""
+  }
+}

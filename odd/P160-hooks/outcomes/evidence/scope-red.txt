@@ -1,4 +1,1 @@
-scope: FAIL hook-check: hook contract: check 18 (check_hook_contract) is not present
-scope: FAIL hook-check: hook contract: main() check call sequence changed; add exactly check_hook_contract(root)
-scope: FAIL tree-diff: tree-diff: O-01 deliverable 'hooks/hooks.json' missing
-scope: FAIL tree-diff: tree-diff: O-01 deliverable 'scripts/loop_guard.py' missing
+scope: ok
