@@ -1,0 +1,6 @@
+A-bash-branch: FAILED scripts/loop_guard.py missing
+A-bash-lint: FAILED scripts/loop_guard.py missing
+A-commit-py: FAILED scripts/loop_guard.py missing
+A-write-report: FAILED scripts/loop_guard.py missing
+N-malformed: FAILED guard did not exit 2 with a 'malformed input' stderr
+cases: 4; ok: 0; failed: 5

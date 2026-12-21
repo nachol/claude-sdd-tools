@@ -50,6 +50,11 @@ Checks, with the standard library only:
       self-tested on every run.
   17. Core-ceiling contract: skills/agentic-backlog/SKILL.md is at most CORE_CEILING_BYTES bytes
       (a ratchet that outcomes only lower), never above the 1.5.0 size; self-tested on every run.
+  18. Hook contract: hooks/hooks.json has a PreToolUse group whose exact-name-alternation matcher
+      covers Bash, Write and Edit (J-1); the handler command resolves to scripts/loop_guard.py;
+      both scripts and the four allow fixtures exist; the loop skill names the hook in its
+      Forbidden section; the README has a '### Hook' section that documents the disable path;
+      and the self-test Harness passes the semantic gate (SC-1) from a temporary directory.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -4281,6 +4286,182 @@ def check_core_ceiling_contract(root: Path) -> None:
         report(root / "scripts" / "lint_plugin.py", 1, CC_PREFIX + message, root)
 
 
+# --- Hook contract (O-01: odd/P160-hooks/outcomes/O-01-hook-skeleton.md) ---
+
+HOOK_PREFIX = "hook contract: "
+HOOK_JSON_PATH = "hooks/hooks.json"
+HOOK_GUARD = "scripts/loop_guard.py"
+HOOK_SELFTEST = "scripts/loop_guard_selftest.py"
+HOOK_MATCHER = "PreToolUse"
+HOOK_REQUIRED = ("Bash", "Write", "Edit")        # same surface as the guard (J-1)
+HOOK_SKILL = "skills/agentic-backlog/SKILL.md"
+HOOK_SKILL_TOKEN = "loop_guard"                  # normalized, in the Forbidden section
+HOOK_README = "README.md"
+HOOK_README_SECTION = "### Hook"
+HOOK_DISABLE = "disable"                         # normalized README disable-path token
+HOOK_FIXTURES = "hooks/fixtures/cases"
+HOOK_FORBIDDEN = "Forbidden, always:"
+HOOK_SEED_IDS = {"A-bash-branch", "A-bash-lint", "A-commit-py", "A-write-report"}
+
+
+def _hook_matches(tools: Set[str], matcher: str) -> bool:
+    """True iff `matcher` is an exact-name alternation (J-1) whose prefix-free
+    token set covers every name in `tools`. Splits on `|`, `,` and
+    whitespace; a token carrying any other character (a regex) makes it not exact.
+
+    Validates:  none — internal, inputs built by check_hook_contract
+    Fails with: never fails
+    Invariants: pure; `_hook_matches(empty(), m)` is True iff `m` is a valid
+                exact-name alternation with at least one token
+    """
+    tokens = [t for t in re.split(r"[|,\s]+", matcher) if t]
+    if not tokens or any(re.search(r"[^A-Za-z0-9]", t) for t in tokens):
+        return False
+    return tools.issubset(set(tokens))
+
+
+def check_hook_contract(root: Path) -> None:
+    """Check 18 — hook contract (O-01): the PreToolUse hook covers Bash/Write/Edit
+    with an exact-name alternation, its handler command resolves to scripts/loop_guard.py,
+    both scripts exist, the loop skill names the hook in its Forbidden section, the README
+    has the '### Hook' section and a disable path, and the self-test Harness passes the
+    semantic gate (SC-1) from a temporary directory.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report(...) line prefixed HOOK_PREFIX
+    Invariants: read-only; runs the Harness via _run_helper from a TemporaryDirectory
+                (cwd is the temp dir, argv the real root); appends to `problems` only
+    """
+    try:
+        hooks_path = root / HOOK_JSON_PATH
+        try:
+            data = json.loads(hooks_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError) as error:
+            report(hooks_path, 1, HOOK_PREFIX + f"hooks/hooks.json {type(error).__name__}", root)
+            data = None
+
+        if not isinstance(data, dict):
+            report(hooks_path, 1, HOOK_PREFIX + "hooks/hooks.json must be an object", root)
+        if isinstance(data, dict):
+            hook_map = data.get("hooks") if isinstance(data, dict) else None
+            groups = hook_map.get(HOOK_MATCHER) if isinstance(hook_map, dict) else None
+            if not isinstance(groups, list):
+                groups = []
+            matchers: List[str] = []
+            for group in groups:
+                if isinstance(group, dict):
+                    m = group.get("matcher")
+                    if isinstance(m, str) and m:
+                        matchers.append(m)
+            # Exact-name alternation and required-tool coverage (J-1).
+            coverage: Set[str] = set()
+            for matcher in matchers:
+                if not _hook_matches(set(), matcher):
+                    report(hooks_path, 1, HOOK_PREFIX + f"matcher '{matcher}' must be exact-name alternation", root)
+                coverage |= set(t for t in re.split(r"[|,\s]+", matcher) if t)
+            for tool in HOOK_REQUIRED:
+                if tool not in coverage:
+                    report(hooks_path, 1, HOOK_PREFIX + f"PreToolUse matcher does not cover '{tool}'", root)
+            # Handler command resolves under root.
+            guard_wired = False
+            wired_tools: Set[str] = set()
+            for group in groups:
+                if not isinstance(group, dict):
+                    continue
+                entries = group.get("hooks")
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if not isinstance(entry, dict) or entry.get("type") != "command":
+                        continue
+                    command = entry.get("command")
+                    if not isinstance(command, str) or not command:
+                        continue
+                    if command.startswith("${CLAUDE_PLUGIN_ROOT}/"):
+                        whence = command[len("${CLAUDE_PLUGIN_ROOT}/"):]
+                        candidate = root / whence
+                    else:
+                        whence = command
+                        candidate = Path(command)
+                        if not candidate.is_absolute():
+                            candidate = root / candidate
+                    resolved = (candidate.resolve().is_relative_to(root.resolve())
+                                and candidate.is_file())
+                    if resolved and candidate.resolve() == (root / HOOK_GUARD).resolve() and entry.get("args") == []:
+                        guard_wired = True
+                        matcher = group.get("matcher", "")
+                        if isinstance(matcher, str) and _hook_matches(set(), matcher):
+                            wired_tools.update(re.split(r"[|,\s]+", matcher))
+                    if not resolved:
+                        report(hooks_path, 1,
+                               HOOK_PREFIX + f"handler command '{command}' does not resolve to {whence}", root)
+
+            for tool in HOOK_REQUIRED:
+                if tool not in wired_tools:
+                    report(hooks_path, 1, HOOK_PREFIX + f"PreToolUse guard matcher does not cover '{tool}'", root)
+            if not guard_wired:
+                report(hooks_path, 1, HOOK_PREFIX + "missing guard command handler with args: []", root)
+
+        # Scripts and the loop-skill / README coupling pins.
+        for rel in (HOOK_GUARD, HOOK_SELFTEST):
+            if not (root / rel).is_file():
+                report(root / rel, 1, HOOK_PREFIX + f"missing {rel}", root)
+
+        forbidden = ""
+        skill = root / HOOK_SKILL
+        if skill.is_file():
+            inside = False
+            for line in skill.read_text(encoding="utf-8").split("\n"):
+                if inside:
+                    if line.startswith("#"):
+                        break
+                    forbidden += line + "\n"
+                elif line.strip() == HOOK_FORBIDDEN:
+                    inside = True
+        if HOOK_SKILL_TOKEN not in forbidden:
+            report(skill, 1, HOOK_PREFIX + "loop skill does not name the hook in its Forbidden section", root)
+
+        readme_section = ""
+        readme = root / HOOK_README
+        if readme.is_file():
+            inside = False
+            for line in readme.read_text(encoding="utf-8").split("\n"):
+                if inside:
+                    if line.startswith("#"):
+                        break
+                    readme_section += line + "\n"
+                elif line.strip() == HOOK_README_SECTION:
+                    inside = True
+        if not readme_section or HOOK_DISABLE not in readme_section:
+            report(readme, 1, HOOK_PREFIX + "README hook section missing / disable path missing", root)
+
+        # The SC-1 semantic gate: run the Harness in a temp dir, require exit 0,
+        # failed: 0, and one '<id>: ok' line per fixture.
+        fixture_dir = root / HOOK_FIXTURES
+        expected_ids = sorted(p.stem for p in fixture_dir.glob("*.json")) if fixture_dir.is_dir() else []
+        with tempfile.TemporaryDirectory(dir=str(root)) as tmp:
+            code, out, err = _run_helper(root / HOOK_SELFTEST, [str(root)], "", Path(tmp))
+        combined = out + "\n" + err
+        ok_ids: List[str] = []
+        for line in combined.splitlines():
+            m = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9.-]*): ok", line)
+            if m and m.group(1) != "N-malformed":
+                ok_ids.append(m.group(1))
+        summary_m = re.search(r"cases: (\d+); ok: (\d+); failed: (\d+)", combined)
+        failed = int(summary_m.group(3)) if summary_m else -1
+        gate_ok = (code == 0 and failed == 0 and bool(expected_ids)
+                   and HOOK_SEED_IDS.issubset(expected_ids)
+                   and len(ok_ids) == len(expected_ids) and set(expected_ids).issubset(ok_ids)
+                   and "N-malformed: ok" in combined.splitlines())
+        if not gate_ok:
+            fail_lines = [l for l in combined.splitlines() if "FAILED" in l or "missing" in l]
+            first = fail_lines[0] if fail_lines else _first_line(combined)
+            report(root / HOOK_SELFTEST, 1, HOOK_PREFIX + f"self-test gate: {first}", root)
+    except (OSError, ValueError, UnicodeError, RuntimeError, RecursionError) as error:
+        report(root / HOOK_JSON_PATH, 1,
+               HOOK_PREFIX + f"cannot check hook contract ({type(error).__name__})", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -4304,6 +4485,7 @@ def main() -> int:
     check_backlog_scan_contract(root)
     check_on_demand_contract(root)
     check_core_ceiling_contract(root)
+    check_hook_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

@@ -1,0 +1,10 @@
+{
+  "id": "A-write-report",
+  "rule": "backlog-write",
+  "expected": "allow",
+  "note": "SC-2 seed for the guarded-file-write family (O-05): writing an evidence report (not the human-authored backlog file or project config) must stay allowed.",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "reports/O-01.md"
+  }
+}

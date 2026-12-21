@@ -1,0 +1,10 @@
+{
+  "id": "A-bash-lint",
+  "rule": "pycache",
+  "expected": "allow",
+  "note": "SC-2 seed for the scripts/__pycache__-staged family (O-03): running the stdlib lint helper exercises Python without staging __pycache__, so it must stay allowed.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "python3 -I scripts/lint_plugin.py"
+  }
+}

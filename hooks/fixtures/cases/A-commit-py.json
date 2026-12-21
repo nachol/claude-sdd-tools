@@ -1,0 +1,10 @@
+{
+  "id": "A-commit-py",
+  "rule": "home-path",
+  "expected": "allow",
+  "note": "SC-2 seed for the home-directory-path-in-a-commit family (O-02): a commit whose message/args carry no home path must stay allowed.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit -m \"deliver O-01\""
+  }
+}
