@@ -158,9 +158,11 @@ loop_guard_selftest.py(repo)
               exit 2 with 'malformed input' stderr -> FAILED
   Invariants: runs the guard via subprocess (never imports it); writes only inside a private
               temp dir; leaves the working tree untouched; stdout carries one "<id>: ok|FAILED" line
-              per fixture, an "N-malformed: ok|FAILED" line, a latency line per allow case, and a final
-              "cases: <n>; ok: <n>; failed: <n>" summary where <n> is the fixture count and the
-              embedded case is reflected only in failed
+              per fixture, an "N-malformed: ok|FAILED" line, a latency line per allow case, the
+              guard's `--status` banner (run `scripts/loop_guard.py --status`, asserting exit 0 and a
+              line containing 'loop_guard active' and 'allow-by-default') echoed with a
+              "--status: ok|FAILED" line, and a final "cases: <n>; ok: <n>; failed: <n>" summary
+              where <n> is the fixture count and the embedded case is reflected only in failed
 ```
 
 ### 5.4 `scripts/lint_plugin.py` — check 18 `hook contract`
