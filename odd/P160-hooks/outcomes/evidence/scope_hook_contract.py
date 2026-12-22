@@ -25,7 +25,7 @@ per failing check, and exiting 0 iff all hold:
                     best-effort bounds; the CLAUDE.md contributor lint note names the rule-3
                     pins; the O-01/O-02 fixtures are byte-identical to the O-03 baseline.
 
-Contract (cards O-02 section 5.6 / O-03 section 5.6):
+Contract (cards O-02 and O-03, section 5):
   scope_hook_contract.py.main(repo)
     Validates:  repo -> an existing git directory whose baseline commit 4813188 holds the
                 O-02 scripts/lint_plugin.py
@@ -109,7 +109,7 @@ def _git(repo: Path, *args: str) -> Tuple[int, str]:
 
 
 def _baseline_lint(repo: Path) -> Optional[str]:
-    """Fetch the pre-O-01 lint_plugin.py from git; None when unavailable."""
+    """Fetch the baseline lint_plugin.py from git; None when unavailable."""
     code, out = _git(repo, "show", f"{BASELINE_COMMIT}:{LINT_REL}")
     return out if code == 0 else None
 
@@ -159,7 +159,7 @@ def check_hook_check(repo: Path) -> List[str]:
         problems.append(
             "hook contract: unexpected new top-level lint functions: "
             + ", ".join(sorted(new_fns))
-            + " (O-02 adds no top-level lint functions)")
+            + " (O-03 adds no top-level lint functions)")
 
     # Only check_hook_contract MAY differ; every other top-level function body —
     # including _hook_matches and main() — must stay byte-identical. main()'s call
@@ -227,10 +227,10 @@ def check_tree_diff(repo: Path) -> List[str]:
     changed = [p for p in (tracked + "\n" + untracked).splitlines() if p.strip()]
     for p in changed:
         if not _in_scope(p):
-            problems.append(f"tree-diff: '{p}' is outside the O-01 scope")
+            problems.append(f"tree-diff: '{p}' is outside the outcome scope")
     for rel in REQUIRED_ARTIFACTS + ALLOW_FIXTURES:
         if not (repo / rel).is_file():
-            problems.append(f"tree-diff: O-01 deliverable '{rel}' missing")
+            problems.append(f"tree-diff: deliverable '{rel}' missing")
     return problems
 
 

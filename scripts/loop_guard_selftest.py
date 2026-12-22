@@ -154,7 +154,7 @@ def _make_sandbox(staged_files: Dict[str, str]) -> Optional[Path]:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
         if not failed:
-            done = subprocess.run(["git", "-C", str(sandbox), "add", "-A"],
+            done = subprocess.run(["git", "-C", str(sandbox), "add", "-A", "-f"],
                                   capture_output=True, timeout=30)
             if done.returncode != 0:
                 failed = True
@@ -199,7 +199,7 @@ def _check_fixture(guard: Path, fixture: dict) -> Tuple[str, Optional[int]]:
                 return "FAILED guard did not run", None
             if code != 0:
                 return f"FAILED allow: guard exit {code}", code
-            if out.strip():
+            if out:
                 return "FAILED allow: guard printed stdout", out
             if err:
                 return "FAILED allow: guard printed stderr", 1
@@ -211,7 +211,7 @@ def _check_fixture(guard: Path, fixture: dict) -> Tuple[str, Optional[int]]:
             return "ok", None
         if code != 2:
             return f"FAILED block: guard exit {code} (expected 2)", code
-        if out.strip():
+        if out:
             return "FAILED block: guard printed stdout", out
         # Exact per-rule reason (J-3 / O-03): a home-path block must never satisfy a
         # pycache fixture and vice versa, so the whole stderr line is pinned.
@@ -242,11 +242,13 @@ def main() -> int:
 
     fixtures: List[dict] = []
     ids: List[str] = []
+    malformed = 0
     for path in sorted(fixture_dir.glob("*.json")):
         fid = path.stem
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, ValueError) as e:  # ValueError: bad JSON or bad UTF-8
+            malformed += 1
             print(f"{fid}: FAILED malformed fixture: {type(e).__name__}")
             continue
         sandbox_decl = data.get("cwd_repo") if isinstance(data, dict) else None
@@ -272,6 +274,7 @@ def main() -> int:
             and cwd_ok
         )
         if not well_formed or fid in ids:
+            malformed += 1
             print(f"{fid}: FAILED malformed fixture (id/rule/tool_name/tool_input/expected)")
             ids.append(fid)
             continue
@@ -282,7 +285,7 @@ def main() -> int:
         print("cases: 0; ok: 0; failed: 1", file=sys.stderr)
         return 1
 
-    ok, failed = 0, 0
+    ok, failed = 0, malformed
     for data in fixtures:
         detail, _ = _check_fixture(guard, data)
         fid = str(data["id"])
@@ -321,12 +324,11 @@ def main() -> int:
             cwd=str(guard.parent.parent), timeout=30,
         )
         status_out = done.stdout.decode("utf-8", errors="replace")
-        status_lines = [l for l in status_out.splitlines() if l.strip()]
         if done.returncode != 0:
             status_ok, status_detail = False, f"exit {done.returncode}"
-        elif status_lines != [EXPECTED_STATUS_LINE]:
-            actual = status_lines[0] if status_lines else "(empty)"
-            status_ok, status_detail = False, f"expected '{EXPECTED_STATUS_LINE}', got {actual!r}"
+        elif status_out.splitlines() != [EXPECTED_STATUS_LINE] or done.stderr:
+            status_ok = False
+            status_detail = f"expected only '{EXPECTED_STATUS_LINE}', got {status_out!r}"
         else:
             print(EXPECTED_STATUS_LINE)
     else:
@@ -337,7 +339,7 @@ def main() -> int:
         print(f"--status: FAILED {status_detail}")
         failed += 1
 
-    n = len(fixtures)
+    n = len(fixtures) + malformed
     print(f"cases: {n}; ok: {ok}; failed: {failed}")
     return 0 if (ok == n and failed == 0) else 1
 

@@ -13,7 +13,7 @@ covers the AC-named edge rows of odd/P160-hooks/outcomes/O-03-pycache-rule.md:
                      under it) still blocks a staged cache (root-anchored listing)
     home-precedence  both staged rule violations -> the home-path reason wins and the
                      cache read never runs
-    no-scan          git status / git add -A / Write payload / commit with absent,
+    no-scan          git status / git add -A / Write and Edit payloads / commit with absent,
                      empty or non-string cwd -> no staged read at all, rule 3 allows
     read-independence  a FAILED home-path read does not suppress the cache read: a
                      staged cache still blocks (pycache)
@@ -38,6 +38,8 @@ covers the AC-named edge rows of odd/P160-hooks/outcomes/O-03-pycache-rule.md:
                      with the fixed argv (no retries)
     nonexistent-cwd  a payload cwd naming a NONEXISTENT directory allows and runs no
                      staged read (`_read_staged`'s isdir short-circuit -> no match)
+    non-repo-cwd     a payload cwd in an existing directory outside any repository: both
+                     reads run once, git fails, and the commit is allowed
     exact-cache-path an index entry exactly `scripts/__pycache__` blocks via the
                      exact-path branch of the pycache match
     invalid-utf8     staged bytes that are not valid UTF-8 exercise the home-path
@@ -47,7 +49,8 @@ Private PATH proxies observe the guard's git argv and delegate normal reads to a
 pre-resolved real git; they can simulate a missing executable, a nonzero exit with
 partial stdout, or a five-second timeout. Fixture-setup git calls are separate
 (real git, bounded at 30s) and excluded from guard-read observations. Every guard
-call is a bounded subprocess; stdout is machine-independent (row names only).
+call is a bounded subprocess that must leave every file under the private scratch
+unchanged, and every observed row pins the exact number of git reads; stdout is machine-independent (row names only).
 
 Contract (card section 5):
   pycache_hook_contract.py.main(repo, scratch, mode)
@@ -66,6 +69,7 @@ Contract (card section 5):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -91,6 +95,8 @@ FULL_ROWS = CORE_ROWS + ("nested-cache", "tracked-cache", "untracked-cache",
 # so a guard that keeps partial output fails the row (AC-4).
 PARTIAL_INDEX = "scripts/__pycache__/partial.pyc\0"
 PARTIAL_DIFF = "+/home/" + "alice" + "/partial\n"
+# Files the runner's own proxy and converter write during a guard call.
+OWN_WRITES = ("observe-", "textconv-marker")
 # ROW_FUNCS is defined after the row functions below; `main()` resolves it then.
 
 # The private PATH proxy for Git: observes argv, can simulate a missing executable
@@ -142,6 +148,11 @@ sys.stdout.write(sys.stdin.read())
 '''
 
 REAL_GIT: Optional[str] = None                 # pre-resolved real git (set in main)
+WORK: Optional[Path] = None                    # private scratch directory (set in main)
+
+
+class GuardWrote(Exception):
+    """The guard changed a file under the private scratch directory."""
 
 
 def _git(sandbox: Path, *args: str) -> int:
@@ -160,7 +171,7 @@ def _build_sandbox(scratch: Path, name: str, staged: Optional[Dict[str, str]] = 
     """Throwaway git repo under <scratch> with the requested index/worktree state.
 
     Order matters: `staged` files are written and `git add`ed first (they end up in
-    the index); `post_write` files are written AFTER the add, so they are genuinely
+    the index, `-f` so a global gitignore cannot skip them); `post_write` files are written AFTER the add, so they are genuinely
     present in the worktree but NOT in the index (untracked on disk). A `commit` then
     records only the staged files to HEAD, leaving `post_write` files untracked.
 
@@ -191,7 +202,7 @@ def _build_sandbox(scratch: Path, name: str, staged: Optional[Dict[str, str]] = 
                 return None
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
-        if staged and _git(sandbox, "add", "-A") != 0:
+        if staged and _git(sandbox, "add", "-A", "-f") != 0:
             shutil.rmtree(sandbox, ignore_errors=True)
             return None
         for rel, content in (post_write or {}).items():
@@ -243,10 +254,12 @@ def _cfg(scratch: Path, name: str, fail_ls: str = "delegate",
 
 
 def _payload(cwd: object = None, command: Optional[str] = None, tool: str = "Bash",
-             file_path: Optional[str] = None, include_cwd: bool = True) -> str:
+             file_path: Optional[str] = None, include_cwd: bool = True,
+             extra: Optional[Dict[str, str]] = None) -> str:
     """A realistic PreToolUse payload. `cwd` may be a str, '' or a non-string
-    (e.g. 42) to exercise the absent/empty/non-string cwd gates."""
-    ti: Dict[str, object] = {}
+    (e.g. 42) to exercise the absent/empty/non-string cwd gates. `extra` adds the
+    content fields of a Write or Edit call."""
+    ti: Dict[str, object] = dict(extra or {})
     if command is not None:
         ti["command"] = command
     if file_path is not None:
@@ -257,19 +270,39 @@ def _payload(cwd: object = None, command: Optional[str] = None, tool: str = "Bas
     return json.dumps(data, sort_keys=True)
 
 
+def _snapshot() -> Dict[str, str]:
+    """Path -> type, mode and content hash of everything under WORK (each sandbox, its
+    index and .git included), except the files the proxy and the converter write."""
+    state: Dict[str, str] = {}
+    for base, dirs, files in os.walk(str(WORK)):
+        for name in dirs + files:
+            if name.startswith(OWN_WRITES):
+                continue
+            path = os.path.join(base, name)
+            info = os.lstat(path)
+            digest = ""
+            if name in files and not os.path.islink(path):
+                with open(path, "rb") as f:
+                    digest = hashlib.sha256(f.read()).hexdigest()
+            state[path] = f"{info.st_mode:o} {digest}"
+    return state
+
+
 def _run_guard(guard: Path, payload: str, cwd: Path,
                proxy_dir: Optional[Path] = None, cfg_path: Optional[Path] = None,
                timeout: int = OUTER_TIMEOUT_S) -> Tuple[int, str, str]:
     """Drive the guard via subprocess; return (exit, stdout, stderr).
 
     With `proxy_dir`/`cfg_path`, PATH points at the private git proxy so guard reads
-    are observed / simulated. Never imports the guard; never runs the guarded command."""
+    are observed / simulated. Never imports the guard; never runs the guarded command.
+    Raises GuardWrote when the call changes anything under the private scratch."""
     env = None
     if proxy_dir is not None:
         env = dict(os.environ)
         env["PATH"] = str(proxy_dir) + os.pathsep + env.get("PATH", "")
         if cfg_path is not None:
             env["LG_PROXY_CFG"] = str(cfg_path)
+    before = _snapshot()
     try:
         done = subprocess.run(
             [sys.executable, "-I", "-B", str(guard)],
@@ -278,6 +311,8 @@ def _run_guard(guard: Path, payload: str, cwd: Path,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         return -1, "", type(error).__name__
+    if _snapshot() != before:
+        raise GuardWrote
     return (done.returncode,
             done.stdout.decode("utf-8", errors="replace"),
             done.stderr.decode("utf-8", errors="replace"))
@@ -322,11 +357,21 @@ def _read_obs(observe_path: Path) -> List[List[str]]:
     return out
 
 
+def _assert_reads(observe_path: Path, *kinds: str) -> str:
+    """The guard ran exactly these git reads ('diff', 'ls-files'), in this order: a retry,
+    a missing read or any other git call fails."""
+    seen = ["diff" if _is_diff(a) else "ls-files" if _is_ls(a) else "other"
+            for a in _read_obs(observe_path)]
+    if seen != list(kinds):
+        return f"FAILED git reads {seen} (expected {list(kinds)})"
+    return "ok"
+
+
 def _assert_block(code: int, out: str, err: str, reason: str) -> str:
     """exit 2 + empty stdout + exact stderr 'loop_guard: blocked: <reason>\\n'."""
     if code != 2:
         return f"FAILED guard exit {code} (expected 2)"
-    if out.strip():
+    if out:
         return "FAILED guard printed stdout"
     if err != f"loop_guard: blocked: {reason}\n":
         return f"FAILED stderr is not exactly 'loop_guard: blocked: {reason}'"
@@ -337,7 +382,7 @@ def _assert_allow(code: int, out: str, err: str) -> str:
     """exit 0 + empty stdout/stderr."""
     if code != 0:
         return f"FAILED guard exit {code} (expected 0)"
-    if out.strip() or err.strip():
+    if out or err:
         return "FAILED guard printed output"
     return "ok"
 
@@ -363,7 +408,7 @@ def row_nested_cwd(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> st
 
 def row_home_precedence(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
     """Both staged rule violations: the home-path reason wins and the cache read never
-    runs (a proxy observation proves no ls-files call)."""
+    runs (the proxy observes the one home-path read and nothing else)."""
     sandbox = _build_sandbox(scratch, "home-precedence", staged={
         "odd/evidence/gen-home.txt": ("/home/" + "alice" + "/secret\n"),
         "scripts/__pycache__/guard.pyc": "x\n",
@@ -377,15 +422,13 @@ def row_home_precedence(guard: Path, scratch: Path, proxy_dir: Path, mode: str) 
         res = _assert_block(code, out, err, "home-path")
         if res != "ok":
             return res
-        if any(_is_ls(a) for a in _read_obs(obs)):
-            return "FAILED cache read ran despite a home-path match"
-        return "ok"
+        return _assert_reads(obs, "diff")
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
 
 
 def row_no_scan(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
-    """git status / git add -A / a Write payload / commit with absent, empty or
+    """git status / git add -A / Write and Edit payloads / commit with absent, empty or
     non-string cwd: no staged read occurs at all and rule 3 allows."""
     sandbox = _build_sandbox(scratch, "no-scan",
                              staged={"scripts/__pycache__/guard.pyc": "x\n"})
@@ -397,7 +440,11 @@ def row_no_scan(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
             ("status", dict(command="git status", include_cwd=True, cwd=str(sandbox))),
             ("add", dict(command="git add -A", include_cwd=True, cwd=str(sandbox))),
             ("write", dict(tool="Write", file_path="reports/O-03.md",
-                           include_cwd=True, cwd=str(sandbox))),
+                           include_cwd=True, cwd=str(sandbox),
+                           extra={"content": "clean\n"})),
+            ("edit", dict(tool="Edit", file_path="reports/O-03.md",
+                          include_cwd=True, cwd=str(sandbox),
+                          extra={"old_string": "clean", "new_string": "cleaner"})),
             ("no-cwd", dict(command="git commit -m 'x'", include_cwd=False)),
             ("empty-cwd", dict(command="git commit -m 'x'", include_cwd=True, cwd="")),
             ("nonstr-cwd", dict(command="git commit -m 'x'", include_cwd=True, cwd=42)),
@@ -407,7 +454,7 @@ def row_no_scan(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
             code, out, err = _run_guard(guard, payload, sandbox, proxy_dir, cfg)
             if code != 0:
                 return f"FAILED {label}: guard exit {code} (expected 0)"
-            if out.strip() or err.strip():
+            if out or err:
                 return f"FAILED {label}: guard printed output"
         if _read_obs(obs):
             return "FAILED a staged read ran for a non-scan payload"
@@ -419,7 +466,7 @@ def row_no_scan(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
 def row_read_independence(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
     """A failed home-path read never suppresses the cache read, and its partial stdout
     (a home path) is discarded: a staged cache still blocks with the pycache reason, and
-    the ls-files read demonstrably ran."""
+    each read ran exactly once."""
     sandbox = _build_sandbox(scratch, "read-independence",
                              staged={"scripts/__pycache__/guard.pyc": "x\n"})
     if sandbox is None:
@@ -432,60 +479,62 @@ def row_read_independence(guard: Path, scratch: Path, proxy_dir: Path, mode: str
         res = _assert_block(code, out, err, "pycache")
         if res != "ok":
             return res
-        if not any(_is_ls(a) for a in _read_obs(obs)):
-            return "FAILED cache read did not run after a failed home-path read"
-        return "ok"
+        return _assert_reads(obs, "diff", "ls-files")
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
 
 
 def row_read_failures(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
     """A failing cache read (nonzero with partial stdout; missing git executable; in
-    --full also a simulated 5s timeout) on a clean commit supplies no match and no raw
-    dependency stderr is shown. The partial stdout names a cache entry, so using it would
-    block."""
+    --full also a simulated 5s timeout of each read) on a clean commit supplies no match
+    and no raw dependency stderr is shown, and no read is retried. The partial stdout
+    matches the rule of the failed read, so using it would block."""
     sandbox = _build_sandbox(scratch, "read-failures",
                              staged={"odd/evidence/clean.txt": "clean\n"})
     if sandbox is None:
         return "FAILED sandbox git init/add failed"
     try:
         # (a) nonzero exit with partial stdout on the cache read (fast, both modes)
-        cfg, _obs = _cfg(scratch, "read-failures", fail_ls="nonzero",
+        cfg, obs = _cfg(scratch, "read-failures", fail_ls="nonzero",
                          partial=PARTIAL_INDEX)
         payload = _payload(str(sandbox), command="git commit -m 'deliver O-03'")
         code, out, err = _run_guard(guard, payload, sandbox, proxy_dir, cfg)
         if code != 0:
             return f"FAILED nonzero-read: guard exit {code} (expected 0)"
-        if out.strip() or err.strip():
+        if out or err:
             return "FAILED nonzero-read: guard printed raw dependency output"
+        res = _assert_reads(obs, "diff", "ls-files")
+        if res != "ok":
+            return f"FAILED nonzero-read: {res.removeprefix('FAILED ')}"
         # (b) missing git executable (PATH without git)
         no_git = scratch / "no-git-bin"
         no_git.mkdir(exist_ok=True)
         code2, out2, err2 = _run_guard_no_git(guard, payload, sandbox, no_git)
         if code2 != 0:
             return f"FAILED missing-git: guard exit {code2} (expected 0)"
-        if out2.strip() or err2.strip():
+        if out2 or err2:
             return "FAILED missing-git: guard printed raw dependency output"
         if mode != "--full":
             return "ok"
-        # (c) simulated 5s timeout on the cache read (slow, --full only). The proxy
-        # writes partial stdout before sleeping, so the guard must discard the partial
-        # output and still allow (TimeoutExpired-with-partial-stdout -> no match).
-        cfg_t, obs_t = _cfg(scratch, "read-failures-timeout", fail_ls="timeout",
-                            partial=PARTIAL_INDEX)
-        start = time.perf_counter()
-        code3, out3, err3 = _run_guard(guard, payload, sandbox, proxy_dir, cfg_t)
-        elapsed = time.perf_counter() - start
-        if code3 != 0:
-            return f"FAILED timeout-read: guard exit {code3} (expected 0)"
-        if out3.strip() or err3.strip():
-            return "FAILED timeout-read: guard printed raw dependency output"
-        # Non-vacuous: when the cache read was actually invoked (rule 3 present), the
-        # guard must have waited on the timeout (>= 3s). On a guard without rule 3 the
-        # read does not exist, so this bound is skipped.
-        if any(_is_ls(a) for a in _read_obs(obs_t)) and elapsed < 3.0:
-            return (f"FAILED timeout-read: guard returned in {elapsed:.1f}s "
-                    f"despite invoking the cache read (timeout not exercised)")
+        # (c) simulated 5s timeout of each read in turn (slow, --full only). The proxy
+        # writes partial stdout that would match before it sleeps, so the guard must
+        # discard it, must not retry, and must still allow.
+        for label, fail, partial in (("cache", {"fail_ls": "timeout"}, PARTIAL_INDEX),
+                                     ("home-path", {"fail_diff": "timeout"}, PARTIAL_DIFF)):
+            cfg_t, obs_t = _cfg(scratch, f"read-failures-timeout-{label}",
+                                partial=partial, **fail)
+            start = time.perf_counter()
+            code3, out3, err3 = _run_guard(guard, payload, sandbox, proxy_dir, cfg_t)
+            elapsed = time.perf_counter() - start
+            if code3 != 0:
+                return f"FAILED {label} timeout-read: guard exit {code3} (expected 0)"
+            if out3 or err3:
+                return f"FAILED {label} timeout-read: guard printed raw dependency output"
+            res = _assert_reads(obs_t, "diff", "ls-files")
+            if res != "ok":
+                return f"FAILED {label} timeout-read: {res.removeprefix('FAILED ')}"
+            if elapsed < 3.0:
+                return f"FAILED {label} timeout-read: the timeout was not exercised"
         return "ok"
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
@@ -545,7 +594,7 @@ def row_tracked_cache(guard: Path, scratch: Path, proxy_dir: Path, mode: str) ->
     if sandbox is None:
         return "FAILED sandbox git init/add failed"
     try:
-        if _git(sandbox, "add", "-A") != 0:
+        if _git(sandbox, "add", "-A", "-f") != 0:
             return "FAILED git add failed"
         payload = _payload(str(sandbox), command="git commit -m 'deliver O-03'")
         code, out, err = _run_guard(guard, payload, sandbox)
@@ -662,17 +711,10 @@ def row_read_commands(guard: Path, scratch: Path, proxy_dir: Path, mode: str) ->
         res = _assert_block(code, out, err, "pycache")
         if res != "ok":
             return res
-        obs_lines = _read_obs(obs)
-        diffs = [a for a in obs_lines if _is_diff(a)]
-        lss = [a for a in obs_lines if _is_ls(a)]
-        if len(diffs) != 1:
-            return f"FAILED home-path read count {len(diffs)} (expected 1)"
-        if len(lss) != 1:
-            return f"FAILED cache read count {len(lss)} (expected 1)"
-        if len(obs_lines) != 2:
-            return f"FAILED unexpected git calls observed ({len(obs_lines)})"
-        if not (_is_diff(obs_lines[0]) and _is_ls(obs_lines[1])):
-            return "FAILED read order is not home-path (diff) then pycache (ls-files)"
+        res = _assert_reads(obs, "diff", "ls-files")
+        if res != "ok":
+            return res
+        diffs, lss = ([a] for a in _read_obs(obs))
         for a in diffs:
             if a[0] != "-C" or a[2:] != ["diff", "--cached", "--no-color",
                                          "--no-ext-diff", "--no-textconv"]:
@@ -722,9 +764,7 @@ def row_non_repo_cwd(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> 
         res = _assert_allow(code, out, err)
         if res != "ok":
             return res
-        if not any(_is_diff(a) for a in _read_obs(obs)):
-            return "FAILED no staged read was attempted for a non-repository cwd"
-        return "ok"
+        return _assert_reads(obs, "diff", "ls-files")
     finally:
         shutil.rmtree(plain, ignore_errors=True)
 
@@ -755,7 +795,7 @@ def row_invalid_utf8(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> 
         target = sandbox / "odd" / "evidence" / "bytes.txt"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"line with \xff\xfe byte\n")
-        if _git(sandbox, "add", "-A") != 0:
+        if _git(sandbox, "add", "-A", "-f") != 0:
             return "FAILED git add failed"
         cfg, obs = _cfg(scratch, "invalid-utf8")
         payload = _payload(str(sandbox), command="git commit -m 'deliver O-03'")
@@ -763,9 +803,7 @@ def row_invalid_utf8(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> 
         res = _assert_allow(code, out, err)
         if res != "ok":
             return res
-        if not any(_is_diff(a) for a in _read_obs(obs)):
-            return "FAILED home-path read did not run for the invalid-UTF-8 commit"
-        return "ok"
+        return _assert_reads(obs, "diff", "ls-files")
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
 
@@ -817,7 +855,7 @@ def main() -> int:
     guard = repo / GUARD_REL
     if not guard.is_file():
         return fail("scripts/loop_guard.py missing")
-    global REAL_GIT
+    global REAL_GIT, WORK
     REAL_GIT = shutil.which("git")
     if not REAL_GIT:
         return fail("git executable not found")
@@ -827,11 +865,13 @@ def main() -> int:
         scratch.mkdir(parents=True, exist_ok=True)
         # Everything is written under one private directory, removed on every exit path.
         with tempfile.TemporaryDirectory(prefix="pycache-edge-", dir=str(scratch)) as tmp:
-            work = Path(tmp)
+            work = WORK = Path(tmp)
             proxy_dir = _setup_proxy(work)
             for name in (FULL_ROWS if mode == "--full" else CORE_ROWS):
                 try:
                     detail = ROW_FUNCS[name](guard, work, proxy_dir, mode)
+                except GuardWrote:
+                    detail = "FAILED guard changed files under the private scratch"
                 except OSError as error:
                     detail = f"FAILED row setup ({type(error).__name__})"
                 print(f"{name}: {detail}")

@@ -3,5 +3,5 @@ nested-cwd: FAILED guard exit 0 (expected 2)
 home-precedence: ok
 no-scan: ok
 read-independence: FAILED guard exit 0 (expected 2)
-read-failures: ok
+read-failures: FAILED nonzero-read: git reads ['diff'] (expected ['diff', 'ls-files'])
 textconv-inert: ok
