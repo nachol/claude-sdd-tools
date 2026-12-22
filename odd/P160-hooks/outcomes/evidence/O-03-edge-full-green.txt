@@ -13,6 +13,7 @@ commit-flags: ok
 cwd-boundary: ok
 read-commands: ok
 nonexistent-cwd: ok
+non-repo-cwd: ok
 exact-cache-path: ok
 invalid-utf8: ok
 pycache: ok

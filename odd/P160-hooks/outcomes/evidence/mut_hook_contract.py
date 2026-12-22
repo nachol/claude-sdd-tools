@@ -4,7 +4,7 @@
 CLI:
   python3 -I -B mut_hook_contract.py <repo> <scratch>
 
-For each row (B0, S1, S2, T1..T4, H1..H3, P1..P3, T5) it copies <repo> to a fresh
+For each row (B0, S1, S2, T1..T4, H1..H3, P1..P3, T5, T6) it copies <repo> to a fresh
 <scratch>/<row>, applies one mutation, runs `python3 -I -B C/scripts/lint_plugin.py C`,
 and requires check 18 (`hook contract: `) to fire exactly as the row specifies. Prints
 one '<row>: ok|FAILED <detail>' line per row and a final
@@ -36,12 +36,14 @@ Rows (cards O-01 AC-1/AC-6/AC-5, O-02 AC-1/AC-6/AC-7 and O-03 AC-6):
   P3  — the guard's `_staged_has_pycache` disabled (always False, home-path stays
         functional) -> lint exits 1, 'self-test gate' (rule-2 blocks do not mask
         an absent rule 3).
-  T5  — `scripts/__pycache__` removed from the enforced-hook skill line (the
-        prohibition stays) -> lint exits 1, 'loop skill does not name the pycache rule'.
+  T5  — `scripts/__pycache__` removed from the enforced-hook skill line (its only
+        mention in the skill) -> lint exits 1, 'loop skill does not name the pycache rule'.
+  T6  — `scripts/loop_guard.py` reduced to a bare `loop_guard` on that line -> lint
+        exits 1, 'loop skill does not name the pycache rule'.
 
 Contract (cards O-01 section 5.3 / O-02 section 5.6 / O-03 section 5.6):
   mut_hook_contract.py.main(repo, scratch)
-    Validates:  repo -> an existing directory; scratch -> an existing directory
+    Validates:  repo -> an existing directory; scratch -> a writable directory outside repo
     Fails with: rows whose lint outcome does not match the declared defect -> '<row>: FAILED'
     Invariants: reads repo, writes only under scratch; never imports the guard or the lint
                 script; stdout is machine-independent (repo-relative paths only)
@@ -54,6 +56,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -278,6 +281,15 @@ def mutate(repo: Path, copy: Path, row: str) -> None:
                                         "scripts/__pycache_-off", line, count=1)
                     break
             p.write_text("\n".join(lines), encoding="utf-8")
+    elif row == "T6":
+        p = copy / SKILL_REL
+        if p.is_file():
+            lines = p.read_text(encoding="utf-8").split("\n")
+            for idx, line in enumerate(lines):
+                if "scripts/loop_guard.py" in line and "scripts/__pycache__" in line:
+                    lines[idx] = line.replace("scripts/loop_guard.py", "loop_guard")
+                    break
+            p.write_text("\n".join(lines), encoding="utf-8")
 
 
 ROWS: Dict[str, Tuple[str, List[str]]] = {}
@@ -299,15 +311,50 @@ ROWS["P2"] = ("B-pycache-staged expected flipped to allow", ["self-test gate"])
 ROWS["P3"] = ("guard _staged_has_pycache disabled (home-path functional)", ["self-test gate"])
 ROWS["T5"] = ("scripts/__pycache__ removed from the enforced-hook skill line",
               ["loop skill does not name the pycache rule"])
+ROWS["T6"] = ("scripts/loop_guard.py reduced to loop_guard on the enforced-hook line",
+              ["loop skill does not name the pycache rule"])
 
 ROW_ORDER = ("B0", "S1", "S2", "T1", "T2", "T3", "T4", "H1", "H2", "H3",
-             "P1", "P2", "P3", "T5")
+             "P1", "P2", "P3", "T5", "T6")
 
 
 def check(trial: Path) -> Tuple[int, str]:
     """Run lint on the mutated copy; return (lint exit, first hook-contract line)."""
     code, out = _run_lint(trial / "scripts" / "lint_plugin.py", trial, trial.parent)
     return code, _first_hook_line(out)
+
+
+def run_row(repo: Path, trial: Path, row: str) -> str:
+    """Copy `repo` to `trial`, apply `row`, lint the copy; return 'ok' or 'FAILED <detail>'.
+
+    Validates:  row -> a ROW_ORDER id; trial -> a path under the private scratch
+    Fails with: copy or mutation OSError / shutil.Error -> 'FAILED setup (<type>)'
+    Invariants: the copy is removed on every exit path; never writes to repo
+    """
+    try:
+        shutil.copytree(repo, trial, ignore=IGNORED)
+        mutate(repo, trial, row)
+        code, hook = check(trial)
+        if row == "B0":
+            artifacts = ((trial / HOOKS_REL).is_file()
+                         and (trial / GUARD_REL).is_file()
+                         and (trial / HARNESS_REL).is_file()
+                         and (trial / WIRED_RUNNER).is_file()
+                         and (trial / PYCACHE_RUNNER).is_file()
+                         and all((trial / FIXTURES_REL / n).is_file() for n in ALLOW_FIXTURES))
+            if code == 0 and artifacts:
+                return "ok"
+            return (f"FAILED baseline copy must be green and seed the artifacts: lint exit "
+                    f"{code}, artifacts present: {artifacts}; got: {hook or '(none)'}")
+        _, expects = ROWS[row]
+        if code == 1 and check_message(hook, expects):
+            return "ok"
+        return (f"FAILED (lint exit {code}; expected exit 1 with a 'hook contract: ' line "
+                f"naming {expects}); got: {hook or '(none)'}")
+    except OSError as error:
+        return f"FAILED setup ({type(error).__name__})"
+    finally:
+        shutil.rmtree(trial, ignore_errors=True)
 
 
 def main() -> int:
@@ -319,48 +366,25 @@ def main() -> int:
     if not repo.is_dir():
         print("FAILED repo <repo> is not a directory", file=sys.stderr)
         return 1
-    if not scratch.is_dir():
-        try:
-            scratch.mkdir(parents=True)
-        except OSError as e:
-            print(f"FAILED scratch not writable: {type(e).__name__}", file=sys.stderr)
-            return 1
+    if scratch.is_relative_to(repo):
+        print("FAILED scratch must be outside the repo", file=sys.stderr)
+        return 1
 
     ok, failed = 0, 0
-    for row in ROW_ORDER:
-        trial = scratch / row
-        if trial.exists():
-            shutil.rmtree(trial)
-        shutil.copytree(repo, trial, ignore=IGNORED)
-        mutate(repo, trial, row)
-        code, hook = check(trial)
-
-        if row == "B0":
-            artifacts = ((trial / HOOKS_REL).is_file()
-                         and (trial / GUARD_REL).is_file()
-                         and (trial / HARNESS_REL).is_file()
-                         and (trial / WIRED_RUNNER).is_file()
-                         and (trial / PYCACHE_RUNNER).is_file()
-                         and all((trial / FIXTURES_REL / n).is_file() for n in ALLOW_FIXTURES))
-            if code == 0 and artifacts:
-                ok += 1
-                print("B0: ok")
-                continue
-            detail = (f"baseline copy must be green and seed the artifacts: "
-                      f"lint exit {code}, artifact(s) missing")
-            failed += 1
-            print(f"B0: FAILED {detail}")
-            continue
-
-        _, expects = ROWS[row]
-        got = check_message(hook, expects)
-        if code == 1 and got:
-            ok += 1
-            print(f"{row}: ok")
-        else:
-            failed += 1
-            print(f"{row}: FAILED (lint exit {code}; expected exit 1 with a "
-                  f"'hook contract: ' line naming {expects}); got: {hook or '(none)'}")
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+        # One private directory for every trial copy, removed on every exit path.
+        with tempfile.TemporaryDirectory(prefix="hook-mut-", dir=str(scratch)) as tmp:
+            for row in ROW_ORDER:
+                detail = run_row(repo, Path(tmp) / row, row)
+                if detail == "ok":
+                    ok += 1
+                else:
+                    failed += 1
+                print(f"{row}: {detail}")
+    except OSError as error:
+        print(f"FAILED scratch setup or cleanup: {type(error).__name__}", file=sys.stderr)
+        return 1
 
     print(f"rows: {len(ROW_ORDER)}; ok: {ok}; failed: {failed}")
     return 0 if failed == 0 else 1

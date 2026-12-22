@@ -14,7 +14,8 @@ per failing check, and exiting 0 iff all hold:
                     check-call sequence is unchanged (cur_main == base_main).
   (b) ceiling      — skills/agentic-backlog/SKILL.md is at most CORE_CEILING_BYTES (83952),
                     so the net-neutral skill change does not break check 17.
-  (c) tree-diff    — every changed/untracked path is under hooks/, is scripts/lint_plugin.py,
+  (c) tree-diff    — vs the merge base with the default branch (so a merged-in main is
+                    not counted): every changed/untracked path is under hooks/, is scripts/lint_plugin.py,
                     scripts/loop_guard*.py, README.md, CLAUDE.md, skills/agentic-backlog/SKILL.md,
                     or odd/P160-hooks/, AND the hooked deliverables (hooks.json, the guard, the
                     harness, the wired runner, the pycache edge runner, the four allow fixtures,
@@ -206,11 +207,23 @@ def _in_scope(path: str) -> bool:
     return False
 
 
+def _diff_base(repo: Path) -> str:
+    """Merge base of HEAD and the default branch; BASELINE_COMMIT when neither ref exists."""
+    for ref in ("origin/main", "main"):
+        code, out = _git(repo, "merge-base", "HEAD", ref)
+        if code == 0 and out.strip():
+            return out.strip()
+    return BASELINE_COMMIT
+
+
 def check_tree_diff(repo: Path) -> List[str]:
     """(c) — every changed/untracked path is in scope and the hooked deliverables exist."""
     problems: List[str] = []
-    _code, tracked = _git(repo, "diff", "--name-only", "--relative", "--no-renames", BASELINE_COMMIT, "--")
-    _code2, untracked = _git(repo, "ls-files", "--others", "--exclude-standard")
+    code, tracked = _git(repo, "diff", "--name-only", "--relative", "--no-renames",
+                         _diff_base(repo), "--")
+    code2, untracked = _git(repo, "ls-files", "--others", "--exclude-standard")
+    if code != 0 or code2 != 0:
+        return ["tree-diff: changed paths not available via git"]
     changed = [p for p in (tracked + "\n" + untracked).splitlines() if p.strip()]
     for p in changed:
         if not _in_scope(p):

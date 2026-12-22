@@ -12,4 +12,5 @@ P1: ok
 P2: ok
 P3: ok
 T5: ok
-rows: 14; ok: 14; failed: 0
+T6: ok
+rows: 15; ok: 15; failed: 0

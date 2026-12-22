@@ -52,8 +52,8 @@ Checks, with the standard library only:
       (a ratchet that outcomes only lower), never above the 1.5.0 size; self-tested on every run.
   18. Hook contract: hooks/hooks.json has a PreToolUse group whose exact-name-alternation matcher
       covers Bash, Write and Edit (J-1); the handler command resolves to scripts/loop_guard.py;
-      both scripts, the four allow fixtures and the three rule-2 and three rule-3 block fixtures
-      exist; the loop skill names the hook and the home-directory and scripts/__pycache__ rules
+      both scripts, the four seed allow fixtures, the three rule-2 block fixtures and the rule-3
+      fixtures (one block, two allow) exist; the loop skill names the hook and the home-directory and scripts/__pycache__ rules
       in its Forbidden section (same line); the README has a '### Hook' section that documents
       the disable path; the self-test Harness passes the semantic gate (SC-1) from a temporary
       directory, the wired-invocation gate (evidence/wired_hook_homepath.py) must print
@@ -4335,7 +4335,8 @@ def _hook_matches(tools: Set[str], matcher: str) -> bool:
 def check_hook_contract(root: Path) -> None:
     """Check 18 — hook contract (O-01 + O-02 + O-03): the PreToolUse hook covers Bash/Write/Edit
     with an exact-name alternation, its handler command resolves to scripts/loop_guard.py,
-    both scripts and the three rule-2 and three rule-3 block fixtures exist, the loop skill names
+    both scripts, the three rule-2 block fixtures and the rule-3 fixtures (one block, two allow)
+    exist, the loop skill names
     the hook and the home-directory and scripts/__pycache__ rules (same line) in its Forbidden
     section, the README has the '### Hook' section and a disable path, the self-test Harness
     passes the semantic gate (SC-1) from a temporary directory, the wired-invocation gate
@@ -4438,8 +4439,7 @@ def check_hook_contract(root: Path) -> None:
             report(skill, 1, HOOK_PREFIX + "loop skill does not name the hook in its Forbidden section", root)
         if HOOK_SKILL_RULE2 not in normalize(forbidden):
             report(skill, 1, HOOK_PREFIX + "loop skill does not name the home-path rule", root)
-        if not any(("scripts/loop_guard.py" in line or HOOK_SKILL_TOKEN in line)
-                   and HOOK_SKILL_RULE3 in line
+        if not any(HOOK_GUARD in line and HOOK_SKILL_RULE3 in line
                    for line in forbidden.split("\n")):
             report(skill, 1, HOOK_PREFIX + "loop skill does not name the pycache rule", root)
 
@@ -4505,7 +4505,8 @@ def check_hook_contract(root: Path) -> None:
         if not pycache_runner.is_file():
             report(pycache_runner, 1, HOOK_PREFIX + f"missing {PYCACHE_RUNNER_REL}", root)
         else:
-            with tempfile.TemporaryDirectory(dir=str(root)) as tmp:
+            # Outside root: the runner rejects a scratch directory inside the repo.
+            with tempfile.TemporaryDirectory() as tmp:
                 code_p, out_p, err_p = _run_helper(
                     pycache_runner, [str(root), str(tmp), "--core"], "", Path(tmp))
             combined_p = out_p + "\n" + err_p

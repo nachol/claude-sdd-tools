@@ -201,6 +201,8 @@ def _check_fixture(guard: Path, fixture: dict) -> Tuple[str, Optional[int]]:
                 return f"FAILED allow: guard exit {code}", code
             if out.strip():
                 return "FAILED allow: guard printed stdout", out
+            if err:
+                return "FAILED allow: guard printed stderr", 1
             median = _median_ms(guard, payload, cwd=run_cwd)
             if median is not None:
                 print(f"latency {fid}: {median:.1f} ms")

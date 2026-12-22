@@ -85,7 +85,12 @@ CORE_ROWS = ("nested-cwd", "home-precedence", "no-scan", "read-independence",
 FULL_ROWS = CORE_ROWS + ("nested-cache", "tracked-cache", "untracked-cache",
                          "deleted-cache", "content-only", "commit-flags",
                          "cwd-boundary", "read-commands",
-                         "nonexistent-cwd", "exact-cache-path", "invalid-utf8")
+                         "nonexistent-cwd", "non-repo-cwd", "exact-cache-path",
+                         "invalid-utf8")
+# Partial stdout of a failed read. Each one would match its rule if the guard used it,
+# so a guard that keeps partial output fails the row (AC-4).
+PARTIAL_INDEX = "scripts/__pycache__/partial.pyc\0"
+PARTIAL_DIFF = "+/home/" + "alice" + "/partial\n"
 # ROW_FUNCS is defined after the row functions below; `main()` resolves it then.
 
 # The private PATH proxy for Git: observes argv, can simulate a missing executable
@@ -412,15 +417,16 @@ def row_no_scan(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
 
 
 def row_read_independence(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
-    """A failed home-path read never suppresses the cache read: a staged cache still
-    blocks with the pycache reason, and the ls-files read demonstrably ran."""
+    """A failed home-path read never suppresses the cache read, and its partial stdout
+    (a home path) is discarded: a staged cache still blocks with the pycache reason, and
+    the ls-files read demonstrably ran."""
     sandbox = _build_sandbox(scratch, "read-independence",
                              staged={"scripts/__pycache__/guard.pyc": "x\n"})
     if sandbox is None:
         return "FAILED sandbox git init/add failed"
     try:
         cfg, obs = _cfg(scratch, "read-independence", fail_diff="nonzero",
-                        partial="partial diff output\n")
+                        partial=PARTIAL_DIFF)
         payload = _payload(str(sandbox), command="git commit -m 'deliver O-03'")
         code, out, err = _run_guard(guard, payload, sandbox, proxy_dir, cfg)
         res = _assert_block(code, out, err, "pycache")
@@ -436,7 +442,8 @@ def row_read_independence(guard: Path, scratch: Path, proxy_dir: Path, mode: str
 def row_read_failures(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
     """A failing cache read (nonzero with partial stdout; missing git executable; in
     --full also a simulated 5s timeout) on a clean commit supplies no match and no raw
-    dependency stderr is shown."""
+    dependency stderr is shown. The partial stdout names a cache entry, so using it would
+    block."""
     sandbox = _build_sandbox(scratch, "read-failures",
                              staged={"odd/evidence/clean.txt": "clean\n"})
     if sandbox is None:
@@ -444,7 +451,7 @@ def row_read_failures(guard: Path, scratch: Path, proxy_dir: Path, mode: str) ->
     try:
         # (a) nonzero exit with partial stdout on the cache read (fast, both modes)
         cfg, _obs = _cfg(scratch, "read-failures", fail_ls="nonzero",
-                         partial="partial ls-files output\n")
+                         partial=PARTIAL_INDEX)
         payload = _payload(str(sandbox), command="git commit -m 'deliver O-03'")
         code, out, err = _run_guard(guard, payload, sandbox, proxy_dir, cfg)
         if code != 0:
@@ -465,7 +472,7 @@ def row_read_failures(guard: Path, scratch: Path, proxy_dir: Path, mode: str) ->
         # writes partial stdout before sleeping, so the guard must discard the partial
         # output and still allow (TimeoutExpired-with-partial-stdout -> no match).
         cfg_t, obs_t = _cfg(scratch, "read-failures-timeout", fail_ls="timeout",
-                            partial="partial ls-files before timeout\n")
+                            partial=PARTIAL_INDEX)
         start = time.perf_counter()
         code3, out3, err3 = _run_guard(guard, payload, sandbox, proxy_dir, cfg_t)
         elapsed = time.perf_counter() - start
@@ -699,6 +706,29 @@ def row_nonexistent_cwd(guard: Path, scratch: Path, proxy_dir: Path, mode: str) 
         shutil.rmtree(missing, ignore_errors=True)
 
 
+def row_non_repo_cwd(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
+    """A commit whose payload cwd is an EXISTING directory outside any git repository
+    allows silently: both reads run, git fails, and neither supplies a match (AC-4)."""
+    try:
+        plain = Path(tempfile.mkdtemp(prefix="non-repo-cwd-", dir=str(scratch)))
+    except OSError:
+        return "FAILED plain directory setup failed"
+    try:
+        if _git(plain, "rev-parse", "--git-dir") == 0:
+            return "FAILED scratch is inside a git repository"
+        cfg, obs = _cfg(scratch, "non-repo-cwd")
+        payload = _payload(str(plain), command="git commit -m 'deliver O-03'")
+        code, out, err = _run_guard(guard, payload, plain, proxy_dir, cfg)
+        res = _assert_allow(code, out, err)
+        if res != "ok":
+            return res
+        if not any(_is_diff(a) for a in _read_obs(obs)):
+            return "FAILED no staged read was attempted for a non-repository cwd"
+        return "ok"
+    finally:
+        shutil.rmtree(plain, ignore_errors=True)
+
+
 def row_exact_cache_path(guard: Path, scratch: Path, proxy_dir: Path, mode: str) -> str:
     """An index entry exactly equal to b'scripts/__pycache__' (a file with that literal
     name) blocks through the exact-path branch of `_staged_has_pycache` (J-1)."""
@@ -756,6 +786,7 @@ ROW_FUNCS = {
     "cwd-boundary": row_cwd_boundary,
     "read-commands": row_read_commands,
     "nonexistent-cwd": row_nonexistent_cwd,
+    "non-repo-cwd": row_non_repo_cwd,
     "exact-cache-path": row_exact_cache_path,
     "invalid-utf8": row_invalid_utf8,
 }
@@ -771,48 +802,48 @@ def main() -> int:
         print("usage: pycache_hook_contract.py <repo> <scratch> <--core|--full>",
               file=sys.stderr)
         return 2
+    final = "pycache-core" if mode == "--core" else "pycache"
+
+    def fail(detail: str) -> int:
+        print(f"{final}: FAILED {detail}", file=sys.stderr)
+        return 1
+
     repo = Path(sys.argv[1]).resolve()
     scratch = Path(sys.argv[2]).resolve()
     if not repo.is_dir():
-        print("FAILED repo is not a directory", file=sys.stderr)
-        return 1
-    if not scratch.is_dir():
-        try:
-            scratch.mkdir(parents=True)
-        except OSError:
-            print("FAILED scratch not writable", file=sys.stderr)
-            return 1
+        return fail("repo is not a directory")
+    if scratch.is_relative_to(repo):
+        return fail("scratch must be outside the repo")
     guard = repo / GUARD_REL
     if not guard.is_file():
-        print("FAILED scripts/loop_guard.py missing", file=sys.stderr)
-        return 1
+        return fail("scripts/loop_guard.py missing")
     global REAL_GIT
     REAL_GIT = shutil.which("git")
     if not REAL_GIT:
-        print("FAILED git executable not found", file=sys.stderr)
-        return 1
-    proxy_dir = _setup_proxy(scratch)
+        return fail("git executable not found")
 
-    rows = FULL_ROWS if mode == "--full" else CORE_ROWS
     failing: List[str] = []
-    for name in rows:
-        detail = ROW_FUNCS[name](guard, scratch, proxy_dir, mode)
-        print(f"{name}: {detail}")
-        if detail != "ok":
-            failing.append(f"{name}: {detail}")
+    try:
+        scratch.mkdir(parents=True, exist_ok=True)
+        # Everything is written under one private directory, removed on every exit path.
+        with tempfile.TemporaryDirectory(prefix="pycache-edge-", dir=str(scratch)) as tmp:
+            work = Path(tmp)
+            proxy_dir = _setup_proxy(work)
+            for name in (FULL_ROWS if mode == "--full" else CORE_ROWS):
+                try:
+                    detail = ROW_FUNCS[name](guard, work, proxy_dir, mode)
+                except OSError as error:
+                    detail = f"FAILED row setup ({type(error).__name__})"
+                print(f"{name}: {detail}")
+                if detail != "ok":
+                    failing.append(f"{name}: {detail}")
+    except OSError as error:
+        return fail(f"scratch setup or cleanup ({type(error).__name__})")
 
-    if mode == "--core":
-        if failing:
-            print(f"pycache-core: FAILED {failing[0]}", file=sys.stderr)
-            return 1
-        print("pycache-core: ok")
-        return 0
     if failing:
-        print(f"pycache: FAILED {failing[0]}", file=sys.stderr)
-        return 1
-    print("pycache: ok")
+        return fail(failing[0])
+    print(f"{final}: ok")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
