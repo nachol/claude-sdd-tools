@@ -395,3 +395,31 @@ links:
 3. A commit whose diff contains a home-directory path is rejected, also when the path is in an evidence file.
 4. The README says what the hook rejects and how to turn it off.
 5. The loop skill names the hook next to each rule it enforces, and lint pins that.
+
+## Run only the affected eval cases at the gate
+
+```yaml
+id: P160-affected-cases
+title: Run only the affected eval cases at the gate
+links:
+  - references/backlog-quality-gate.md
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Let a project run only the eval cases that a unit affects at gate step 2, and the full suite before a release. This takes up change 2 of P150-text-gate, which was dropped from 1.5.0. Three changes:
+1. **Each case declares what it covers.** A smoke case names the skills, agents, references or scripts it covers. The mapping is declared in the case, never guessed. A smoke case without a declaration always runs.
+2. **The gate selects by the diff.** When a project turns this on (off by default), gate step 2 runs the lint plus the cases whose declared files are in the unit's diff, and the cases the unit adds or changes. A change to the lint, the project config or a shared file that no case declares runs the full suite. The gate report lists the cases that ran, the cases that were skipped and the reason for a full run.
+3. **The full suite guards the release.** A release unit always runs the full suite, whatever its diff.
+
+**Why.** On 2026-12-22 the full smoke suite had 28 cases and an estimated list-price cost of $3.57 on Sonnet. Every unit pays it, whatever it changes. The four `qga-*` cases cost $0.91 of that, because they launch an agent that runs on Opus, and they matter only when that agent or what it reads changes.
+
+**Success criteria.**
+1. With the option on, a unit that changes one agent runs the lint plus exactly the cases that declare that agent and the cases without a declaration.
+2. A unit that changes the lint, the project config or an undeclared shared file runs the full suite, and the report says why.
+3. A release unit runs the full suite.
+4. With the option off, the gate behaves as before.
+5. Lint fails when a case declares a path that does not exist.
+6. A selection never passes a unit with zero cases run when its diff changes a skill, an agent, a reference or a script.
+7. The README says how a case declares what it covers and what risk remains: a regression outside the declared files appears only at the next full run.
