@@ -1,0 +1,7 @@
+nested-cwd: ok
+home-precedence: ok
+no-scan: ok
+read-independence: ok
+read-failures: ok
+textconv-inert: ok
+pycache-core: ok

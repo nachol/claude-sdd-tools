@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Mutation Runner for the O-01/O-02 hook contract (SC-3 / SC-5 negations).
+"""Mutation Runner for the O-01/O-02/O-03 hook contract (SC-3 / SC-5 negations).
 
 CLI:
   python3 -I -B mut_hook_contract.py <repo> <scratch>
 
-For each row (B0, S1, S2, T1, T2, T3, T4, H1, H2, H3) it copies <repo> to a fresh
+For each row (B0, S1, S2, T1..T4, H1..H3, P1..P3, T5) it copies <repo> to a fresh
 <scratch>/<row>, applies one mutation, runs `python3 -I -B C/scripts/lint_plugin.py C`,
 and requires check 18 (`hook contract: `) to fire exactly as the row specifies. Prints
 one '<row>: ok|FAILED <detail>' line per row and a final
 'rows: <n>; ok: <n>; failed: <n>'. Exit 0 iff every row passes.
 
-Rows (card O-01 AC-1 / AC-6 / AC-5 and O-02 AC-1 / AC-6 / AC-7):
+Rows (cards O-01 AC-1/AC-6/AC-5, O-02 AC-1/AC-6/AC-7 and O-03 AC-6):
   B0  baseline  — no mutation; on the finished tree lint exits 0 and the hooked
-                  artifacts (hooks.json, guard, harness, the 4 allow fixtures, the
-                  three rule-2 block fixtures and the wired runner) exist.
+                  artifacts (hooks.json, guard, harness, the wired runner, the edge
+                  runner and all ten fixtures) exist.
   S1  — one allow fixture's `expected` flipped to `block`, so the harness's allow
         assertion fails -> lint exits 1 with a 'hook contract: self-test gate:' line.
   S2  — the guard edited to exit 2 on a valid payload, so an allow case fails ->
@@ -30,8 +30,16 @@ Rows (card O-01 AC-1 / AC-6 / AC-5 and O-02 AC-1 / AC-6 / AC-7):
   H2  — the wired runner deleted -> lint exits 1, 'missing .../wired_hook_homepath.py'.
   H3  — the guard replaced with the O-01 allow-by-default guard (rule 2 cannot fire)
         -> lint exits 1 with a 'hook contract: self-test gate:' line.
+  P1  — `B-pycache-staged.json` deleted -> lint exits 1, 'self-test gate'.
+  P2  — `B-pycache-staged`'s `expected` flipped to `allow` -> lint exits 1,
+        'self-test gate'.
+  P3  — the guard's `_staged_has_pycache` disabled (always False, home-path stays
+        functional) -> lint exits 1, 'self-test gate' (rule-2 blocks do not mask
+        an absent rule 3).
+  T5  — `scripts/__pycache__` removed from the enforced-hook skill line (the
+        prohibition stays) -> lint exits 1, 'loop skill does not name the pycache rule'.
 
-Contract (card O-01 section 5.3 / O-02 section 5.6):
+Contract (cards O-01 section 5.3 / O-02 section 5.6 / O-03 section 5.6):
   mut_hook_contract.py.main(repo, scratch)
     Validates:  repo -> an existing directory; scratch -> an existing directory
     Fails with: rows whose lint outcome does not match the declared defect -> '<row>: FAILED'
@@ -58,10 +66,14 @@ FIXTURE_REL = "hooks/fixtures/cases/A-bash-branch.json"
 FIXTURES_REL = "hooks/fixtures/cases"
 WIRED_RUNNER = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                             "wired_hook_homepath.py")
+PYCACHE_RUNNER = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
+                              "pycache_hook_contract.py")
 B_HOME_ARGV = "B-home-path-argv.json"
+B_PYCACHE = "B-pycache-staged.json"
 ALLOW_FIXTURES = (
     "A-bash-branch.json", "A-bash-lint.json", "A-commit-py.json", "A-write-report.json",
     "B-home-path-argv.json", "B-home-path-diff.json", "B-home-path-write.json",
+    "B-pycache-staged.json", "A-pycache-clean.json", "A-pycache-near.json",
 )
 HOOK_PREFIX = "hook contract: "
 
@@ -131,6 +143,35 @@ def _run_lint(lint: Path, root: Path, cwd: Path) -> Tuple[int, str]:
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, str(e)
     return done.returncode, done.stdout.decode("utf-8", errors="replace") + done.stderr.decode("utf-8", errors="replace")
+
+
+def _disable_pycache(guard_src: str) -> str:
+    """Return `guard_src` with `_staged_has_pycache` reduced to `return False`
+    (rule 3 disabled; home-path stays functional). When the function is absent
+    (a guard without rule 3) the source is returned unchanged.
+
+    Validates:  guard_src -> the text of scripts/loop_guard.py
+    Fails with: never raises
+    Invariants: pure; only replaces the `_staged_has_pycache` function body
+    """
+    lines = guard_src.split("\n")
+    out: List[str] = []
+    i = 0
+    replaced = False
+    while i < len(lines):
+        if not replaced and lines[i].startswith("def _staged_has_pycache("):
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("def "):
+                j += 1
+            out.append("def _staged_has_pycache(cwd: str) -> bool:")
+            out.append("    return False")
+            out.append("")
+            i = j
+            replaced = True
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
 
 
 def _first_hook_line(out: str) -> str:
@@ -213,6 +254,30 @@ def mutate(repo: Path, copy: Path, row: str) -> None:
             p.unlink()
     elif row == "H3":
         (copy / GUARD_REL).write_text(O_01_ALLOW_GUARD_SRC, encoding="utf-8")
+    elif row == "P1":
+        p = copy / FIXTURES_REL / B_PYCACHE
+        if p.is_file():
+            p.unlink()
+    elif row == "P2":
+        p = copy / FIXTURES_REL / B_PYCACHE
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            data["expected"] = "allow"
+            p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    elif row == "P3":
+        p = copy / GUARD_REL
+        if p.is_file():
+            p.write_text(_disable_pycache(p.read_text(encoding="utf-8")), encoding="utf-8")
+    elif row == "T5":
+        p = copy / SKILL_REL
+        if p.is_file():
+            lines = p.read_text(encoding="utf-8").split("\n")
+            for idx, line in enumerate(lines):
+                if "scripts/loop_guard.py" in line and "scripts/__pycache__" in line:
+                    lines[idx] = re.sub(r"scripts/__pycache__(?![A-Za-z0-9_/])",
+                                        "scripts/__pycache_-off", line, count=1)
+                    break
+            p.write_text("\n".join(lines), encoding="utf-8")
 
 
 ROWS: Dict[str, Tuple[str, List[str]]] = {}
@@ -229,8 +294,14 @@ ROWS["T4"] = ("home-directory dropped from the skill Forbidden section",
 ROWS["H1"] = ("B-home-path-argv expected flipped to allow", ["self-test gate"])
 ROWS["H2"] = ("wired runner deleted", ["wired_hook_homepath"])
 ROWS["H3"] = ("guard replaced with the O-01 allow-by-default guard", ["self-test gate"])
+ROWS["P1"] = ("B-pycache-staged fixture deleted", ["self-test gate"])
+ROWS["P2"] = ("B-pycache-staged expected flipped to allow", ["self-test gate"])
+ROWS["P3"] = ("guard _staged_has_pycache disabled (home-path functional)", ["self-test gate"])
+ROWS["T5"] = ("scripts/__pycache__ removed from the enforced-hook skill line",
+              ["loop skill does not name the pycache rule"])
 
-ROW_ORDER = ("B0", "S1", "S2", "T1", "T2", "T3", "T4", "H1", "H2", "H3")
+ROW_ORDER = ("B0", "S1", "S2", "T1", "T2", "T3", "T4", "H1", "H2", "H3",
+             "P1", "P2", "P3", "T5")
 
 
 def check(trial: Path) -> Tuple[int, str]:
@@ -269,6 +340,7 @@ def main() -> int:
                          and (trial / GUARD_REL).is_file()
                          and (trial / HARNESS_REL).is_file()
                          and (trial / WIRED_RUNNER).is_file()
+                         and (trial / PYCACHE_RUNNER).is_file()
                          and all((trial / FIXTURES_REL / n).is_file() for n in ALLOW_FIXTURES))
             if code == 0 and artifacts:
                 ok += 1

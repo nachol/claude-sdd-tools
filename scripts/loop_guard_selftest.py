@@ -8,18 +8,19 @@ Runs each PreToolUse fixture under <repo>/hooks/fixtures/cases/ through the guar
 <repo>/scripts/loop_guard.py (via subprocess, never imported), an embedded N-malformed
 deny assertion (the guard fed '{}' and 'not json' must exit 2 with a 'malformed input'
 stderr), and a '--status' assertion (the guard invoked with '--status' must exit 0 and
-print a line containing both 'loop_guard active' and 'allow-by-default'). Each allow
-case additionally requires a median wall-clock of 3 guard runs under 50 ms (NFR-1);
-each block case requires the guard to exit 2 with a stderr carrying 'loop_guard:
-blocked: ' (J-6) and no stdout. A 'cwd_repo': 'git' fixture (O-02 rule 2 staged scan,
-SC-3) is run inside a throwaway temp git repo whose 'staged_files' are staged with
-`git -C <sandbox> add -A`; the guard gets subprocess cwd = and payload 'cwd' =
-<sandbox>, and the sandbox is deleted afterwards. Prints one '<id>: ok|FAILED <detail>'
-line per fixture, an 'N-malformed: ok|FAILED' line, a '--status: ok|FAILED <detail>'
-line, an optional 'latency <id>: X ms' line per allow case that passes (median of 3
-runs), and a final 'cases: <n>; ok: <n>; failed: <n>' summary where <n> is the fixture
-count and the embedded N-malformed and --status assertions are reflected only in
-<failed>. Exit 0 iff every assertion holds.
+print a line equal to the exact banner 'loop_guard active; allow-by-default; rules:
+home-path, pycache'). Each allow case additionally requires a median wall-clock of 3
+guard runs under 50 ms (NFR-1); each block case requires the guard to exit 2 with a
+stderr exactly equal to 'loop_guard: blocked: <fixture.rule>\\n' (the exact per-rule
+reason, J-3/O-03) and no stdout. A 'cwd_repo': 'git' fixture (O-02 rule 2 staged scan
+/ O-03 rule 3 staged scan, SC-3) is run inside a throwaway temp git repo whose
+'staged_files' are staged with `git -C <sandbox> add -A`; the guard gets subprocess
+cwd = and payload 'cwd' = <sandbox>, and the sandbox is deleted afterwards. Prints one
+'<id>: ok|FAILED <detail>' line per fixture, an 'N-malformed: ok|FAILED' line, a
+'--status: ok|FAILED <detail>' line, an optional 'latency <id>: X ms' line per allow
+case that passes (median of 3 runs), and a final 'cases: <n>; ok: <n>; failed: <n>'
+summary where <n> is the fixture count and the embedded N-malformed and --status
+assertions are reflected only in <failed>. Exit 0 iff every assertion holds.
 
 Contract (section 5.3 of odd/P160-hooks/outcomes/O-01-hook-skeleton.md and
 odd/P160-hooks/outcomes/O-02-home-path-rule.md):
@@ -34,11 +35,12 @@ odd/P160-hooks/outcomes/O-02-home-path-rule.md):
                 fails -> it prints '<id>: FAILED <detail>' and exits 1; an allow case whose
                 guard exits !=0 or prints stdout -> FAILED; an allow case whose median
                 latency >= 50 ms -> FAILED; a block case whose guard exit != 2, or whose
-                stderr does not contain 'loop_guard: blocked: ' (J-6), or that prints
-                stdout -> FAILED; a 'cwd_repo': 'git' case whose sandbox cannot be prepared
-                (git init / git add -A failure) -> FAILED; the embedded N-malformed
+                stderr is not exactly 'loop_guard: blocked: <rule>\\n' (J-3/O-03), or that
+                prints stdout -> FAILED; a 'cwd_repo': 'git' case whose sandbox cannot be
+                prepared (git init / git add -A failure) -> FAILED; the embedded N-malformed
                 assertion (guard fed '{}' and 'not json') whose guard does not exit 2 with
-                a 'malformed input' stderr -> FAILED
+                a 'malformed input' stderr -> FAILED; the --status assertion whose guard
+                does not print exactly the declared banner -> FAILED
     Invariants: runs the guard via subprocess (never imports it); a 'cwd_repo': 'git'
                 case prepares a throwaway git repo in a temp dir, writes its staged_files,
                 runs `git -C <sandbox> add -A`, then runs the guard with subprocess cwd =
@@ -62,6 +64,9 @@ LATENCY_MAX_MS = 50.0                       # NFR-1 bound (map), AC-4 failure pa
 FIXTURES_REL = Path("hooks") / "fixtures" / "cases"
 GUARD_REL = Path("scripts") / "loop_guard.py"
 ALLOWED_EXPECTED = ("allow", "block")
+# The exact --status banner (O-03): RULES = ("home-path", "pycache"). A guard
+# without rule 3 prints 'rules: home-path' and fails the --status assertion.
+EXPECTED_STATUS_LINE = "loop_guard active; allow-by-default; rules: home-path, pycache"
 
 
 def _run_guard(guard: Path, payload: str,
@@ -206,8 +211,12 @@ def _check_fixture(guard: Path, fixture: dict) -> Tuple[str, Optional[int]]:
             return f"FAILED block: guard exit {code} (expected 2)", code
         if out.strip():
             return "FAILED block: guard printed stdout", out
-        if "loop_guard: blocked: " not in err:
-            return "FAILED block: guard stderr does not contain 'loop_guard: blocked: '", 1
+        # Exact per-rule reason (J-3 / O-03): a home-path block must never satisfy a
+        # pycache fixture and vice versa, so the whole stderr line is pinned.
+        expected_err = f"loop_guard: blocked: {fixture['rule']}\n"
+        if err != expected_err:
+            return (f"FAILED block: guard stderr is not exactly "
+                    f"'loop_guard: blocked: {fixture['rule']}'"), 1
         return "ok", None
     finally:
         if sandbox is not None:
@@ -296,10 +305,11 @@ def main() -> int:
         print("N-malformed: FAILED guard did not exit 2 with a 'malformed input' stderr")
         failed += 1
 
-    # AC-4 (--status): the guard's self-report must exit 0 and print a single
-    # line carrying both 'loop_guard active' and 'allow-by-default'.  The report
-    # line is styled '--status: ok|FAILED <detail>' (leading '-' so check 18's
-    # per-fixture ok-line regexp does not count it as a fixture).
+    # AC-5 (--status, O-03): the guard's self-report must exit 0 and print exactly
+    # one line: the full declared banner 'loop_guard active; allow-by-default;
+    # rules: home-path, pycache' (a guard missing rule 3 prints 'rules: home-path'
+    # and fails here). The report line is styled '--status: ok|FAILED <detail>'
+    # (leading '-' so check 18's per-fixture ok-line regexp does not count it).
     status_ok = True
     status_detail = ""
     if guard.is_file():
@@ -309,15 +319,14 @@ def main() -> int:
             cwd=str(guard.parent.parent), timeout=30,
         )
         status_out = done.stdout.decode("utf-8", errors="replace")
-        status_line = next(
-            (l for l in status_out.splitlines()
-             if "loop_guard active" in l and "allow-by-default" in l), "")
+        status_lines = [l for l in status_out.splitlines() if l.strip()]
         if done.returncode != 0:
             status_ok, status_detail = False, f"exit {done.returncode}"
-        elif not status_line:
-            status_ok, status_detail = False, "no 'loop_guard active' + 'allow-by-default' line"
+        elif status_lines != [EXPECTED_STATUS_LINE]:
+            actual = status_lines[0] if status_lines else "(empty)"
+            status_ok, status_detail = False, f"expected '{EXPECTED_STATUS_LINE}', got {actual!r}"
         else:
-            print(status_line)
+            print(EXPECTED_STATUS_LINE)
     else:
         status_ok, status_detail = False, f"{GUARD_REL} missing"
     if status_ok:

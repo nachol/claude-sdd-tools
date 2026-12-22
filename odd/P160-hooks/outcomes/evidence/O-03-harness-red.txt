@@ -1,0 +1,19 @@
+latency A-bash-branch: 22.8 ms
+A-bash-branch: ok
+latency A-bash-lint: 22.8 ms
+A-bash-lint: ok
+latency A-commit-py: 22.3 ms
+A-commit-py: ok
+latency A-pycache-clean: 24.3 ms
+A-pycache-clean: ok
+latency A-pycache-near: 24.6 ms
+A-pycache-near: ok
+latency A-write-report: 22.8 ms
+A-write-report: ok
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-home-path-write: ok
+B-pycache-staged: FAILED block: guard exit 0 (expected 2)
+N-malformed: ok
+--status: FAILED expected 'loop_guard active; allow-by-default; rules: home-path, pycache', got 'loop_guard active; allow-by-default; rules: home-path'
+cases: 10; ok: 9; failed: 2
