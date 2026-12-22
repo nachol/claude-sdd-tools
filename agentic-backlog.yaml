@@ -7,7 +7,7 @@ commands:
   lint: "python3 -I scripts/lint_plugin.py"
   # Smoke evals: real Claude runs of the plugin's agents on fixtures (~$0.45 per run).
   # No Bash is granted, so they also run where the Bash sandbox is unavailable.
-  test: "claude plugin eval . --tag smoke --ablation none --runs 1 --trust-plugin --no-publish --scaffold --threshold 1"
+  test: "claude plugin eval . --tag smoke --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --threshold 1"
 
 cleanup:
   paths:
