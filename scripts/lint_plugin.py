@@ -52,11 +52,13 @@ Checks, with the standard library only:
       (a ratchet that outcomes only lower), never above the 1.5.0 size; self-tested on every run.
   18. Hook contract: hooks/hooks.json has a PreToolUse group whose exact-name-alternation matcher
       covers Bash, Write and Edit (J-1); the handler command resolves to scripts/loop_guard.py;
-      both scripts, the four allow fixtures and the three rule-2 block fixtures exist; the loop
-      skill names the hook and the home-directory rule in its Forbidden section; the README has
-      a '### Hook' section that documents the disable path; the self-test Harness passes the
-      semantic gate (SC-1) from a temporary directory, and the wired-invocation gate
-      (evidence/wired_hook_homepath.py) must print 'wired: ok' from a temp scratch (D-6).
+      both scripts, the four seed allow fixtures, the three rule-2 block fixtures and the rule-3
+      fixtures (one block, two allow) exist; the loop skill names the hook and the home-directory and scripts/__pycache__ rules
+      in its Forbidden section (same line); the README has a '### Hook' section that documents
+      the disable path; the self-test Harness passes the semantic gate (SC-1) from a temporary
+      directory, the wired-invocation gate (evidence/wired_hook_homepath.py) must print
+      'wired: ok' from a temp scratch (D-6), and the rule-3 edge gate
+      (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -4308,6 +4310,10 @@ HOOK_RULE2_IDS = {"B-home-path-argv", "B-home-path-diff", "B-home-path-write"}
 HOOK_SKILL_RULE2 = "home-directory"          # normalized rule-2 token in the Forbidden section
 WIRED_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                                 "wired_hook_homepath.py")
+HOOK_RULE3_IDS = {"B-pycache-staged", "A-pycache-clean", "A-pycache-near"}
+HOOK_SKILL_RULE3 = "scripts/__pycache__"
+PYCACHE_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
+                                  "pycache_hook_contract.py")
 
 
 def _hook_matches(tools: Set[str], matcher: str) -> bool:
@@ -4327,18 +4333,21 @@ def _hook_matches(tools: Set[str], matcher: str) -> bool:
 
 
 def check_hook_contract(root: Path) -> None:
-    """Check 18 — hook contract (O-01 + O-02): the PreToolUse hook covers Bash/Write/Edit
+    """Check 18 — hook contract (O-01 + O-02 + O-03): the PreToolUse hook covers Bash/Write/Edit
     with an exact-name alternation, its handler command resolves to scripts/loop_guard.py,
-    both scripts and the three rule-2 block fixtures exist, the loop skill names the hook and
-    the home-directory rule in its Forbidden section, the README has the '### Hook' section
-    and a disable path, the self-test Harness passes the semantic gate (SC-1) from a
-    temporary directory, and the wired-invocation gate (evidence/wired_hook_homepath.py,
-    D-6) must print 'wired: ok' from a temp scratch.
+    both scripts, the three rule-2 block fixtures and the rule-3 fixtures (one block, two allow)
+    exist, the loop skill names
+    the hook and the home-directory and scripts/__pycache__ rules (same line) in its Forbidden
+    section, the README has the '### Hook' section and a disable path, the self-test Harness
+    passes the semantic gate (SC-1) from a temporary directory, the wired-invocation gate
+    (evidence/wired_hook_homepath.py, D-6) must print 'wired: ok' from a temp scratch, and the
+    rule-3 edge gate (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; each violation -> one report(...) line prefixed HOOK_PREFIX
-    Invariants: read-only; runs the Harness via _run_helper from a TemporaryDirectory
-                (cwd is the temp dir, argv the real root); appends to `problems` only
+    Invariants: read-only; runs the Harness and the wired / pycache-edge runners via
+                _run_helper from a TemporaryDirectory (cwd is the temp dir, argv the real
+                root); appends to `problems` only
     """
     try:
         hooks_path = root / HOOK_JSON_PATH
@@ -4430,6 +4439,9 @@ def check_hook_contract(root: Path) -> None:
             report(skill, 1, HOOK_PREFIX + "loop skill does not name the hook in its Forbidden section", root)
         if HOOK_SKILL_RULE2 not in normalize(forbidden):
             report(skill, 1, HOOK_PREFIX + "loop skill does not name the home-path rule", root)
+        if not any(HOOK_GUARD in line and HOOK_SKILL_RULE3 in line
+                   for line in forbidden.split("\n")):
+            report(skill, 1, HOOK_PREFIX + "loop skill does not name the pycache rule", root)
 
         readme_section = ""
         readme = root / HOOK_README
@@ -4462,6 +4474,7 @@ def check_hook_contract(root: Path) -> None:
         gate_ok = (code == 0 and failed == 0 and bool(expected_ids)
                    and HOOK_SEED_IDS.issubset(expected_ids)
                    and HOOK_RULE2_IDS.issubset(expected_ids)
+                   and HOOK_RULE3_IDS.issubset(expected_ids)
                    and len(ok_ids) == len(expected_ids) and set(expected_ids).issubset(ok_ids)
                    and "N-malformed: ok" in combined.splitlines())
         if not gate_ok:
@@ -4483,6 +4496,24 @@ def check_hook_contract(root: Path) -> None:
                 fail_lines_w = [l for l in combined_w.splitlines() if "FAILED" in l]
                 first_w = fail_lines_w[0] if fail_lines_w else _first_line(combined_w)
                 report(wired_runner, 1, HOOK_PREFIX + f"wired gate: {first_w}", root)
+
+        # The rule-3 core edge gate (O-03): run evidence/pycache_hook_contract.py --core
+        # from a TemporaryDirectory with argv [<root>, <tmp>, "--core"] and require exit 0
+        # + 'pycache-core: ok'. A timeout is a gate failure. The wired home-path gate above
+        # stays unchanged.
+        pycache_runner = root / PYCACHE_RUNNER_REL
+        if not pycache_runner.is_file():
+            report(pycache_runner, 1, HOOK_PREFIX + f"missing {PYCACHE_RUNNER_REL}", root)
+        else:
+            # Outside root: the runner rejects a scratch directory inside the repo.
+            with tempfile.TemporaryDirectory() as tmp:
+                code_p, out_p, err_p = _run_helper(
+                    pycache_runner, [str(root), str(tmp), "--core"], "", Path(tmp))
+            combined_p = out_p + "\n" + err_p
+            if code_p != 0 or "pycache-core: ok" not in combined_p:
+                fail_lines_p = [l for l in combined_p.splitlines() if "FAILED" in l]
+                first_p = fail_lines_p[0] if fail_lines_p else _first_line(combined_p)
+                report(pycache_runner, 1, HOOK_PREFIX + f"pycache edge gate: {first_p}", root)
     except (OSError, ValueError, UnicodeError, RuntimeError, RecursionError) as error:
         report(root / HOOK_JSON_PATH, 1,
                HOOK_PREFIX + f"cannot check hook contract ({type(error).__name__})", root)

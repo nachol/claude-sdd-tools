@@ -1,0 +1,5 @@
+argv: ok
+diff: ok
+clean: ok
+clean-latency: 26 ms
+wired: ok
