@@ -139,8 +139,9 @@ skip: <names sorted, separated by ", ", or "none">
 
 1. `full-run path changed: <path>`
 2. `case left the suite: <name>`: a suite case at the base is not one at `HEAD` (deleted, or its tag removed)
-3. `unsupported case layout: <path>`: a `prompt.md` or `case.yaml` deeper than a direct child folder, outside `<cases_dir>/results/`; a case folder name that does not match `CASE_NAME`; a case that sets a `name` other than its folder name; or tags that cannot be read, when a `tag` is configured. `prompt.md` and `case.yaml` of one case that set different tags count as unreadable. The details (revision, printed path) are assumptions A-1 to A-4 of the plan
-4. `no case declares <path>`
+3. `unsupported case layout: <path>`: a `prompt.md` or `case.yaml` deeper than a direct child folder, outside `<cases_dir>/results/`; a symbolic link or submodule in place of the cases folder, a case folder, `prompt.md`, `case.yaml` or `covers.txt`; a case folder name that does not match `CASE_NAME`; a case that sets a `name` other than its folder name; or tags that cannot be read, when a `tag` is configured (a mapping indented as a whole or in flow style cannot be read). `prompt.md` and `case.yaml` of one case that set different tags count as unreadable. The details (revision, printed path) are assumptions A-1 to A-4 of the plan
+4. `no suite case found`: no suite case at `HEAD`, as with a wrong `cases_dir` or `tag`
+5. `no case declares <path>`
 
 Every character of a path outside printable ASCII is printed as `?`, so the output always has the fixed number of lines.
 
@@ -149,11 +150,13 @@ The script file is written only when `<k>` is at least 1. An older file at that 
 ```bash
 rc=0
 echo 'affected case: <name>'
-( <command with every {case} replaced by the name> ) || rc=$?
+(
+<command with every {case} replaced by the name>
+) || rc=$?
 exit $rc
 ```
 
-The two middle lines repeat for each selected case, in sorted order. All cases run even after a failure; the exit status is that of the last failing case.
+The lines between the first and the last repeat for each selected case, in sorted order. All cases run even after a failure; the exit status is that of the last failing case.
 
 ### 3.5 Configuration
 
@@ -189,18 +192,18 @@ N/A — the gate report carries the helper's output verbatim; the configuration 
 ### 4.1 Core Flows
 
 **Selection** (helper):
-1. Validate the configuration. Resolve the base. List changed paths with `git diff --no-renames --name-only -z <base> HEAD`, so a rename is a deletion plus an addition.
+1. Validate the configuration. Resolve the base. List changed paths with `git diff --no-renames --ignore-submodules=none --name-only -z <base> HEAD`, so a rename is a deletion plus an addition.
 2. Read the cases, their tags and names at both revisions, and the declarations at the base.
-3. Classify each changed path, first match wins: full-run path → full run; inside the folder of a case that exists at `HEAD` → that case is selected when it is a suite case; matched by the base declaration of at least one suite case that is still one at `HEAD` → those cases are selected; matched by `no_case_paths` → nothing; otherwise → full run.
-4. Add every suite case without a valid declaration at the base. An empty or invalid declaration counts as none.
+3. Check each changed path. A full-run path gives a full run. Every suite case (at the base and at `HEAD`) whose base declaration matches the path is selected. A path inside a case folder also selects that case when it is a suite case; a folder counts as a case folder only when it is a case at `HEAD` and either was one at the base or did not exist there, so a unit cannot turn an existing helper folder into a case to hide a change in it. A path with no declaration, no case folder and no match in `no_case_paths` gives a full run.
+4. Add every suite case without a valid declaration at the base. An empty or invalid declaration counts as none. A declaration with an entry that names no file or folder at the base is invalid.
 5. Print the result; write the script when at least one case is selected.
 
 **Gate step 2.4, only when `commands.affected_cases` is set:** build, lint, suite reuse check, then selection, then pre-flight, then the run.
 1. A reused gate ends step 2 as before and runs no selection.
-2. Run the helper from the repository root under `timeout 120`. Copy its output verbatim to the report under gate step 2.
+2. When `commands.test` is unset (an auto-detected command may hold the build and the lint) or `commands.test_summary` is set (one case's summary would hide another case that ran nothing), do the full run with a fixed report line and no selection. Otherwise run the helper from the repository root under `timeout 120`. Copy its output verbatim to the report under gate step 2.
 3. `full run`, a non-zero exit or any other output: run `commands.test` as when the option is unset. For the last two, write `affected cases: full run - helper failed (exit <n>)` to the report.
-4. `<k>` is 0: neither the pre-flight nor any test command runs. The `commands.test_summary` rule and the "Nothing ran" check do not apply. The build and the lint decide step 2.
-5. Otherwise run `bash -o pipefail .agentic-backlog/gate/<item>-affected.sh` as the test command: same lock, same log name `test`, same `commands.test_summary` rule, "Nothing ran" check and fix-pass handoff.
+4. `<k>` is 0: neither the pre-flight nor any test command runs. The "Nothing ran" check does not apply. The build and the lint decide step 2.
+5. Otherwise run `bash -o pipefail .agentic-backlog/gate/<item>-affected.sh` as the test command: same lock, same log name `test`, same fix-pass handoff. The "Nothing ran" check applies to each case's part of the log.
 6. `suite_head`: a passing subset, or a zero-case selection, leaves it unchanged; a failing subset sets it to `null`; a full run writes it as before.
 
 **Gate step 2.2, only when the option is set:** record as a verifier-integrity fact each `covers.txt` that the diff adds, changes or deletes.
@@ -222,7 +225,9 @@ N/A — the gate report carries the helper's output verbatim; the configuration 
 | EC-9 | A path is both declared and in `no_case_paths` | the declaration wins |
 | EC-10 | A non-suite case (for example tag `manual`) changes | not selected; its folder is known, so no full run |
 | EC-11 | Shallow clone without a merge base | exit 4, so a full run |
-| EC-12 | The cases folder does not exist at one or both revisions | no cases there; the other rules apply |
+| EC-12 | The cases folder does not exist at `HEAD`, or no case has the configured `tag` | full run, `no suite case found` |
+| EC-13 | A case declares a file in another case's folder | both cases are selected |
+| EC-14 | The unit adds `prompt.md` to an existing folder that is not a case, and changes another file there | full run, unless a base declaration matches |
 
 ### 4.3 Concurrency and Thread Safety
 
@@ -273,7 +278,7 @@ A git failure → `io error`, exit 4. No git output is forwarded beyond its firs
 - Lint check 19 is self-tested on every run, like checks 16 to 18. It verifies: every `evals/*/covers.txt` has at least one entry, valid syntax, no duplicates, and entries that exist with the right type; every file under `agents/`, `skills/` or `references/` that exists in the repository and that a case names by that path in its `prompt.md`, `case.yaml`, `fixture.sh` or graders is matched by the case's declaration, when it has one; the config key in the skill, the template and README; the helper's fixed strings in `references/backlog-quality-gate.md`; the README sentences of SC-7. It runs the helper's self-tests in temporary directories. The helper's own tests live in the lint, as for the other helpers.
 - The skill row is short and points to the reference. The bytes come from tightening the existing `commands.preflight` and `commands.reuse_suite` rows, keeping every string that lint pins. The mask and narrowing note leaves the `commands.preflight` row only because the skill states it in two other places.
 
-Declarations of the existing smoke cases, first version. Step 2.5 of the plan corrects this table and is the governing one:
+Declarations of the existing smoke cases, first version. The `covers.txt` files in the repository are the governing ones; plan step 2.5 and the review corrected this table:
 
 | Cases | Entries |
 |-------|---------|

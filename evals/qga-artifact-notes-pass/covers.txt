@@ -1,0 +1,3 @@
+agents/quality-gate-agent.md
+references/defensive-programming.md
+references/contract-sweep.md

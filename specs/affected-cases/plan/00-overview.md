@@ -62,3 +62,22 @@ These close details that the spec leaves open. Each one leans to a full run.
 - [ ] `python3 -I -B scripts/lint_plugin.py` prints 0 problems and exits 0
 - [ ] `git diff --name-only origin/main` lists neither `agentic-backlog.yaml` nor `.claude-plugin/plugin.json`
 - [ ] The full smoke suite was not run during delivery
+
+## Changes after the review
+
+The review found 12 defects, 4 of them serious. `spec.md` holds the corrected behaviour, and it wins over the texts of `01-red.md` and `02-green.md` where they differ:
+
+| Change | Rows or text |
+|--------|--------------|
+| A folder is a case only when it was one at the base or is new | `S-hijack-untagged`, `S-hijack-tagged` |
+| A declaration of a file in another case's folder counts | `S-shared-suite`, `S-shared-manual` |
+| No suite case at all is a full run (`no suite case found`) | `S-no-folder`, `S-wrong-tag` |
+| Full run when `commands.test` is unset or `commands.test_summary` is set | gate text |
+| A declaration entry that names nothing at the base makes the declaration invalid | `S-entry-type` |
+| Submodule changes are always listed | `S-submodule` |
+| A link in place of a case or of a file that the helper reads is an unsupported layout | `L-link-*` |
+| Flow-style or indented metadata cannot be read | `L-flow`, `L-indented` |
+| The case command has its own line in the script | `X-status`, with a trailing comment |
+| The gate creates the script folder; the skill names the case command in its mask check | gate text, skill |
+| The `agentic-implement-reports-*` cases declare `references/defensive-programming.md` | `covers.txt` |
+| The template's example is a plugin eval command | template |

@@ -1,0 +1,4 @@
+skills/agentic-odd-deliver/SKILL.md
+skills/odd-deliver/SKILL.md
+references/inline-roles.md
+skills/agentic-implement/SKILL.md
