@@ -100,7 +100,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 | O-03 | Pipeline results drive the item: green, pending, project failure, `infra` retry | stale pipeline is not green; a refused retry blocks as `infra` | O-01 | delivered | high |
 | O-04 | With `--auto-merge` a green MR is merged; without it nothing is merged | moved head refuses the merge; no merge-when-pipeline-succeeds ever | O-03 | delivered | high |
 | O-05 | A failed unit leaves a draft MR that an authorized person resumes by label or `/unblock` | notes below Developer, system notes and old notes are ignored | O-02 | delivered | medium |
-| O-06 | `workflow-status` and `backlog-archive` work on a GitLab repository | MR states are reported; an unreadable MR is reported, not guessed | O-02 | in-progress | low |
+| O-06 | `workflow-status` and `backlog-archive` work on a GitLab repository | MR states are reported; an unreadable MR is reported, not guessed | O-02 | delivered | low |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
@@ -128,6 +128,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 | 2026-12-23 | O-04 | Right after a push the pipeline may not exist yet; the GitHub merge rule checks neither the PR target branch nor refetches after a watch | candidate backlog item for GitHub |
 | 2026-12-23 | O-05 | Internal notes are visible to members only, so quoting one in the public MR description would leak it | none |
 | 2026-12-23 | end-to-end (after O-05) | Five ticks on a private sandbox with Sonnet (about $3.8): item to open MR; green pipeline waits; red pipeline read from its log and fixed, then blocked by the quality gate with a draft MR; resumed by a `/unblock` note and marked ready; merged with `--auto-merge`. No call to `gh` by the loop (the Claude Code CLI itself runs `gh pr view` after a push) | none |
+| 2026-12-23 | O-06 | A read-only status run on gitlab.com needed no new helper operation; the model keeps a pinned line exact in the Result `Error` but may paraphrase it elsewhere | none |
 
 ## 6. Decision Log
 

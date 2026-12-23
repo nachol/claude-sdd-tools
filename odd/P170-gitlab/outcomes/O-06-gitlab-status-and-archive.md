@@ -185,16 +185,16 @@ _forge_status_findings
 
 ## 7. Delivery Record
 
-**Baseline:** `ad2392d`  **Status:** code complete; verification pending before merge.
+**Baseline:** `ad2392d`  **Status:** delivered.
 
 **Done:** steps 1 to 3; new smoke case `workflow-status-reports-gitlab-mrs`; grader `handover-open.md`; lint check 20 extended.
 
-**Tests:** scoped command: `none` (the evals were not run) — lint: `python3 -I scripts/lint_plugin.py` — exit 0. AC-3 verified by the lint mutants; AC-5 demo prints `same`; AC-1, AC-2 and AC-4 not yet verified by a run.
+**Tests:** scoped command: `claude plugin eval . --case 'backlog-archive-*'` and `--case 'workflow-status-*'` (`--model claude-sonnet-5-6 --runs 1 --scaffold --threshold 1`) — 8 passed, 0 failed, 0 skipped (US$0.67) — lint: `python3 -I scripts/lint_plugin.py` — exit 0. AC-3 by the lint mutants; AC-5 demo prints `same`.
+
+**Sandbox run (`workflow-status`, failing `gh` on PATH, US$0.20):** no `gh` call; only `login`, `loop-prs` and `pr-state` from the helper; working tree and `state.json` unchanged; a merged MR was reported against `in-review`; an unknown MR gave `MR not checked: T1 — forge: pr-state: not-found` and `PARTIAL`. Note: under "Needs human attention" the model paraphrased that line; the exact line is in the Result `Error`.
 
 **Demo (read-only, sandbox):** `login`, `loop-prs` and `pr-state` returned the shapes the reference expects (merged MR read as `MERGED`; an unknown number gives `forge: pr-state: not-found`); the host-only origin command printed `gitlab.com`.
 
 **Review:** 3 findings, 3 fixed: items without `pr` were reported as failed reads; the origin URL reached the tool output (now host only); another login's delivered item showed as plain `ready`.
 
 **Deviations:** the routing command prints only the host, not the URL.
-
-**Pending:** the `workflow-status` run on the sandbox with a failing `gh`; the affected smoke cases; the AC-5 eval cases.
