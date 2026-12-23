@@ -39,7 +39,13 @@ The helper's line is one of:
 - The PR number is the MR number, and `pr` holds the MR URL.
 - The PR state block, its rules and `git push` are unchanged.
 - Where this skill needs the loop's own login, use the one that `login` printed.
-- Under `/goal`, a tick that would return `WAITING_EXTERNAL` for an MR returns `STOPPED` with stop reason `MR state is not available on GitLab yet`: waiting cannot show a change.
+- Under `/goal`, the merge watch below takes the place of both watch commands of [Pacing](../skills/agentic-backlog/SKILL.md#pacing). Run it on the oldest open `in-review` MR, with the skill's `<s>`:
+
+  ```bash
+  timeout <s> bash -c 'while python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_forge.py" pr-state --number <n> | grep -q "\"state\": \"OPEN\""; do sleep 60; done'
+  ```
+
+  Then run `pr-state` once more and service a change as Step 1 would; otherwise end `WAITING_EXTERNAL`. A failed read ends the watch; when the second read fails too, end `STOPPED` with the helper's line as the stop reason. When the tick would end `WAITING_EXTERNAL` but no `in-review` MR is open (they are closed without merge), do not watch: end `STOPPED` with stop reason `in-review MRs closed without merge`.
 - "PR for a branch" and the idempotent-create check are already filtered to loop MRs: the same project, authored by the loop's login.
 
 ## Operations
@@ -48,9 +54,9 @@ The helper's line is one of:
 
 | Operation | GitLab form |
 |-----------|-------------|
-| PR state | not available yet |
+| PR state | `pr-state --number '<n>'` (the fields of "PR for a branch"; `<n>` is the last path segment of `pr`) |
 | PR for a branch (loop PRs only) | `pr-for-branch --branch '<branch>'` (newest first; `number`, `state` `OPEN`/`MERGED`/`CLOSED`, `isDraft`, `url`, `headRefName`, `headRefOid`, `isCrossRepository`, `author`, `mergedAt`) |
-| Loop PRs | not available yet |
+| Loop PRs | `loop-prs` (newest first, same fields, already filtered to loop MRs on `agent/` branches); read a body with `pr-body` |
 | PR body | `pr-body --number '<n>'` |
 | Edit PR body | `pr-edit-body --number '<n>' --body-file '<file>'` |
 | PR labels and comments | not available yet |
@@ -71,9 +77,22 @@ The helper's line is one of:
 
 A row marked `not available yet` is not run, and never falls back to `gh`:
 
-- "Loop PRs" and "PR labels and comments" count as a failed trust read.
+- "PR labels and comments" counts as a failed trust read.
 - "Create label" is recorded in the report.
-- An `in-review` item stays as it is, also with `--auto-merge`, and the report says that its MR was not checked. No CI or merge watch runs.
+
+## In-review MRs
+
+For each `in-review` item, read its MR with "PR state", or with "PR for a branch" when the item has no `pr`. A merge is never read from whether the branch exists. A failed read of an `in-review` MR leaves the item `in-review`, never advances it, does not count in `infra_attempts`, and is reported; a later tick reads it again. An `auth` failure still follows [Errors](#errors).
+
+- `MERGED`: "Already merged" in [Step 1](../skills/agentic-backlog/SKILL.md#step-1--service-open-prs) applies as written, also with `--auto-merge`. GitLab may have deleted the source branch: this is normal, never a lost branch.
+- `OPEN`:
+  An open `in-review` MR: the "Conflicts with the default branch" bullet of Step 1 applies; its CI bullets do not run
+  The item stays `in-review` and the report says that its CI was not checked. No merge runs, also with `--auto-merge`. If the re-gate fails and blocks the item, its MR cannot be turned into a draft yet: record that in the report.
+- `CLOSED`:
+  An `in-review` MR closed without merge: leave the item `in-review`
+  Run no Step 1 bullet for it and list it under **Needs human attention**. Reopening the MR is enough to resume.
+
+[Reconstruction](../skills/agentic-backlog/SKILL.md#file-source) applies as written, with "Loop PRs" and "PR body" from the table above. A failed `loop-prs` is a failed trust read. In addition, while `state.json` is missing, a failed `loop-prs` or `pr-body` ends the tick `STOPPED` with the helper's line; when `state.json` exists, start no new item (Step 3) this tick. A merged item may have no branch left, so without the list the loop cannot tell that it was already delivered.
 
 A description line that GitLab would read as a quick action is sent with its slash escaped; the state block line is sent unchanged.
 
@@ -85,7 +104,7 @@ A failed operation exits 1 with one line, `forge: <operation>: <class>`. After t
 |-------|--------------------|
 | `auth` | As `gh` not authenticated in [Git policy](../skills/agentic-backlog/SKILL.md#git-policy--scoped-exception) |
 | `permission` | Report "not permitted"; for "Create PR" it is an `infra` failure |
-| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads |
+| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads and the reads of [In-review MRs](#in-review-mrs) |
 | `unsupported (host <host>)` | End the tick `STOPPED` with the helper's line: `origin` is no longer on `gitlab.com` |
 
 Exit 2 (`forge: <operation>: usage (<text>)`) means a wrong argument or body file, and no call was made: correct it (for example a shorter title) and run the operation again once.

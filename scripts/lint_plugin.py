@@ -5258,7 +5258,15 @@ FG_HELPER = "scripts/agentic_forge.py"
 FG_SELFTEST = "scripts/agentic_forge_selftest.py"
 FG_STEP1 = "Then settle the [provider](#provider) from `git remote get-url origin`."
 FG_STEP1_START = "1. **Repository.**"                                  # the tick-start step 1 line
-FG_CASE_PREFIXES: Tuple[str, ...] = ("detect-", "login-", "create-", "body-", "branch-")
+FG_CASE_PREFIXES: Tuple[str, ...] = ("detect-", "login-", "create-", "body-", "branch-", "state-", "loop-")
+FG_RULES: Tuple[str, ...] = (                       # pinned in the reference, each on one line
+    'An open `in-review` MR: the "Conflicts with the default branch" bullet of Step 1 applies; '
+    'its CI bullets do not run',
+    "An `in-review` MR closed without merge: leave the item `in-review`",
+    """timeout <s> bash -c 'while python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_forge.py" """
+    r"""pr-state --number <n> | grep -q "\"state\": \"OPEN\""; do sleep 60; done'""",
+)
+FG_RETIRED: Tuple[str, ...] = ("MR state is not available on GitLab yet",)
 FG_FORBIDDEN: Tuple[str, ...] = ("glab mr", "glab ci")                  # R-2: `glab api` only
 
 
@@ -5279,6 +5287,8 @@ def _forge_findings(skill: str, reference: str, operations: Tuple[str, ...]) -> 
     for phrase in FG_FORBIDDEN:
         if phrase in reference:
             found.append((FG_REF, f"names '{phrase}'"))
+    found += [(FG_REF, f"lacks the rule '{rule}'") for rule in FG_RULES if rule not in reference]
+    found += [(FG_REF, f"has the retired text '{text}'") for text in FG_RETIRED if text in reference]
     return found
 
 
@@ -5291,7 +5301,7 @@ def _selftest_forge() -> List[str]:
     Invariants: reads and writes no file
     """
     skill = f"{FG_STEP1_START} Stop. {FG_STEP1}\n"
-    reference = "`detect --rest` and `login`\n"
+    reference = "`detect --rest` and `login`\n" + "".join(rule + "\n" for rule in FG_RULES)
     operations = ("detect", "login")
     unrouted = "tick-start step 1 does not route to the Provider section"
     cases: List[Tuple[str, str, str, str]] = [
@@ -5300,6 +5310,9 @@ def _selftest_forge() -> List[str]:
         ("operation", skill, reference.replace("`login`", "login"), "operation 'login' is not named"),
         ("glab-mr", skill, reference + "glab mr create\n", "names 'glab mr'"),
         ("glab-ci", skill, reference + "glab ci status\n", "names 'glab ci'"),
+        ("rule-missing", skill, reference.replace(FG_RULES[0], ""), f"lacks the rule '{FG_RULES[0]}'"),
+        ("rule-retired", skill, reference + FG_RETIRED[0] + "\n",
+         f"has the retired text '{FG_RETIRED[0]}'"),
     ]
     failures = [f"self-test: {label} not detected" for label, mutant, text, expected in cases
                 if expected not in [message for _, message in _forge_findings(mutant, text, operations)]]

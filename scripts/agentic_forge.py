@@ -7,7 +7,10 @@ Usage (the working directory is the repository):
   detect [--rest]                  {"provider": "github"|"gitlab", "host": <str|null>,
                                     "project": <str|null>}
   login                            {"login": <str>}
+  pr-state --number <n>            <MR>
   pr-for-branch --branch <branch>  [<MR>, ...]          newest first
+  loop-prs                         [<MR>, ...]          newest first; loop MRs whose headRefName
+                                                        starts with "agent/"
   pr-create --base <b> --head <b> --title <t> --body-file <f> [--draft]
                                    {"created": <bool>, "pr": <MR>}
   pr-body --number <n>             {"body": <str>}
@@ -38,7 +41,9 @@ import sys
 from typing import Dict, List, NamedTuple, NoReturn, Optional, Sequence, Tuple
 from urllib.parse import quote
 
-OPERATIONS: Tuple[str, ...] = ("detect", "login", "pr-for-branch", "pr-create", "pr-body", "pr-edit-body")
+OPERATIONS: Tuple[str, ...] = ("detect", "login", "pr-state", "pr-for-branch", "loop-prs", "pr-create",
+                               "pr-body", "pr-edit-body")
+LOOP_BRANCH_PREFIX = "agent/"
 GITLAB_HOST = "gitlab.com"
 GITHUB_HOST = "github.com"
 DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S = 30, 60
@@ -322,19 +327,30 @@ def _mr_path(project: str, number: Optional[int] = None) -> str:
     return path if number is None else f"{path}/{number}"
 
 
-def pr_for_branch(project: str, branch: str, timeout: int) -> List[Dict[str, object]]:
-    """The loop MRs of `branch`, in every state, newest first.
+def pr_state(project: str, number: int, timeout: int) -> Dict[str, object]:
+    """MR `number`, in any state.
 
-    Validates:  each MR has every field that normalize reads, with its type
-    Fails with: the classes of api; a bad MR, or more than MAX_PAGES pages -> rejected
-    Invariants: returns only MRs with source project = target project and author = the
-                `GET user` login; all pages or an error, never a partial list
+    Validates:  the MR -> every field that normalize reads, with its type
+    Fails with: the classes of api; a bad MR -> rejected
+    Invariants: one read (repeated once when transient); needs no branch; sends no write
     """
-    login = _login(timeout)
-    query = f"?state=all&source_branch={quote(branch, safe='')}&per_page={PER_PAGE}&page="
+    return normalize(api("GET", _mr_path(project, number), None, timeout))
+
+
+def _loop_mrs(project: str, query: str, login: str, timeout: int) -> List[Dict[str, object]]:
+    """All pages of the MR list for `query`, reduced to loop MRs, newest first.
+    `query` is already quoted and has no page fields.
+
+    Validates:  each MR has every field that normalize reads, with its type (an MR whose
+                source project is null is skipped)
+    Fails with: the classes of api; a bad MR, or more than MAX_PAGES pages -> rejected
+    Invariants: returns only MRs with source project = target project and author = `login`;
+                all pages or an error, never a partial list
+    """
+    path = f"{_mr_path(project)}?{query}&per_page={PER_PAGE}&page="
     found: List[Dict[str, object]] = []
     for page in range(1, MAX_PAGES + 1):
-        batch = api("GET", f"{_mr_path(project)}{query}{page}", None, timeout)
+        batch = api("GET", f"{path}{page}", None, timeout)
         if not isinstance(batch, list):
             raise ForgeError("rejected")
         # GitLab nulls the source of an MR whose fork was deleted: never a loop MR.
@@ -346,6 +362,31 @@ def pr_for_branch(project: str, branch: str, timeout: int) -> List[Dict[str, obj
                     if not mr["isCrossRepository"] and mr["author"] == {"login": login}]
             return sorted(loop, key=lambda mr: mr["number"], reverse=True)
     raise ForgeError("rejected")
+
+
+def pr_for_branch(project: str, branch: str, timeout: int) -> List[Dict[str, object]]:
+    """The loop MRs of `branch`, in every state, newest first.
+
+    Validates:  see _loop_mrs
+    Fails with: the classes of api; a bad MR, or more than MAX_PAGES pages -> rejected
+    Invariants: returns only loop MRs (author = the `GET user` login); all pages or an error
+    """
+    login = _login(timeout)
+    return _loop_mrs(project, f"state=all&source_branch={quote(branch, safe='')}", login, timeout)
+
+
+def loop_prs(project: str, timeout: int) -> List[Dict[str, object]]:
+    """The loop MRs on `agent/` branches, in every state, newest first.
+
+    Validates:  see _loop_mrs
+    Fails with: the classes of api; a bad MR, or more than MAX_PAGES pages -> rejected
+    Invariants: returns only loop MRs (author = the `GET user` login) whose source branch starts
+                with LOOP_BRANCH_PREFIX; all pages or an error; sends no write
+    """
+    login = _login(timeout)
+    # The server filter only keeps the list short; the filter of _loop_mrs is the trusted one.
+    found = _loop_mrs(project, f"state=all&author_username={quote(login, safe='')}", login, timeout)
+    return [mr for mr in found if str(mr["headRefName"]).startswith(LOOP_BRANCH_PREFIX)]
 
 
 def _open_loop_mr(project: str, head: str, timeout: int) -> Optional[Dict[str, object]]:
@@ -526,7 +567,7 @@ def _parser() -> _Parser:
     create.add_argument("--head", type=_ref("--head"), required=True)
     create.add_argument("--title", required=True)
     create.add_argument("--draft", action="store_true")
-    for name in ("pr-body", "pr-edit-body"):
+    for name in ("pr-state", "pr-body", "pr-edit-body"):
         commands[name].add_argument("--number", type=_integer("--number", _MAX_NUMBER), required=True)
     for name in ("pr-create", "pr-edit-body"):
         commands[name].add_argument("--body-file", required=True)
@@ -549,6 +590,10 @@ def _run(args: argparse.Namespace) -> object:
     project = _gitlab_project(args.timeout)
     if operation == "login":
         return {"login": _login(args.timeout)}
+    if operation == "pr-state":
+        return pr_state(project, args.number, args.timeout)
+    if operation == "loop-prs":
+        return loop_prs(project, args.timeout)
     if operation == "pr-for-branch":
         return pr_for_branch(project, args.branch, args.timeout)
     if operation == "pr-create":
