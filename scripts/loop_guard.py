@@ -64,7 +64,7 @@ LEXEME_RE = re.compile(
     r"""|(?P<redirect><<<|<<-?|&>>?|>>|>&|>\||<&|<>|<|>)|(?P<operator>[;&|()\n])|(?P<other>.)""",
     re.DOTALL)
 # Inside double quotes: what can matter. A $( ) opens a new context with its own quotes and heredocs.
-QUOTED_RE = re.compile(r"""\\.|\$\(|["'()\n]|<<<|<<-?[ \t]*\\?["']?(?P<mark>[A-Za-z_][\w-]*)["']?""",
+QUOTED_RE = re.compile(r"""\\.|\$\(\(|\$\(|["'()#\n]|<<<|<<-?[ \t]*\\?["']?(?P<mark>[A-Za-z_][\w-]*)["']?""",
                        re.DOTALL)
 UNESCAPE_RE = re.compile(r"""\\([\\"$`])""")
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
@@ -154,8 +154,8 @@ def _staged_has_home_path(cwd: str) -> bool:
     out = _read_staged(cwd, GIT_DIFF_ARGS)
     if out is None:
         return False
-    added = "\n".join(line for line in out.decode("utf-8", errors="replace").split("\n")
-                      if line.startswith("+"))
+    added = "\n".join(line if line.startswith("+") or not line else "="
+                      for line in out.decode("utf-8", errors="replace").split("\n"))
     return _home_path_in(added)
 
 
@@ -202,12 +202,20 @@ def _quoted_end(command: str, position: int) -> int:
     """
     stack = ['"']
     delimiters: List[str] = []
+    arithmetic = True                                    # a "))" may still be ahead
     while True:
         match = QUOTED_RE.search(command, position)
         if match is None:
             return -1
         text, position = match.group(), match.end()
-        if text == '"':
+        if text == "$((":
+            closing = command.find("))", position) if arithmetic else -1
+            arithmetic = closing >= 0
+            if arithmetic:
+                position = closing + 2
+                continue
+            stack += ["(", "("]
+        elif text == '"':
             if stack[-1] == '"':
                 stack.pop()
                 if not stack:
@@ -222,6 +230,9 @@ def _quoted_end(command: str, position: int) -> int:
             stack.append("(")
         elif text == ")":
             stack.pop()
+        elif text == "#" and command[match.start() - 1] in " \t\n(;&|":
+            newline = command.find("\n", position)
+            position = len(command) if newline < 0 else newline
         elif text == "'":
             position = command.find("'", position) + 1
             if not position:
@@ -242,21 +253,21 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
     """
     found: List[Union[str, List[str]]] = []
     words: List[str] = []
-    word: Optional[str] = None
+    parts: List[str] = []                                # the word being read
     target = heredoc = False                  # the next word: a redirection target, a delimiter
     delimiters: List[str] = []
     position = 0
     arithmetic = True                                    # a "))" may still be ahead
 
     def end_word() -> None:
-        nonlocal word, target, heredoc
-        if word is None:
+        nonlocal target, heredoc
+        if not parts:
             return
         if heredoc:
-            delimiters.append(word)
+            delimiters.append("".join(parts))
         elif not target:
-            words.append(word)
-        word = None
+            words.append("".join(parts))
+        parts.clear()
         target = heredoc = False
 
     while position < len(command):
@@ -264,7 +275,7 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
             closing = command.find("))", position + 3)
             arithmetic = closing >= 0
             if arithmetic:
-                word = (word or "") + command[position:closing + 2]
+                parts.append(command[position:closing + 2])
                 position = closing + 2
                 continue
         match = LEXEME_RE.match(command, position)
@@ -273,7 +284,7 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
         position = match.end()
         if kind == "blank":
             end_word()
-        elif kind == "other" and text == "#" and word is None:
+        elif kind == "other" and text == "#" and not parts:
             newline = command.find("\n", position)
             position = len(command) if newline < 0 else newline
         elif kind == "other" and text == "'":
@@ -282,11 +293,11 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
             closing = _quoted_end(command, position)
             if closing < 0:
                 break
-            word = (word or "") + UNESCAPE_RE.sub(r"\1", command[position:closing - 1])
+            parts.append(UNESCAPE_RE.sub(r"\1", command[position:closing - 1]))
             position = closing
         elif kind == "redirect":
-            if word is not None and word.isdigit():
-                word = None
+            if parts and "".join(parts).isdigit():
+                parts.clear()
             end_word()
             heredoc = text in ("<<", "<<-")
             target = not heredoc
@@ -305,7 +316,7 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
                 text = text[1:-1]
             elif kind == "escape":
                 text = text[1:]
-            word = (word or "") + text
+            parts.append(text)
     end_word()
     if words:
         found.append(words)

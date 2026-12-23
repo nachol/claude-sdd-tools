@@ -77,6 +77,10 @@ def build(scratch: Path) -> dict:
     workdir = new("workdir")                         # "/root" at the end of a line, not of the diff
     (workdir / "Dockerfile").write_text("WORKDIR /" + "root\nUSER x\n", encoding="utf-8")
     git(workdir, "add", "Dockerfile")
+    insert = new("insert")                           # "/root" inserted before an unchanged line
+    commit(insert, "Dockerfile", "FROM a\nUSER x\n")
+    (insert / "Dockerfile").write_text("FROM a\nWORKDIR /" + "root\nUSER x\n", encoding="utf-8")
+    git(insert, "add", "Dockerfile")
     (repos["ahead"] / "sub").mkdir()
     return repos
 
@@ -194,8 +198,12 @@ def rows(repos: dict):
         ("amend-dry-run", "tip", "git commit --amend --dry-run", p),
         ("switch-create-equals", "onmain", "git switch --create=zz && git push -u origin HEAD", p),
         ("default-heads", "ahead", "git push origin heads/main", h),
+        ("subst-comment-quote", "ahead", "x=\"$(ls # it's\n)\"; git push -f", h),
+        ("subst-arithmetic-shift", "ahead", "echo \"$((1<<n)) $(ls\n)\"\ngit push -f", h),
+        ("large-one-word", "ahead", "git push origin unit " + "$((1))" * 800000, p),
         ("home-removed", "removes", "git commit -m 'drop the path'", p),
         ("home-added", "adds", "git commit -m 'deliver'", "home-path"),
+        ("home-word-inserted", "insert", "git commit -m 'image'", p),
         ("home-word-at-line-end", "workdir", "git commit -m 'image'", p),
     ]
     return [(i, str(repos["ahead"] / "sub") if r == "ahead/sub"

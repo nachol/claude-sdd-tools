@@ -990,7 +990,7 @@ The plugin ships a `PreToolUse` hook (`hooks/hooks.json`) that runs the read-onl
 
 A fourth rule, for writes to the human-authored backlog file and the project config while a tick runs, is not enforced yet.
 
-The hook is best-effort and never a security boundary. It reads the command text, so it does not see commands inside `bash -c`, `$( )`, backticks, scripts, aliases or variables, nor `git pull --rebase`, `git update-ref` or `gh api`. "Published" means what the local `origin/<branch>` ref holds. A repository it cannot inspect is never blocked. It is active in every session where the plugin is enabled, not only while the backlog loop runs. To **disable** it, set `"disableAllHooks": true` in a settings file (this turns off every hook, not only this one) or disable the plugin.
+The hook is best-effort and never a security boundary. It reads the command text, so it does not see commands inside `bash -c`, a quoted `$( )`, backticks, scripts, aliases or variables, nor `git pull --rebase`, `git update-ref` or `gh api`. "Published" means what the local `origin/<branch>` ref holds. A repository it cannot inspect is never blocked. It is active in every session where the plugin is enabled, not only while the backlog loop runs. To **disable** it, set `"disableAllHooks": true` in a settings file (this turns off every hook, not only this one) or disable the plugin.
 
 ---
 

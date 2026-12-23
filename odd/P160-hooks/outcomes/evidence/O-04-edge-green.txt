@@ -105,8 +105,12 @@ rebase-quiet-noop: ok
 amend-dry-run: ok
 switch-create-equals: ok
 default-heads: ok
+subst-comment-quote: ok
+subst-arithmetic-shift: ok
+large-one-word: ok
 home-removed: ok
 home-added: ok
+home-word-inserted: ok
 home-word-at-line-end: ok
-rows: 110; failed: 0
+rows: 114; failed: 0
 history: ok
