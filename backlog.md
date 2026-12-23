@@ -423,3 +423,37 @@ links:
 5. Lint fails when a case declares a path that does not exist.
 6. A selection never passes a unit with zero cases run when its diff changes a skill, an agent or a reference.
 7. The README says how a case declares what it covers and what risk remains: a regression outside the declared files appears only at the next full run.
+
+## GitLab support in the backlog loop
+
+```yaml
+id: P170-gitlab
+title: Support GitLab-hosted repositories in agentic-backlog
+links:
+  - skills/agentic-backlog/SKILL.md
+  - references/backlog-rest-fallbacks.md
+status: ready
+```
+
+`agentic-backlog` (1.6.0) only works with GitHub. Every PR, CI, label and comment operation uses `gh`, and `remote.mode: rest` is `gh api`, so it does not help. On a repository whose only remote is gitlab.com, `gh repo view` and `gh pr list` fail with "none of the git remotes configured for this repository point to a known GitHub host". From the skill text (no tick was run): `git push` would succeed, then PR creation would fail, be classified `infra`, and end up tripping the circuit breaker.
+
+**Scope:** the file source on gitlab.com, using `glab`. A `gitlab:<label>` issue source is out of scope.
+
+**What needs a GitLab form:**
+- Provider detection from the `origin` URL (or a config key), including nested group paths: `{o}/{r}` does not fit `group/subgroup/project`.
+- Every row of "Remote operations": MR state, MR for a branch, create, edit body, ready/draft, merge methods, merge, labels, notes, CI status, job logs, retry.
+- Trust rules: `isCrossRepository` maps to `source_project_id != target_project_id`. The `author_association` and collaborator-permission checks behind `/unblock` need an equivalent based on project membership level.
+- CI: classify from the MR's `head_pipeline`; read failed job logs and retry jobs.
+- `--auto-merge`: `glab mr merge` defaults to `--auto-merge=true` (checked on glab 1.53.0), so it must be disabled explicitly. The merge method is mostly a project setting on GitLab, not a free choice per call.
+- Authentication check with `glab auth status`.
+- `workflow-status` and `backlog-archive` also read PR state and need the same forms.
+- `scripts/lint_plugin.py` pins GitHub wording in the skill text; update the pins together with the text.
+
+**Success criteria.**
+1. On a gitlab.com remote with `glab` authenticated, one tick takes a file-source item to an open MR with the state block in its description, without calling `gh`.
+2. A later tick detects a merge done by a human and advances the item.
+3. A red pipeline is classified (project failure or `infra`) and handled as on GitHub.
+4. A draft MR of a blocked item is resumed by the `agent:unblocked` label or by an `/unblock` note from an authorized member; other notes are ignored.
+5. Without `--auto-merge`, no MR is merged or set to merge when the pipeline succeeds.
+6. On an unsupported host, the tick stops at start with a clear reason, before any branch or commit is created.
+7. GitHub behavior is unchanged.
