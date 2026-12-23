@@ -66,7 +66,7 @@ GUARD_REL = Path("scripts") / "loop_guard.py"
 ALLOWED_EXPECTED = ("allow", "block")
 # The exact --status banner (O-03): RULES = ("home-path", "pycache"). A guard
 # without rule 3 prints 'rules: home-path' and fails the --status assertion.
-EXPECTED_STATUS_LINE = "loop_guard active; allow-by-default; rules: home-path, pycache"
+EXPECTED_STATUS_LINE = "loop_guard active; allow-by-default; rules: home-path, pycache, git-history"
 
 
 def _run_guard(guard: Path, payload: str,

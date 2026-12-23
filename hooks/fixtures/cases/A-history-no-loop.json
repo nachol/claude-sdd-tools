@@ -1,0 +1,14 @@
+{
+  "id": "A-history-no-loop",
+  "rule": "git-history",
+  "expected": "allow",
+  "note": "J-1 (O-04): outside a loop repository the rule does nothing.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git push origin main"
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "notes.txt": "x\n"
+  }
+}

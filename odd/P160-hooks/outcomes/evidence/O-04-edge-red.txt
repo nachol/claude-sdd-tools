@@ -1,0 +1,65 @@
+force-long: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-short: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-group: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-lease-value: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-refspec: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-mirror: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-after: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-chain: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-env: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-subshell: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-cd: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-dash-c: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-after-heredoc: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+force-line-two: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-name: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-full: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-src-dst: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-head: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-bare: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-u: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-all: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-delete: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-trunk: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-unset-main: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+default-unset-master: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+amend-published: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+amend-unpublished: ok
+amend-local-branch: ok
+reset-published: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+reset-past-published: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+reset-to-published: ok
+reset-to-ref: ok
+reset-main: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+rebase-published: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+rebase-interactive: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+rebase-unpublished: ok
+rebase-abort: ok
+tick-branch: ok
+tick-switch: ok
+tick-rename: ok
+tick-commit: ok
+tick-push-u: ok
+tick-push-bare: ok
+tick-push-head: ok
+tick-push-redirect: ok
+tick-push-tag: ok
+tick-merge-in: ok
+tick-reset-head: ok
+tick-unstage: ok
+tick-reset-paths: ok
+tick-checkout-ff: ok
+tick-gh-merge: ok
+scope-no-loop: ok
+scope-state-dir: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+scope-sub-folder: FAILED expected (2, 'loop_guard: blocked: git-history\n'), got (0, '')
+scope-cd-out: ok
+text-echo: ok
+text-message: ok
+text-heredoc: ok
+text-grep: ok
+fail-not-repo: ok
+fail-bad-rev: ok
+home-removed: FAILED expected (0, ''), got (2, 'loop_guard: blocked: home-path\n')
+home-added: ok
+rows: 64; failed: 34

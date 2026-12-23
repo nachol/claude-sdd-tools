@@ -1,0 +1,21 @@
+A-bash-branch: ok
+A-bash-lint: ok
+A-commit-py: ok
+A-history-no-loop: ok
+A-history-tick-push: ok
+A-home-path-bash: ok
+A-home-path-cd-commit: ok
+A-home-path-edit: ok
+A-home-path-write: ok
+A-pycache-clean: ok
+A-pycache-near: ok
+A-write-report: ok
+B-history-force-push: ok
+B-history-push-default: ok
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-pycache-staged: ok
+N-malformed: ok
+loop_guard active; allow-by-default; rules: home-path, pycache, git-history
+--status: ok
+cases: 17; ok: 17; failed: 0
