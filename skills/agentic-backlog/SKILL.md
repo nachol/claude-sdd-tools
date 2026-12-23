@@ -155,8 +155,9 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `infra.max_failures` | `3` | The unit is blocked `infra` when `infra_attempts` reaches this number |
 | `commands.allow_narrowing` | `false` | Allow a narrowed test command (e.g. a deliberate `-k "not slow"`); a warning is still written to every report |
 | `commands.test_summary` | unset (summary rule off) | Gate step 2.4, for test runners whose exit status does not reflect failures. A Python `re` pattern with named groups `passed` and `failed` (`skipped` optional), single-quoted in YAML. When set, it applies to the test command's captured output, also when the test command is auto-detected; see [Quality gate](#quality-gate) step 2.4. It is not a command: the masking and narrowing check skips `commands.test_summary`. Validated at [tick start](#tick-start--reconciliation-and-preconditions) step 3 |
-| `commands.preflight` | unset (no pre-flight) | Gate step 2.4: one cheap test case, run right before the test command. When it exits non-zero and its log has an API error, the gate fails `infra` there and the test command does not run. Checked for masks like every gate command, never for narrowing: it names one case by design |
-| `commands.reuse_suite` | `false` | Gate step 2.4 ([Suite reuse](#quality-gate)). Only the literal `true` turns it on: when nothing outside `specs/` and `odd/` changed since the unit's last passing test run, the test command is not run again |
+| `commands.preflight` | unset | Gate step 2.4: one cheap test case, run right before the test command. On a non-zero exit with an API error in its log, the gate fails `infra` without running the test command |
+| `commands.reuse_suite` | `false` | Gate step 2.4 ([Suite reuse](#quality-gate)). Only the literal `true` turns it on: no test rerun when nothing outside `specs/` and `odd/` changed since the unit's last passing test run |
+| `commands.affected_cases` | unset | [Gate](#quality-gate) step 2.4: run only the cases the unit affects |
 | `ci.watch_timeout_s` | `540` | Bounded wait for CI or a human merge per `/goal` turn (max 570, the Bash tool limit minus a margin) |
 | `locks.wait_s` | `1800` | How long a locked command waits for the lock |
 | `inflight.stale_after_s` | `7200` | Only for an owner on another host: an `inflight` entry whose heartbeat is older than this is treated as dead |
@@ -310,7 +311,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    - read the [project config](#project-config);
    - retry `pending_sync` writes (both sources).
 
-   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` included, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
+   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` and `commands.affected_cases.command` too, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
 
    Then **validate the test summary pattern**. If the config on `origin/<default>` sets `commands.test_summary`, copy the pattern by hand from the YAML value into a quoted heredoc: a single-quoted scalar is copied without its quotes and `''` becomes `'`; no other YAML escape is interpreted. Run:
 

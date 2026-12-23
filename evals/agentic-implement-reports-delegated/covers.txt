@@ -1,0 +1,9 @@
+skills/agentic-implement/SKILL.md
+skills/spec-implement/SKILL.md
+references/inline-roles.md
+references/contract-sweep.md
+agents/implement-agent.md
+agents/test-agent.md
+agents/review-agent.md
+agents/docs-agent.md
+references/defensive-programming.md

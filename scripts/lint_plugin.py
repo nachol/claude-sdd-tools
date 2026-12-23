@@ -59,6 +59,11 @@ Checks, with the standard library only:
       directory, the wired-invocation gate (evidence/wired_hook_homepath.py) must print
       'wired: ok' from a temp scratch (D-6), and the rule-3 edge gate
       (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'.
+  19. Affected-cases contract: every evals/*/covers.txt has valid entries that exist and covers
+      each plugin file its case names; commands.affected_cases is documented in the skill, the
+      template and README; the gate reference carries the selection helper's fixed strings and the
+      rules that depend on the key; README says how a case declares its coverage and the remaining
+      risk; the helper (on temporary git repositories) and the check are self-tested on every run.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -81,6 +86,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
@@ -4519,6 +4525,688 @@ def check_hook_contract(root: Path) -> None:
                HOOK_PREFIX + f"cannot check hook contract ({type(error).__name__})", root)
 
 
+# --- Affected-cases contract, check 19 (spec: specs/affected-cases/spec.md) ---
+
+AC_PREFIX = "affected-cases contract: "
+AC_HELPER = "scripts/agentic_affected_cases.py"
+AC_LINT = "scripts/lint_plugin.py"
+AC_SKILL = "skills/agentic-backlog/SKILL.md"
+AC_TEMPLATE = "templates/agentic-backlog.yaml"
+AC_README = "README.md"
+AC_GATE = QG_REF
+AC_KEY = "commands.affected_cases"
+AC_KEY_FILES: Tuple[str, ...] = (AC_SKILL, AC_TEMPLATE, AC_README, AC_GATE)
+AC_ROW = "| `commands.affected_cases` |"                  # line prefix in AC_SKILL and AC_README
+AC_TEMPLATE_LINES: Tuple[str, ...] = (                     # whole lines, trailing whitespace ignored
+    "#     affected_cases:",
+    '#       command: "claude plugin eval . --case {case} --runs 1 --trust-plugin --no-publish"',
+)
+AC_GATE_STRINGS: Tuple[str, ...] = (                       # raw substrings of AC_GATE, report order
+    "When `commands.affected_cases` is unset, skip this block: nothing in it applies.",
+    "**Case declarations changed.** Applies only when `commands.affected_cases` is set",
+    "When `commands.affected_cases` is set, the selection of **Affected cases** runs between the reuse check and the pre-flight.",
+    "when `commands.affected_cases` is set and the test run was a subset",
+    'agentic_affected_cases.py" select',
+    "affected cases: full run - <reason>",
+    "affected cases: <k> of <n> suite cases, <c> changed path(s) since <base, 12 characters>",
+    'run: <names sorted, separated by ", ", or "none">',
+    'skip: <names sorted, separated by ", ", or "none">',
+    "full-run path changed: <path>",
+    "case left the suite: <name>",
+    "unsupported case layout: <path>",
+    "no suite case found",
+    "no case declares <path>",
+    "config: invalid commands.affected_cases (<reason>)",
+    "affected cases: full run - helper failed (exit <n>)",
+    "bash -o pipefail .agentic-backlog/gate/<item>-affected.sh",
+    "affected cases: full run - commands.test is unset",
+    "affected cases: full run - commands.test_summary is set",
+    "A helper failure is never `infra` and never passes a unit",
+    "leaves `suite_head` unchanged",
+    "a failing subset sets it to `null`",
+    "which ends with `GATE_EXIT=0` when they passed",
+)
+AC_README_STRINGS: Tuple[str, ...] = (                     # raw substrings of AC_README (SC-7)
+    "A case declares what it covers in a `covers.txt` file in its folder",
+    "a regression outside the declared files, or in a path listed in `no_case_paths`, appears only at the next full run",
+)
+AC_COVERS_GLOB = "evals/*/covers.txt"
+AC_NAMED_DIRS: Tuple[str, ...] = ("agents", "skills", "references")
+AC_TIMEOUT_S = 60
+AC_WORKERS = 4                     # helper self-test rows run concurrently (each is git-heavy)
+AC_OLD_SCRIPT = "old\n"            # written at the script path before a row's run
+AC_SCRIPT = "gate/BL-1-affected.sh"  # relative to a row's temporary directory, outside its repository
+
+AC_BASE_FILES: Dict[str, str] = {
+    "agents/a.md": "agent a\n",
+    "agents/b.md": "agent b\n",
+    "skills/s/SKILL.md": "skill s\n",
+    "references/r.md": "reference r\n",
+    "scripts/lint.py": "print('lint')\n",
+    "docs/x.md": "doc x\n",
+    "release.txt": "1.0.0\n",
+    "agentic-backlog.yaml": "commands: {}\n",
+    ".claude-plugin/plugin.json": "{}\n",
+    "evals/c-agent/prompt.md": "---\ntags: [smoke, x]\n---\nbody\n",
+    "evals/c-agent/covers.txt": "agents/a.md\n",
+    "evals/c-agent2/prompt.md": '---\ntags:\n  - "smoke"\n---\nbody\n',
+    "evals/c-agent2/covers.txt": "# comment\n\nagents/a.md\nreferences/\n.claude-plugin/plugin.json\n",
+    "evals/c-skill/case.yaml": "name: c-skill\ntags: [smoke]\n",
+    "evals/c-skill/covers.txt": "skills/s/\n",
+    "evals/c-none/prompt.md": "---\ntags: [smoke]\n---\nbody\n",
+    "evals/c-manual/prompt.md": "---\ntags: [manual]\n---\nbody\n",
+    "evals/c-manual/covers.txt": "agents/b.md\n",
+    "evals/results/t/c/prompt.md": "body\n",
+}
+# {"base": repository holding AC_BASE_FILES only}, set while the helper self-tests run.
+_AC_BASE_REPO: Dict[str, Path] = {}
+
+
+class AcCase(NamedTuple):
+    """One helper self-test row. In `out`, <base> stands for the first 12 characters of the merge base."""
+    id: str
+    base_extra: Dict[str, str]            # files added to or replaced in AC_BASE_FILES before the base commit
+    change: Tuple[Tuple[str, ...], ...]   # ("write", path, text) | ("delete", path) | ("move", old, new)
+                                          # | ("link", path, target)
+    args: Tuple[str, ...]                 # options after `select`, without --script
+    stdin: str
+    code: int
+    out: str                              # exact stdout
+    err: str                              # "" (stderr must be empty) or a prefix of stderr
+    script: bool                          # the script file exists after the run
+
+
+def _ac_entry_ok(entry: str) -> bool:
+    """The entry syntax of spec 3.2: relative, "/" separators, no empty, "." or ".." segment
+    (the final empty segment of a folder entry excepted).
+
+    Validates:  entry -> any text
+    Fails with: never fails
+    Invariants: pure; an own copy of the rules, never imported from the helper
+    """
+    if not entry or "\\" in entry:
+        return False
+    segments = (entry[:-1] if entry.endswith("/") else entry).split("/")
+    return all(segment not in ("", ".", "..") for segment in segments)
+
+
+def _ac_entries(text: str) -> List[Tuple[int, str]]:
+    """The entries of a covers.txt text as (1-based line, entry); empty lines and lines that
+    start with "#" are not entries.
+
+    Validates:  text -> any text
+    Fails with: never fails
+    Invariants: pure; an own copy of the rules, never imported from the helper
+    """
+    return [(number, line) for number, line in enumerate(text.splitlines(), start=1)
+            if line and not line.startswith("#")]
+
+
+def _ac_matches(entry: str, path: str) -> bool:
+    """True when `entry` equals `path`, or is a folder entry that `path` starts with (spec 3.2).
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; an own copy of the rules, never imported from the helper
+    """
+    return entry == path or (entry.endswith("/") and path.startswith(entry))
+
+
+def _ac_named(text: str, known: List[str]) -> List[str]:
+    """The paths of `known` that occur in `text` with no [A-Za-z0-9_-] right before them and
+    no [A-Za-z0-9_-], and no "." plus alphanumeric, right after them.
+
+    Validates:  none — internal; known = existing files under AC_NAMED_DIRS
+    Fails with: never fails
+    Invariants: pure; the result is sorted
+    """
+    return sorted(
+        path for path in known
+        if re.search(r"(?<![A-Za-z0-9_-])" + re.escape(path) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", text))
+
+
+def _ac_tree_findings(root: Path) -> List[Tuple[str, int, str]]:
+    """Check every declaration below root: at least one entry, valid syntax, no duplicates,
+    entries that exist with the right type, and every plugin file the case names is declared.
+
+    Validates:  every AC_COVERS_GLOB file below root
+    Fails with: never raises; each violation is one (file, line, message)
+    Invariants: read-only; sorted by file, then line
+    """
+    findings: List[Tuple[str, int, str]] = []
+    known = sorted(path.relative_to(root).as_posix()
+                   for folder in AC_NAMED_DIRS for path in (root / folder).rglob("*") if path.is_file())
+
+    def read(path: Path) -> Optional[str]:
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            findings.append((path.relative_to(root).as_posix(), 1,
+                             f"cannot read file ({type(error).__name__})"))
+            return None
+
+    for covers in sorted(root.glob(AC_COVERS_GLOB)):
+        rel = covers.relative_to(root).as_posix()
+        text = read(covers)
+        if text is None:
+            continue
+        entries = _ac_entries(text)
+        if not entries:
+            findings.append((rel, 1, "declaration has no entry"))
+        declared: List[str] = []
+        for number, entry in entries:
+            if not _ac_entry_ok(entry):
+                findings.append((rel, number, f"bad entry '{entry}'"))
+                continue
+            if entry in declared:
+                findings.append((rel, number, f"duplicate entry '{entry}'"))
+                continue
+            declared.append(entry)
+            target = root / entry.rstrip("/")
+            if not target.exists():
+                findings.append((rel, number, f"'{entry}' does not exist"))
+            elif target.is_dir() and not entry.endswith("/"):
+                findings.append((rel, number, f"'{entry}' is a folder: end it in '/'"))
+            elif not target.is_dir() and entry.endswith("/"):
+                findings.append((rel, number, f"'{entry}' is not a folder"))
+        case = covers.parent
+        sources = [case / "prompt.md", case / "case.yaml", case / "fixture.sh"]
+        sources += sorted((case / "graders").glob("*.md"))
+        named: Set[str] = set()
+        for source in sources:
+            if source.is_file():
+                named.update(_ac_named(read(source) or "", known))
+        for path in sorted(named):
+            if not any(_ac_matches(entry, path) for entry in declared):
+                findings.append((rel, 1, f"case names '{path}' but does not declare it"))
+    return sorted(findings)
+
+
+def _ac_doc_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
+    """The documentation contract: key mentions, template lines, config rows, the gate's fixed
+    strings and the README sentences (SC-4, SC-7, SC-9).
+
+    Validates:  none — internal; texts has the four AC_KEY_FILES, unreadable ones as ""
+    Fails with: never raises; each violation is one (file, message)
+    Invariants: pure
+    """
+    findings = [(rel, f"no mention of '{AC_KEY}'") for rel in AC_KEY_FILES if AC_KEY not in texts[rel]]
+    template = {line.rstrip() for line in texts[AC_TEMPLATE].splitlines()}
+    findings += [(AC_TEMPLATE, f"template missing line '{line}'")
+                 for line in AC_TEMPLATE_LINES if line.rstrip() not in template]
+    findings += [(rel, f"missing config row '{AC_ROW}'") for rel in (AC_SKILL, AC_README)
+                 if not any(line.startswith(AC_ROW) for line in texts[rel].splitlines())]
+    findings += [(AC_GATE, f"missing fixed string '{fixed}'")
+                 for fixed in AC_GATE_STRINGS if fixed not in texts[AC_GATE]]
+    findings += [(AC_README, f"missing sentence '{sentence}'")
+                 for sentence in AC_README_STRINGS if sentence not in texts[AC_README]]
+    return findings
+
+
+def _ac_write(base: Path, rel: str, text: str) -> None:
+    """Write `text` to base/rel, creating parent folders. The name is encoded as UTF-8 whatever
+    the locale is, so that a row can use any path.
+
+    Validates:  none — internal, paths are literals of this module
+    Fails with: OSError
+    Invariants: writes only base/rel and its parent folders
+    """
+    target = os.path.join(os.fsencode(base), rel.encode("utf-8"))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "wb") as handle:
+        handle.write(text.encode("utf-8"))
+
+
+def _ac_base_repo(repo: Path, files: Dict[str, str]) -> None:
+    """Create a git repository at `repo` with one commit on `main` that holds `files`.
+
+    Validates:  none — internal
+    Fails with: RuntimeError (from _cg_git) and OSError
+    Invariants: writes only inside `repo`
+    """
+    repo.mkdir()
+    _cg_git(repo, "init", "-q", "-b", "main")
+    for rel, text in files.items():
+        _ac_write(repo, rel, text)
+    _cg_git(repo, "add", "-A")
+    _cg_git(repo, "commit", "-q", "-m", "base")
+
+
+def _ac_repo(tmp: Path, case: AcCase) -> Path:
+    """Build the repository of one row inside `tmp`: the base commit on `main`, then the branch
+    `unit` (an orphan branch for E-orphan, a moved submodule for S-submodule) with the row's change as one commit.
+
+    Validates:  none — internal, case comes from _ac_cases()
+    Fails with: RuntimeError (from _cg_git); OSError
+    Invariants: writes only inside `tmp`
+    """
+    repo = tmp / "repo"
+    if not case.base_extra and "base" in _AC_BASE_REPO:
+        shutil.copytree(_AC_BASE_REPO["base"], repo)
+    else:
+        _ac_base_repo(repo, {**AC_BASE_FILES, **case.base_extra})
+    if case.id == "E-orphan":
+        _cg_git(repo, "checkout", "-q", "--orphan", "unit")
+        _cg_git(repo, "commit", "-q", "-m", "orphan")
+    elif case.id == "S-submodule":
+        # A moved submodule pointer that the repository's own config asks git to ignore.
+        _ac_write(repo, ".gitmodules",
+                  '[submodule "vendor"]\n\tpath = vendor\n\turl = ./v\n\tignore = all\n')
+        (repo / "vendor").mkdir()
+        _cg_git(repo, "add", ".gitmodules")
+        for commit, branch in (("1" * 40, "unit"), ("2" * 40, "")):
+            _cg_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},vendor")
+            _cg_git(repo, "commit", "-q", "-m", "submodule")
+            if branch:
+                _cg_git(repo, "switch", "-q", "-c", branch)
+    else:
+        _cg_git(repo, "switch", "-q", "-c", "unit")
+    for operation, path, *rest in case.change:
+        if operation == "write":
+            _ac_write(repo, path, rest[0])
+        elif operation == "delete":
+            (repo / path).unlink()
+        elif operation == "link":
+            (repo / path).unlink(missing_ok=True)
+            (repo / path).symlink_to(rest[0])
+        elif operation == "submodule":
+            # The empty folder keeps the entry when the row's change is staged below.
+            (repo / path).mkdir()
+            _cg_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},{path}")
+        else:
+            (repo / rest[0]).parent.mkdir(parents=True, exist_ok=True)
+            _cg_git(repo, "mv", path, rest[0])
+    if case.change:
+        _cg_git(repo, "add", "-A")
+        _cg_git(repo, "commit", "-q", "-m", case.id)
+    return repo
+
+
+def _ac_cases() -> List[AcCase]:
+    """The helper self-test rows: those of plan Step 1.1 and those added after the review.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    default: Dict[str, Optional[str]] = {"--base": "main", "--cases-dir": "evals", "--tag": "smoke"}
+    stdin = "run {case}\n"
+
+    def args(*extra: str, **replace: Optional[str]) -> Tuple[str, ...]:
+        # A keyword (base, cases_dir, tag) replaces a default option; None drops it.
+        options = dict(default)
+        options.update({"--" + name.replace("_", "-"): value for name, value in replace.items()})
+        flat = [part for name, value in options.items() if value is not None for part in (name, value)]
+        return (*flat, "--no-case-path", "scripts/", "--no-case-path", "docs/",
+                "--full-path", "release.txt", *extra)
+
+    def write(path: str, text: str = "changed\n") -> Tuple[str, ...]:
+        return ("write", path, text)
+
+    def prompt(tags: str) -> str:
+        return f"---\ntags: {tags}\n---\nchanged\n"
+
+    def subset(run: str, skip: str, changed: int) -> str:
+        names = [] if run == "none" else run.split(", ")
+        total = len(names) + (0 if skip == "none" else len(skip.split(", ")))
+        return (f"affected cases: {len(names)} of {total} suite cases, {changed} changed path(s) "
+                f"since <base>\nrun: {run}\nskip: {skip}\n")
+
+    def ok(row_id: str, change: Tuple[Tuple[str, ...], ...], run: str, skip: str, changed: int,
+           extra: Optional[Dict[str, str]] = None, options: Optional[Tuple[str, ...]] = None,
+           command: str = stdin) -> AcCase:
+        return AcCase(row_id, extra or {}, change, options or args(), command, 0,
+                      subset(run, skip, changed), "", run != "none")
+
+    def full(row_id: str, change: Tuple[Tuple[str, ...], ...], reason: str,
+             options: Optional[Tuple[str, ...]] = None,
+             extra: Optional[Dict[str, str]] = None) -> AcCase:
+        return AcCase(row_id, extra or {}, change, options or args(), stdin, 0,
+                      f"affected cases: full run - {reason}\n", "", False)
+
+    def config(row_id: str, reason: str, options: Optional[Tuple[str, ...]] = None,
+               command: str = stdin) -> AcCase:
+        return AcCase(row_id, {}, (), options or args(), command, 3,
+                      f"config: invalid commands.affected_cases ({reason})\n", "", False)
+
+    def io_error(row_id: str, options: Optional[Tuple[str, ...]] = None) -> AcCase:
+        return AcCase(row_id, {}, (), options or args(), stdin, 4, "", "io error: ", False)
+
+    others = "c-agent, c-agent2, c-skill"
+    declared_a = "c-agent, c-agent2, c-none"
+    agent_a = (write("agents/a.md"),)
+    status_command = "echo ran {case}; test {case} != c-agent2  # note\n"
+    new_case = write("evals/c-new/prompt.md", prompt("[smoke]"))
+    rows = [
+        ok("S-agent", agent_a, declared_a, "c-skill", 1),
+        ok("S-folder-entry", (write("references/r.md"),), "c-agent2, c-none", "c-agent, c-skill", 1),
+        full("S-config", (write("agentic-backlog.yaml"),), "full-run path changed: agentic-backlog.yaml"),
+        full("S-undeclared", (write("agents/b.md"),), "no case declares agents/b.md"),
+        ok("S-no-case", (write("scripts/lint.py"),), "c-none", others, 1),
+        full("S-release", (write(".claude-plugin/plugin.json"),),
+             "full-run path changed: .claude-plugin/plugin.json",
+             args("--no-case-path", ".claude-plugin/plugin.json")),
+        full("S-full-path", (write("release.txt"),), "full-run path changed: release.txt",
+             args("--no-case-path", "release.txt")),
+        ok("S-zero", (write("docs/x.md"),), "none", "c-agent, c-agent2, c-none, c-skill", 1,
+           extra={"evals/c-none/covers.txt": "agents/b.md\n"}),
+        ok("S-shrink", (write("evals/c-skill/covers.txt", "agents/a.md\n"), write("skills/s/SKILL.md")),
+           "c-none, c-skill", "c-agent, c-agent2", 2),
+        full("S-widen",
+             (write("evals/c-agent/covers.txt", "agents/a.md\nreferences/r.md\nskills/new.md\n"),
+              write("skills/new.md")),
+             "no case declares skills/new.md"),
+        full("S-delete-case",
+             (("delete", "evals/c-skill/case.yaml"), ("delete", "evals/c-skill/covers.txt"),
+              write("skills/s/SKILL.md")),
+             "case left the suite: c-skill"),
+        full("S-untag", (write("evals/c-agent/prompt.md", prompt("[manual]")),),
+             "case left the suite: c-agent"),
+        full("S-new-skill",
+             (write("skills/n/SKILL.md"), new_case, write("evals/c-new/covers.txt", "skills/n/\n")),
+             "no case declares skills/n/SKILL.md"),
+        ok("S-new-case", (new_case,), "c-new, c-none", others, 1),
+        ok("S-delete-file", (("delete", "agents/a.md"),), declared_a, "c-skill", 1),
+        full("S-rename", (("move", "agents/a.md", "agents/z.md"),), "no case declares agents/z.md"),
+        ok("S-rename-out", (("move", "agents/a.md", "docs/a.md"),), declared_a, "c-skill", 2),
+        full("S-loose-file", (write("evals/shared.txt"),), "no case declares evals/shared.txt"),
+        ok("S-empty", (), "c-none", others, 0),
+        full("S-odd-path", (write('we "ird\n\u00e9.txt'),), 'no case declares we "ird??.txt'),
+        ok("S-declared-wins", (write("docs/x.md"),), "c-agent, c-none", "c-agent2, c-skill", 1,
+           extra={"evals/c-agent/covers.txt": "docs/x.md\n"}),
+        ok("S-manual", (write("evals/c-manual/prompt.md", prompt("[manual]")),), "c-none", others, 1),
+        ok("S-case-folder", (write("evals/c-skill/note.txt"),), "c-none, c-skill", "c-agent, c-agent2", 1),
+        ok("S-bad-declaration", (write("scripts/lint.py"),), "c-agent2, c-none, c-skill", "c-agent", 1,
+           extra={"evals/c-skill/covers.txt": "skills/s/\n/abs\n", "evals/c-agent2/covers.txt": "# x\n"}),
+        ok("S-no-tag", agent_a, declared_a, "c-manual, c-skill", 1, options=args(tag=None)),
+        full("S-no-folder", (write("docs/x.md"),), "no suite case found", args(cases_dir="nope")),
+        full("S-wrong-tag", (write("docs/x.md"),), "no suite case found", args(tag="smokey")),
+        # A unit cannot turn an existing helper folder into a case to hide a change in it.
+        full("S-hijack-untagged", (write("evals/lib/setup.sh"), write("evals/lib/prompt.md")),
+             "no case declares evals/lib/prompt.md", extra={"evals/lib/setup.sh": "old\n"}),
+        full("S-hijack-tagged", (write("evals/lib/setup.sh"),
+                                 write("evals/lib/prompt.md", prompt("[smoke]"))),
+             "no case declares evals/lib/prompt.md", extra={"evals/lib/setup.sh": "old\n"}),
+        ok("S-shared-suite", (write("evals/c-skill/data.txt"),), "c-agent, c-none, c-skill",
+           "c-agent2", 1, extra={"evals/c-skill/data.txt": "old\n",
+                                 "evals/c-agent/covers.txt": "evals/c-skill/data.txt\n"}),
+        ok("S-shared-manual", (write("evals/c-manual/data.txt"),), "c-agent, c-none",
+           "c-agent2, c-skill", 1, extra={"evals/c-manual/data.txt": "old\n",
+                                          "evals/c-agent/covers.txt": "evals/c-manual/data.txt\n"}),
+        ok("S-entry-type", (write("scripts/lint.py"),), "c-agent, c-none, c-skill", "c-agent2", 1,
+           extra={"evals/c-skill/covers.txt": "skills/s\n",
+                  "evals/c-agent/covers.txt": "agents/gone.md\n"}),
+        full("S-submodule", (), "no case declares vendor"),
+        full("L-flow", (write("evals/c-skill/case.yaml", '{"name": "c-skill", "tags": ["smoke"]}\n'),),
+             "unsupported case layout: evals/c-skill/case.yaml"),
+        full("L-indented", (write("evals/c-none/prompt.md", "---\n  tags: [smoke]\n---\nx\n"),),
+             "unsupported case layout: evals/c-none/prompt.md"),
+        full("L-deep", (write("evals/g/sub/prompt.md"),),
+             "unsupported case layout: evals/g/sub/prompt.md"),
+        full("L-folder-name", (write("evals/bad name/prompt.md", prompt("[smoke]")),),
+             "unsupported case layout: evals/bad name"),
+        full("L-name", (write("evals/c-skill/case.yaml", "name: other\ntags: [smoke]\n"),),
+             "unsupported case layout: evals/c-skill/case.yaml"),
+        full("L-tags", (write("evals/c-none/prompt.md", prompt("smoke")),),
+             "unsupported case layout: evals/c-none/prompt.md"),
+        full("L-tag-conflict", (write("evals/c-skill/prompt.md", prompt("[other]")),),
+             "unsupported case layout: evals/c-skill/prompt.md"),
+        full("L-link-folder", (("link", "evals/c-link", "c-agent"),),
+             "unsupported case layout: evals/c-link"),
+        full("L-link-file", (("link", "evals/c-agent/covers.txt", "../c-agent2/covers.txt"),),
+             "unsupported case layout: evals/c-agent/covers.txt"),
+        full("L-link-cases", (("link", "linked", "evals"),),
+             "unsupported case layout: linked", args(cases_dir="linked")),
+        full("L-link-prompt", (("link", "evals/c-skill/prompt.md", "../c-agent/prompt.md"),),
+             "unsupported case layout: evals/c-skill/prompt.md"),
+        full("L-link-yaml", (("link", "evals/c-agent/case.yaml", "../c-skill/case.yaml"),),
+             "unsupported case layout: evals/c-agent/case.yaml"),
+        full("L-submodule", (("submodule", "evals/c-sub"),),
+             "unsupported case layout: evals/c-sub"),
+        full("L-tags-twice",
+             (write("evals/c-none/prompt.md", "---\ntags: [smoke]\ntags: [smoke]\n---\nx\n"),),
+             "unsupported case layout: evals/c-none/prompt.md"),
+        full("L-unterminated", (write("evals/c-none/prompt.md", "---\ntags: [smoke]\nx\n"),),
+             "unsupported case layout: evals/c-none/prompt.md"),
+        # Unreadable only at the base: whether the case left the suite cannot be known.
+        full("L-base", (write("evals/c-agent/prompt.md", prompt("[manual]")), write("agents/a.md")),
+             "unsupported case layout: evals/c-agent/prompt.md",
+             extra={"evals/c-agent/prompt.md": prompt("smoke")}),
+        ok("X-status", agent_a, declared_a, "c-skill", 1, command=status_command),
+        config("C-empty", "empty command", command="\n"),
+        config("C-lines", "command has more than one line", command="a {case}\nb\n"),
+        config("C-no-case", "command has no {case}", command="run\n"),
+        config("C-bad-cases-dir", "bad path ../e", args(cases_dir="../e")),
+        config("C-bad-full-path", "bad path /x", args("--full-path", "/x")),
+    ]
+    rows += [config(f"C-protected {entry}", f"protected path {entry}", args("--no-case-path", entry))
+             for entry in ("skills/", "skills", "agents/a.md", "references/r.md", "evals/",
+                           "evals/c-agent/covers.txt")]
+    rows += [
+        config("C-protected-parent", "protected path t/", args("--no-case-path", "t/", cases_dir="t/evals")),
+        config("C-protected-cases-dir", "protected path skills/x/evals", args(cases_dir="skills/x/evals")),
+        config("C-tag", "empty tag", args(tag=" ")),
+        io_error("E-base", args(base="nope")),
+        io_error("E-orphan"),
+        io_error("E-path"),
+        io_error("E-cwd"),
+        io_error("E-script-dir"),
+        # argparse stops before the old script is removed (A-6), so it is still there.
+        AcCase("E-usage", {}, (), args(base=None), stdin, 2, "", "usage: ", True),
+    ]
+    return rows
+
+
+def _ac_one(helper: Path, case: AcCase) -> Optional[str]:
+    """Run one row in its own TemporaryDirectory and return the first mismatch, or None.
+    The rows E-path, E-cwd and E-script-dir change the run's PATH, folder and script path.
+
+    Validates:  none — internal, case comes from _ac_cases()
+    Fails with: RuntimeError (from _cg_git), OSError and subprocess.TimeoutExpired propagate
+    Invariants: writes only inside its TemporaryDirectory; requires a clean status and unchanged
+                HEAD and main afterwards (NFR-3)
+    """
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        repo = _ac_repo(tmp, case)
+        env = _cg_env()
+        cwd = repo
+        script = tmp / AC_SCRIPT
+        if case.id == "E-script-dir":
+            script = tmp / "missing" / "BL-1-affected.sh"
+        else:
+            script.parent.mkdir()
+            script.write_text(AC_OLD_SCRIPT, encoding="utf-8")
+        if case.id == "E-path":
+            (tmp / "empty").mkdir()
+            env["PATH"] = str(tmp / "empty")
+        elif case.id == "E-cwd":
+            cwd = repo / "docs"
+        refs = _cg_git(repo, "rev-parse", "HEAD", "refs/heads/main")
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(helper.resolve()), "select", *case.args,
+             "--script", str(script)],
+            input=case.stdin.encode("utf-8"), env=env, cwd=str(cwd), capture_output=True,
+            timeout=AC_TIMEOUT_S)
+        out = done.stdout.decode("utf-8", errors="replace")
+        err = done.stderr.decode("utf-8", errors="replace")
+        first_err = err.strip().partition("\n")[0]
+        expected = case.out
+        if "<base>" in expected:
+            expected = expected.replace("<base>", _cg_git(repo, "merge-base", "main", "HEAD")[:12])
+        if done.returncode != case.code:
+            return f"exit {done.returncode}, expected {case.code}; stdout {out!r}; stderr: {first_err}"
+        if out != expected:
+            return f"stdout {out!r}, expected {expected!r}"
+        if (not err.startswith(case.err)) if case.err else bool(err):
+            return f"stderr {first_err!r}, expected {case.err!r}"
+        if script.is_file() != case.script:
+            return f"script exists: {script.is_file()}, expected {case.script}"
+        if case.code == 0 and case.script and script.read_text(encoding="utf-8") == AC_OLD_SCRIPT:
+            return "the old script was not replaced"
+        if (_cg_git(repo, "status", "--porcelain")
+                or _cg_git(repo, "rev-parse", "HEAD", "refs/heads/main") != refs):
+            return "the repository changed"
+        if case.id != "X-status":
+            return None
+        names = ("c-agent", "c-agent2", "c-none")
+        wanted = "rc=0\n" + "".join(
+            f"echo 'affected case: {name}'\n"
+            f"(\n{case.stdin[:-1].replace('{case}', name)}\n) || rc=$?\n" for name in names) + "exit $rc\n"
+        text = script.read_bytes()
+        if text != wanted.encode("utf-8"):
+            return f"script {text!r}, expected {wanted!r}"
+        code, out, err = _cg_run(["bash", "-o", "pipefail", str(script)], repo)
+        printed = "".join(f"affected case: {name}\nran {name}\n" for name in names)
+        if code != 1 or out != printed:
+            return f"script run: exit {code}, stdout {out!r}; expected exit 1, stdout {printed!r}"
+    return None
+
+
+def _selftest_affected_helper(helper: Path) -> List[str]:
+    """Run every _ac_cases() row against `helper`, AC_WORKERS at a time.
+
+    Validates:  none — internal, tools checked by the caller
+    Fails with: never raises; one text per failure, "<id>: <detail>"; an exception is
+                "<id>: exception <error>"
+    Invariants: writes only inside a TemporaryDirectory; the working tree is unchanged
+    """
+    def run(case: AcCase) -> Optional[str]:
+        try:
+            detail = _ac_one(helper, case)
+        except Exception as error:  # a self-test must never abort the lint
+            detail = f"exception {error}"
+        return f"{case.id}: {detail}" if detail else None
+
+    try:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw) / "base"
+            _ac_base_repo(base, AC_BASE_FILES)
+            _AC_BASE_REPO["base"] = base
+            try:
+                with ThreadPoolExecutor(max_workers=AC_WORKERS) as pool:
+                    return [failure for failure in pool.map(run, _ac_cases()) if failure]
+            finally:
+                _AC_BASE_REPO.clear()
+    except Exception as error:  # a self-test must never abort the lint
+        return [f"setup: exception {error}"]
+
+
+def _selftest_affected_tree() -> List[str]:
+    """A clean temporary tree gives no finding; one mutant per tree message gives that message.
+
+    Validates:  none — internal
+    Fails with: never raises; one text per failure, "<id>: <detail>"; an exception is
+                "<id>: exception <error>"
+    Invariants: writes only inside a TemporaryDirectory; the working tree is unchanged
+    """
+    covers = "evals/c/covers.txt"
+    good = "# comment\n\nagents/a.md\nskills/s/\n"
+    # The last two names must not count: a longer file name and a longer folder name.
+    prompt = "Read ${CLAUDE_PLUGIN_ROOT}/agents/a.md.\nNot references/r.md.orig nor my-references/r.md\n"
+    clean: Dict[str, str] = {
+        "agents/a.md": "a\n",
+        "skills/s/SKILL.md": "s\n",
+        "references/r.md": "r\n",
+        "evals/c/prompt.md": prompt,
+        "evals/c/graders/g.md": "skills/s/SKILL.md\n",
+        covers: good,
+    }
+    # (id, files that replace those of the clean tree, expected messages)
+    mutants: List[Tuple[str, Dict[str, bytes], List[str]]] = [
+        ("clean", {}, []),
+        ("unreadable", {covers: b"\xff\n"}, ["cannot read file (UnicodeDecodeError)"]),
+        ("no-entry", {covers: b"# c\n\n", "evals/c/prompt.md": b"p\n", "evals/c/graders/g.md": b"g\n"},
+         ["declaration has no entry"]),
+        ("bad-entry", {covers: (good + "/abs\n").encode()}, ["bad entry '/abs'"]),
+        ("duplicate", {covers: (good + "agents/a.md\n").encode()}, ["duplicate entry 'agents/a.md'"]),
+        ("missing", {covers: (good + "agents/no.md\n").encode()}, ["'agents/no.md' does not exist"]),
+        ("folder", {covers: (good + "references\n").encode()},
+         ["'references' is a folder: end it in '/'"]),
+        ("not-folder", {covers: (good + "references/r.md/\n").encode()},
+         ["'references/r.md/' is not a folder"]),
+        ("undeclared", {"evals/c/prompt.md": (prompt + "references/r.md\n").encode()},
+         ["case names 'references/r.md' but does not declare it"]),
+    ]
+    failures: List[str] = []
+    for mutant_id, replaced, expected in mutants:
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                for rel, text in clean.items():
+                    _ac_write(tmp, rel, text)
+                for rel, data in replaced.items():
+                    (tmp / rel).write_bytes(data)
+                found = [message for _, _, message in _ac_tree_findings(tmp)]
+            if found != expected:
+                failures.append(f"{mutant_id}: findings {found!r}, expected {expected!r}")
+        except Exception as error:  # a self-test must never abort the lint
+            failures.append(f"{mutant_id}: exception {error}")
+    return failures
+
+
+def _selftest_affected_docs() -> List[str]:
+    """Texts built from the constants give no finding; removing each constant in turn gives
+    its message.
+
+    Validates:  none — internal
+    Fails with: never raises; one text per failure, "<id>: <detail>"; an exception is
+                "<id>: exception <error>"
+    Invariants: pure
+    """
+    try:
+        clean = {
+            AC_SKILL: f"{AC_ROW}\n",
+            AC_TEMPLATE: "\n".join((AC_KEY, *AC_TEMPLATE_LINES)) + "\n",
+            AC_README: "\n".join((AC_ROW, *AC_README_STRINGS)) + "\n",
+            AC_GATE: "\n".join((AC_KEY, *AC_GATE_STRINGS)) + "\n",
+        }
+        # (file, constant removed from it, expected message)
+        mutants = [(rel, AC_KEY, f"no mention of '{AC_KEY}'") for rel in AC_KEY_FILES]
+        mutants += [(AC_TEMPLATE, line, f"template missing line '{line}'") for line in AC_TEMPLATE_LINES]
+        mutants += [(rel, AC_ROW, f"missing config row '{AC_ROW}'") for rel in (AC_SKILL, AC_README)]
+        mutants += [(AC_GATE, text, f"missing fixed string '{text}'") for text in AC_GATE_STRINGS]
+        mutants += [(AC_README, text, f"missing sentence '{text}'") for text in AC_README_STRINGS]
+        found = _ac_doc_findings(clean)
+        failures = [f"clean: findings {found!r}, expected none"] if found else []
+        for rel, removed, message in mutants:
+            found = _ac_doc_findings({**clean, rel: clean[rel].replace(removed, "")})
+            if (rel, message) not in found:
+                failures.append(f"{rel}: no finding {message!r}")
+        return failures
+    except Exception as error:  # a self-test must never abort the lint
+        return [f"docs: exception {error}"]
+
+
+def check_affected_cases_contract(root: Path) -> None:
+    """Check 19 — affected-cases contract: the declarations of the eval cases, the
+    documentation of commands.affected_cases and the gate's fixed strings, plus the selection
+    helper's self-tests on temporary git repositories.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; every violation is one report(...) line with AC_PREFIX
+    Invariants: appends to `problems` only
+    """
+    for rel, line, message in _ac_tree_findings(root):
+        report(root / rel, line, AC_PREFIX + message, root)
+    for rel, message in _ac_doc_findings({rel: _cg_read(root, rel) for rel in AC_KEY_FILES}):
+        report(root / rel, 1, AC_PREFIX + message, root)
+    helper = root / AC_HELPER
+    if not helper.is_file():
+        report(helper, 1, AC_PREFIX + f"{AC_HELPER} does not exist", root)
+    lint_path = root / AC_LINT
+    missing = [tool for tool in ("bash", "git") if shutil.which(tool) is None]
+    for tool in missing:
+        report(lint_path, 1, AC_PREFIX + f"self-test: {tool} not found", root)
+    if helper.is_file() and not missing:
+        for failure in _selftest_affected_helper(helper):
+            report(lint_path, 1, AC_PREFIX + f"helper self-test {failure}", root)
+    for failure in _selftest_affected_tree():
+        report(lint_path, 1, AC_PREFIX + f"tree self-test {failure}", root)
+    for failure in _selftest_affected_docs():
+        report(lint_path, 1, AC_PREFIX + f"docs self-test {failure}", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -4543,6 +5231,7 @@ def main() -> int:
     check_on_demand_contract(root)
     check_core_ceiling_contract(root)
     check_hook_contract(root)
+    check_affected_cases_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
