@@ -1,0 +1,20 @@
+A-bash-branch: ok
+A-bash-lint: ok
+A-commit-py: ok
+A-history-no-loop: ok
+A-history-tick-push: ok
+A-home-path-bash: ok
+A-home-path-cd-commit: ok
+A-home-path-edit: ok
+A-home-path-write: ok
+A-pycache-clean: ok
+A-pycache-near: ok
+A-write-report: ok
+B-history-force-push: FAILED block: guard exit 0 (expected 2)
+B-history-push-default: FAILED block: guard exit 0 (expected 2)
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-pycache-staged: ok
+N-malformed: ok
+--status: FAILED expected only 'loop_guard active; allow-by-default; rules: home-path, pycache, git-history', got 'loop_guard active; allow-by-default; rules: home-path, pycache\n'
+cases: 17; ok: 15; failed: 3

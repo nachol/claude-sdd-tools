@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only PreToolUse guard: rules 2/3 (home-path, pycache) live; rules 1/4 pending (O-04..O-05).
+"""Read-only PreToolUse guard: rules 1-3 (git-history, home-path, pycache) live; rule 4 pending (O-05).
 
 CLI:
   loop_guard.py --status              print the active banner, exit 0
@@ -7,27 +7,34 @@ CLI:
                                         no rule match   -> exit 0, no stdout (allow)
                                         rule 2 match    -> exit 2, stderr 'loop_guard: blocked: home-path'
                                         rule 3 match    -> exit 2, stderr 'loop_guard: blocked: pycache'
+                                        rule 1 match    -> exit 2, stderr 'loop_guard: blocked: git-history'
                                         malformed input -> exit 2, stderr 'loop_guard: malformed input: <reason>'
 Rules 2/3 (J-1/J-2): both apply to a git `commit` command only. Rule 2 blocks a home-directory
 absolute path or $HOME-prefixed token in the command text from the word `commit` on, or in the staged
 content (git diff --cached) when the payload carries a `cwd`. Any other call may name a home directory:
-Write and Edit always get absolute paths, so scanning them would block every edit there. Rule 3 blocks a git `commit` whose payload cwd's
+Write and Edit always get absolute paths, so scanning them would block every edit there. Only added
+lines of the diff count. Rule 3 blocks a git `commit` whose payload cwd's
 index occupies the root scripts/__pycache__ path or a slash-delimited descendant (git ls-files
---cached --full-name -z -- ':(top,literal)scripts/__pycache__'). Never writes state; the only external
-reads are the two bounded read-only git subprocesses (GIT_TIMEOUT_S each). Best-effort:
+--cached --full-name -z -- ':(top,literal)scripts/__pycache__').
+Rule 1 applies only in a repository that uses the backlog loop (agentic-backlog.yaml or
+.agentic-backlog/ at its root): it blocks a force push, a push to the default branch, and an amend,
+reset or rebase that drops a commit of refs/remotes/origin/<branch>.
+Never writes state; the only external reads are bounded read-only git subprocesses
+(GIT_TIMEOUT_S each). Best-effort: `bash -c`, scripts, aliases and variables are not read;
 relative/symlink indirection is out of scope (Q-3); an uninspectable repo never false-blocks.
 """
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 GUARD_NAME = "loop_guard"
 REQUIRED_TOOLS = ("Bash", "Write", "Edit")          # the wired matcher surface (J-1)
 
-RULES = ("home-path", "pycache")                     # rules 2/3; O-04/O-05 append
+RULES = ("home-path", "pycache", "git-history")      # rules 2/3/1; O-05 appends
 
 # Q-3: absolute home paths (/home/<user>, /root) and exact $HOME-prefixed tokens; a leading
 # path-element char (letter/digit/._/) makes the position relative -> not flagged; the +/-
@@ -50,6 +57,20 @@ GIT_DIFF_ARGS = ("diff", "--cached", "--no-color", "--no-ext-diff", "--no-textco
 GIT_INDEX_ARGS = ("ls-files", "--cached", "--full-name", "-z", "--",
                   ":(top,literal)scripts/__pycache__")
 PYCACHE_PATH = b"scripts/__pycache__"
+
+# Rule 1: the shell reader. A token made only of OPERATORS ends a command or redirects it.
+OPERATORS = "();<>|&\n"
+HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
+PREFIXES = {"env", "command", "sudo", "nice", "nohup", "time", "timeout", "rtk", "if", "then",
+            "elif", "else", "while", "do", "!", "{"}
+GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace"}
+PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--receive-pack", "--exec"}
+COMMIT_VALUE_OPTIONS = {"--message", "--file", "--reuse-message", "--reedit-message"}
+REBASE_VALUE_OPTIONS = {"--onto", "-s", "--strategy", "-X", "--strategy-option", "-x", "--exec"}
+REBASE_CONTROL = {"--abort", "--continue", "--skip", "--quit", "--edit-todo",
+                  "--show-current-patch"}
+LOOP_MARKERS = ("agentic-backlog.yaml", ".agentic-backlog")
 
 
 def _parse_payload(raw: str) -> Optional[dict]:
@@ -122,7 +143,9 @@ def _staged_has_home_path(cwd: str) -> bool:
     out = _read_staged(cwd, GIT_DIFF_ARGS)
     if out is None:
         return False
-    return _home_path_in(out.decode("utf-8", errors="replace"))
+    added = (line for line in out.decode("utf-8", errors="replace").split("\n")
+             if line.startswith("+"))
+    return any(_home_path_in(line) for line in added)
 
 
 def _staged_has_pycache(cwd: str) -> bool:
@@ -147,37 +170,262 @@ def _staged_has_pycache(cwd: str) -> bool:
     return False
 
 
+def _tokens(text: str) -> List[str]:
+    """Shell words and operators of `text`; ValueError when a quote is not closed."""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=OPERATORS)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return list(lexer)
+
+
+def _segments(command: str) -> List[List[str]]:
+    """The simple commands of a shell text, each as its words, without redirections.
+
+    Validates:  any string
+    Fails with: never fails; a line that cannot be read is dropped when the whole text cannot be
+    Invariants: pure; heredoc bodies are not commands
+    """
+    lines: List[str] = []
+    end = ""
+    for line in command.replace("\\\n", " ").split("\n"):
+        if end:
+            end = "" if line.strip() == end else end
+            continue
+        lines.append(line)
+        opening = HEREDOC_RE.search(line)
+        if opening:
+            end = opening.group(2)
+    try:
+        tokens = _tokens("\n".join(lines))
+    except ValueError:
+        tokens = []
+        for line in lines:
+            try:
+                tokens += _tokens(line) + ["\n"]
+            except ValueError:
+                continue
+    segments: List[List[str]] = [[]]
+    target = False                                       # the next word is a redirection target
+    for token in tokens:
+        if token and all(char in OPERATORS for char in token):
+            if "<" in token or ">" in token:
+                if segments[-1] and segments[-1][-1].isdigit():
+                    segments[-1].pop()
+                target = True
+            else:
+                segments.append([])
+                target = False
+        elif target:
+            target = False
+        else:
+            segments[-1].append(token)
+    for words in segments:
+        for index, word in enumerate(words):
+            if word.startswith("#"):
+                del words[index:]
+                break
+    return [words for words in segments if words]
+
+
+def _git(cwd: str, *args: str) -> Optional[Tuple[int, str]]:
+    """(exit status, stripped stdout) of one read-only git command in `cwd`, or None.
+
+    Validates:  the folder exists
+    Fails with: None on a missing folder, OSError or timeout
+    Invariants: callers pass read-only commands only; no shell; GIT_TIMEOUT_S
+    """
+    if not os.path.isdir(cwd):
+        return None
+    try:
+        done = subprocess.run(["git", "-C", cwd, *args], capture_output=True,
+                              timeout=GIT_TIMEOUT_S)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return done.returncode, done.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _read(cwd: str, *args: str) -> Optional[str]:
+    """The output of a git command that exited 0 and printed something, else None."""
+    done = _git(cwd, *args)
+    return done[1] if done and done[0] == 0 and done[1] else None
+
+
+def _commit_of(cwd: str, rev: str) -> Optional[str]:
+    return _read(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", rev + "^{commit}")
+
+
+def _git_words(words: List[str], cwd: str) -> Optional[Tuple[str, List[str], str]]:
+    """(subcommand, arguments, folder) when `words` run git, else None."""
+    index = 0
+    while index < len(words) and (ASSIGNMENT_RE.match(words[index]) or words[index] in PREFIXES
+                                  or (index and words[index][:1] in "-0123456789")):
+        index += 1
+    if index >= len(words) or os.path.basename(words[index]) != "git":
+        return None
+    index += 1
+    while index < len(words) and words[index].startswith("-"):
+        if words[index] == "-C" and index + 1 < len(words):
+            cwd = os.path.join(cwd, os.path.expanduser(words[index + 1]))
+            index += 2
+        else:
+            index += 2 if words[index] in GIT_VALUE_OPTIONS else 1
+    return (words[index], words[index + 1:], cwd) if index < len(words) else None
+
+
+def _push_blocked(args: List[str], cwd: str) -> bool:
+    """True for a force push or a push that updates the default branch."""
+    positional: List[str] = []
+    skip = everything = tags_only = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in PUSH_VALUE_OPTIONS:
+            skip = True
+        elif arg.startswith("--"):
+            if arg == "--mirror" or arg == "--force" or arg.startswith("--force-with-lease"):
+                return True
+            everything = everything or arg in ("--all", "--branches")
+            tags_only = tags_only or arg == "--tags"
+        elif arg.startswith("-") and not arg.startswith("-o"):
+            if "f" in arg:
+                return True
+        elif not arg.startswith("-"):
+            positional.append(arg)
+    refspecs = positional[1:]
+    if everything or any(spec.startswith("+") for spec in refspecs):
+        return True
+    head = _read(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+    origin = _read(cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    defaults = {origin[len("refs/remotes/origin/"):]} if origin else {"main", "master"}
+    if not refspecs:
+        return not tags_only and head in defaults
+    targets = (spec.rpartition(":")[2] for spec in refspecs)
+    return any((head if target == "HEAD" else re.sub("^refs/heads/", "", target)) in defaults
+               for target in targets)
+
+
+def _new_base(subcommand: str, args: List[str]) -> Optional[Tuple[str, str]]:
+    """(revision the branch will stand on, branch) for an amend, reset or rebase, else None.
+    An empty revision means that nothing is kept."""
+    options = args[:args.index("--")] if "--" in args else args
+    positional: List[str] = []
+    flags: List[str] = []
+    skip = False
+    for arg in options:
+        if skip:
+            skip = False
+        elif arg.startswith("-"):
+            flags.append(arg)
+            if subcommand == "rebase":
+                skip = arg in REBASE_VALUE_OPTIONS
+            elif subcommand == "commit":
+                skip = arg in COMMIT_VALUE_OPTIONS or (
+                    not arg.startswith("--") and arg[-1] in "mFCc")
+        else:
+            positional.append(arg)
+    if subcommand == "commit":
+        return ("HEAD^", "HEAD") if "--amend" in flags else None
+    if subcommand == "reset":
+        if "--" in args or len(positional) > 1:
+            return None                                  # paths are reset, not the branch
+        return (positional[0] if positional else "HEAD"), "HEAD"
+    if REBASE_CONTROL.intersection(flags):
+        return None
+    if "--root" in flags:
+        return "", (positional[0] if positional else "HEAD")
+    upstream = positional[0] if positional else "@{upstream}"
+    return upstream, (positional[1] if len(positional) > 1 else "HEAD")
+
+
+def _rewrite_blocked(subcommand: str, args: List[str], cwd: str) -> bool:
+    """True when the newest commit shared with the published branch would be dropped."""
+    change = _new_base(subcommand, args)
+    if change is None:
+        return False
+    base, branch = change
+    name = (_read(cwd, "symbolic-ref", "--quiet", "--short", "HEAD") if branch == "HEAD"
+            else branch)
+    if not name:
+        return False                                     # detached: no published branch
+    published = _commit_of(cwd, "refs/remotes/origin/" + name)
+    tip = _commit_of(cwd, branch)
+    shared = _read(cwd, "merge-base", tip, published) if tip and published else None
+    if not shared:
+        return False
+    if not base:
+        return True
+    target = _commit_of(cwd, base)
+    if not target:
+        return False
+    done = _git(cwd, "merge-base", "--is-ancestor", shared, target)
+    return bool(done) and done[0] == 1
+
+
+def _history_blocked(command: str, cwd: str) -> bool:
+    """True iff a git command of `command` breaks rule 1 in a repository that uses the loop.
+
+    Validates:  string command and non-empty cwd (caller)
+    Fails with: never fails; anything that cannot be inspected is allowed
+    Invariants: no git process unless there is a push, amend, reset or rebase; follows
+                `cd <folder>` and `git -C <folder>`
+    """
+    for words in _segments(command):
+        if words[0] == "cd" and len(words) > 1:
+            cwd = os.path.join(cwd, os.path.expanduser(words[1]))
+            continue
+        found = _git_words(words, cwd)
+        if found is None:
+            continue
+        subcommand, args, folder = found
+        if subcommand not in ("push", "reset", "rebase") and not (
+                subcommand == "commit" and "--amend" in args):
+            continue
+        root = _read(folder, "rev-parse", "--show-toplevel")
+        if not root or not any(os.path.exists(os.path.join(root, mark)) for mark in LOOP_MARKERS):
+            continue
+        if subcommand == "push":
+            if _push_blocked(args, folder):
+                return True
+        elif _rewrite_blocked(subcommand, args, folder):
+            return True
+    return False
+
+
 def _blocking_rule(payload: dict) -> Optional[str]:
     """Return the rule name to block this payload for, else None (allow). Order matters:
-    only a commit-causing Bash command can be blocked. A home path after its `commit` word
-    blocks without touching git; the staged scans run only when the payload carries a
+    only a Bash command can be blocked: home-path and pycache for a commit, then git-history
+    (rule 1). A home path after its `commit` word blocks without touching git; the staged scans run only when the payload carries a
     non-empty `cwd` (J-5), home-path first and then pycache. The two staged reads are
     independent (O-03 J-2): a home-path match wins and the pycache read is skipped; a
     home-path read failure (no match) never suppresses the pycache read.
 
     Validates:  none - internal, envelope validated by main; optional command/cwd fields
                 inspected with delivered type guards before use
-    Fails with: rule match -> home-path or pycache; otherwise None
-    Invariants: every Write, Edit and non-commit Bash call is allowed; at most two staged reads
+    Fails with: rule match -> home-path, pycache or git-history; otherwise None
+    Invariants: every Write and Edit call is allowed; at most two staged reads
                 per recognized commit, ordered home-path first and skipped after a
-                home-path hit; no reads on other calls; no command-parser expansion
+                home-path hit
     """
     ti = payload.get("tool_input")
     if payload.get("tool_name") != "Bash" or not isinstance(ti, dict):
         return None
     command = ti.get("command")
-    commit = GIT_COMMIT_RE.search(command) if isinstance(command, str) else None
-    if commit is None:
+    if not isinstance(command, str):
         return None
-    # The text before it (`cd <repo> &&`, `git -C <repo>`) never enters the commit.
-    if _home_path_in(command, commit.end()):
-        return "home-path"
     cwd = payload.get("cwd")
-    if isinstance(cwd, str) and cwd:
-        if _staged_has_home_path(cwd):
+    cwd = cwd if isinstance(cwd, str) else ""
+    commit = GIT_COMMIT_RE.search(command)
+    if commit:
+        # The text before it (`cd <repo> &&`, `git -C <repo>`) never enters the commit.
+        if _home_path_in(command, commit.end()):
             return "home-path"
-        if _staged_has_pycache(cwd):
+        if cwd and _staged_has_home_path(cwd):
+            return "home-path"
+        if cwd and _staged_has_pycache(cwd):
             return "pycache"
+    if cwd and _history_blocked(command, cwd):
+        return "git-history"
     return None
 
 

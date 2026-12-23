@@ -1,0 +1,60 @@
+# O-04 — Rule 1: pushed history and the default branch
+
+**Map:** `../map.md`   **Depends on:** O-01 (reuses the bounded git reads of O-02 and O-03)   **Risk:** medium
+
+## 1. Outcome
+
+In a repository that uses the backlog loop, a `Bash` call that would force-push, push to the default branch, or amend, reset or rebase commits that the branch already published is rejected before it runs (exit 2, stderr `loop_guard: blocked: git-history`). The tick's own git actions pass. In any other repository the rule does nothing.
+
+Included fix (map D-11 follow-up): rule 2 reads only the lines that a commit adds, so a commit that removes a home-directory path passes.
+
+## 2. Acceptance Criteria
+
+Harness: `python3 -I -B scripts/loop_guard_selftest.py <repo>`. Edge runner: `python3 -I -B odd/P160-hooks/outcomes/evidence/history_hook_contract.py <repo> <scratch>`. Both run under `python3 -I scripts/lint_plugin.py` (check 18).
+
+| ID | Given / When / Then | Verification |
+|----|---------------------|--------------|
+| AC-1 (failure path) | Given a loop repository, when a command force-pushes (`--force`, `--force-with-lease`, `-f` alone or in a flag group, a `+` refspec, `--mirror`), then it is blocked | harness `B-history-force-push`; edge rows `force-*` |
+| AC-2 (failure path) | Given a loop repository, when a push targets the default branch (by name, by `src:dst`, by `HEAD`, by a bare `git push` on it, by `--all`), then it is blocked | harness `B-history-push-default`; edge rows `default-*` |
+| AC-3 (failure path) | Given a branch with published commits, when an amend, reset or rebase would drop one of them, then it is blocked; when only unpublished commits change, it passes | edge rows `amend-*`, `reset-*`, `rebase-*` |
+| AC-4 | Every git action of the tick (branch, rename, commit, push of the unit branch, merge-in, `git reset --hard HEAD`, fast-forward, `gh pr merge`) passes | harness `A-history-tick-push`; edge rows `tick-*` |
+| AC-5 | In a repository without `agentic-backlog.yaml` and `.agentic-backlog/`, nothing is blocked by this rule | harness `A-history-no-loop`; edge rows `scope-*` |
+| AC-6 | Text that only mentions such a command (an `echo`, a commit message, a heredoc) passes; an uninspectable repository passes | edge rows `text-*`, `fail-*` |
+| AC-7 | A commit that removes a line with a home-directory path passes; one that adds it is still blocked | edge rows `home-removed`, `home-added` |
+
+## 3. Scope
+
+- **In:** `scripts/loop_guard.py`, its harness, four fixtures, one edge runner, check 18, the hook line of the loop skill, README, CLAUDE.md.
+- **Out:** rule 4 (O-05); commands inside `bash -c "..."`, scripts, aliases or variables; `filter-branch`, `update-ref`, `branch -f`; `gh api` ref updates. The hook stays best-effort (map 2.4).
+
+## 4. Decisions
+
+| ID | Decision | Source |
+|----|----------|--------|
+| J-1 | The rule applies only when the root of the repository has `agentic-backlog.yaml` or `.agentic-backlog/`. The hook is active in every session with the plugin, and these are rules of the loop, not of every project | from-input (maintainer) |
+| J-2 | A small shell reader (`shlex`), not a regex: a regex cannot tell a push from a message that quotes one. When the text cannot be read as a whole, each line is read on its own | self-decided |
+| J-3 | "Published" is what `refs/remotes/origin/<branch>` holds; no network call | self-decided |
+| J-4 | One test for amend, reset and rebase: the newest commit that the branch shares with its published ref must remain an ancestor of the new base. `git reset --hard HEAD` therefore passes | self-decided |
+| J-5 | Rebase is covered: it rewrites pushed history as reset does | self-decided |
+| J-6 | The default branch is `origin/HEAD`; when that is not set, both `main` and `master` count | self-decided |
+| J-7 | The skill line names all four rules and points to `--status` for the live ones, so O-05 does not change the skill | from-input (maintainer) |
+
+## 5. Contract
+
+`scripts/loop_guard.py`, internal functions; the CLI is unchanged except for the banner `rules: home-path, pycache, git-history`.
+
+- `_segments(command) -> List[List[str]]` — **Validates:** any string. **Fails with:** never; an unreadable line is dropped. **Invariants:** pure; heredoc bodies are not commands.
+- `_git(cwd, *args) -> Optional[Tuple[int, str]]` — **Validates:** the folder exists. **Fails with:** `None` on a missing folder, `OSError` or timeout. **Invariants:** read-only git commands, no shell, `GIT_TIMEOUT_S`.
+- `_history_blocked(command, cwd) -> bool` — **Validates:** string command and non-empty cwd (caller). **Fails with:** never; anything it cannot inspect is allowed. **Invariants:** no git process unless the command has a guarded git subcommand; honours `cd <folder>` and `git -C <folder>`.
+- `_staged_has_home_path(cwd)` — reads only added lines; otherwise unchanged.
+
+Order in one call: home-path, pycache, git-history.
+
+## 6. Steps
+
+1. **Guard.** Goal: AC-1 to AC-7. File: `scripts/loop_guard.py`. Signatures: section 5. Done when: harness and edge runner are green.
+2. **Pins and text.** Goal: lint runs the edge runner and pins the skill line; the docs say what is live, where it applies and what it misses. Files: `scripts/lint_plugin.py`, `skills/agentic-backlog/SKILL.md`, `README.md`, `CLAUDE.md`. Done when: lint prints 0 problems and the skill is at or below the ceiling.
+
+## 7. Delivery Record
+
+Pending.

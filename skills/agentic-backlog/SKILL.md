@@ -56,7 +56,7 @@ Allowed:
 
 Forbidden, always:
 
-Enforced by `scripts/loop_guard.py`: home-directory and scripts/__pycache__ live; 1, 4 pending.
+Hook `scripts/loop_guard.py` (`--status`): home-directory, scripts/__pycache__, history, files.
 - Pushing to default, force-pushing (`--force`, `--force-with-lease`), rewriting pushed history.
 - Stashing, discarding, or committing others' changes. Empty CI-retrigger commits.
 - Merging without `--auto-merge` and green CI.
