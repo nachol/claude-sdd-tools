@@ -1,0 +1,730 @@
+#!/usr/bin/env python3
+"""agentic_forge_selftest.py — self-test of the forge helper, scripts/agentic_forge.py.
+
+Usage:
+  agentic_forge_selftest.py <repo>
+
+Prints '<case>: ok|FAILED <detail>' per case, then 'cases: <n>; ok: <n>; failed: <n>'.
+Exit 0 iff every case passes; 2 on wrong usage.
+
+Each case runs the helper as a subprocess (never imports it) inside a throwaway git
+repository. PATH holds only a temporary directory with a `git` link and fake `glab`
+and `gh` executables, so the real tools cannot be reached; both fakes log argv and
+stdin. Card: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md (AC-1 to AC-6).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+HELPER_REL = Path("scripts") / "agentic_forge.py"
+HARNESS_TIMEOUT_S = 12      # the harness's own bound on one helper run
+HANG_BOUND_S = 8.0          # a hanging call with --timeout 1 (one retry) ends well within this
+FAKE_HANG_S = 20            # how long a hanging fake sleeps
+
+PROJECT = "example-group/example-project"
+NESTED = "example-group/example-subgroup/example-project"
+ENCODED = "example-group%2Fexample-project"
+ORIGIN = "https://gitlab.com/" + PROJECT + ".git"
+ME = "example-loop-user"
+TOKEN = "glpat-FAKE-SECRET-TOKEN-0000"
+URL_SECRET = "FAKE-URL-SECRET-0000"
+BRANCH = "agent/P1-item"
+MR_LIST = "projects/" + ENCODED + "/merge_requests"
+BLOCK = ('<!-- agentic-backlog-state {"version":1,"item":"P1-item","status":"in-review",'
+         '"method":"ODD","artifacts":"odd/<slug>/map.md","outcome":"O-01",'
+         '"branch":"agent/P1-item","pr":"https://gitlab.com/' + PROJECT + '/-/merge_requests/7",'
+         '"attempts":1,"block_kind":null,"blocked_at":null,"guidance":"a \\"b\\" \\\\ /c \u00e9",'
+         '"refine_pending":"","failed_stage":null} -->')
+
+# The fake is one program installed as `glab` and `gh`; it reads ../scenario.json and
+# appends one JSON line per call to ../<name>.log. A PUT stores the description so that a
+# later GET of the same MR returns it.
+FAKE = r'''
+import json, os, sys, time, urllib.parse
+name = os.path.basename(sys.argv[0])
+root = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[0])))
+argv = sys.argv[1:]
+stdin = sys.stdin.buffer.read().decode("utf-8", "replace") if not sys.stdin.isatty() else ""
+method, hostname, path, rest = None, None, None, list(argv[1:])
+while rest:
+    arg = rest.pop(0)
+    key, eq, value = arg.partition("=") if arg.startswith("--") else (arg, "", "")
+    if key in ("--method", "-X", "--hostname", "-H", "--header", "--input"):
+        if not eq:
+            value = rest.pop(0) if rest else ""
+        if key in ("--method", "-X"):
+            method = value
+        elif key == "--hostname":
+            hostname = value
+    elif not arg.startswith("-") and path is None:
+        path = arg
+with open(os.path.join(root, "scenario.json"), encoding="utf-8") as handle:
+    scenario = json.load(handle)
+log = os.path.join(root, name + ".log")
+with open(log, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"argv": argv, "stdin": stdin, "method": method,
+                             "hostname": hostname, "path": path}) + "\n")
+if name == "gh":
+    spec = scenario["gh"]
+    if spec.get("hang"):
+        time.sleep(%d)
+    sys.stderr.write("gh: %s\n")
+    sys.stderr.write(spec.get("err", ""))
+    sys.exit(spec.get("exit", 1))
+method = method or "GET"
+split = urllib.parse.urlsplit((path or "").lstrip("/"))
+query = dict(urllib.parse.parse_qsl(split.query))
+reply = None
+for route in scenario["routes"]:
+    if route["method"] == method and route["path"] == split.path:
+        with open(log, encoding="utf-8") as handle:
+            calls = [json.loads(line) for line in handle]
+        seen = sum(1 for c in calls if (c["method"] or "GET") == method
+                   and urllib.parse.urlsplit((c["path"] or "").lstrip("/")).path == split.path)
+        if "pages" in route:
+            index = int(query.get("page", "1")) - 1
+            reply = route["pages"][index] if index < len(route["pages"]) else {"body": []}
+        else:
+            reply = route["replies"][min(seen, len(route["replies"])) - 1]
+        break
+if reply is None:
+    reply = {"status": 404, "body": {"message": "404 Not Found"}}
+if reply.get("hang"):
+    sys.stderr.write("PRIVATE-TOKEN: %s\n")
+    sys.stderr.flush()
+    time.sleep(%d)
+store = os.path.join(root, "store-" + urllib.parse.quote(split.path, safe=""))
+body = reply.get("body")
+if reply.get("stateful"):
+    if method == "PUT":
+        with open(store, "w", encoding="utf-8") as handle:
+            handle.write(json.loads(stdin)["description"])
+    elif os.path.exists(store):
+        with open(store, encoding="utf-8") as handle:
+            body = dict(body, description=handle.read())
+status = reply.get("status", 200)
+sys.stdout.write(reply["raw"] if "raw" in reply else json.dumps(body))
+sys.stderr.write("debug: PRIVATE-TOKEN: %s\n")
+if status is None:
+    sys.stderr.write("glab: Get \"https://gitlab.com/api/v4/\": dial tcp: connection refused %s\n")
+    sys.exit(1)
+if status >= 300:
+    sys.stderr.write("glab: %%d Failure %s (HTTP %%d)\n" %% (status, status))
+    sys.exit(1)
+''' % (FAKE_HANG_S, TOKEN, TOKEN, FAKE_HANG_S, TOKEN, TOKEN, TOKEN)
+
+
+class Failed(Exception):
+    """One assertion of a case did not hold."""
+
+
+def check(condition: bool, detail: str) -> None:
+    if not condition:
+        raise Failed(detail)
+
+
+def short(value: object) -> str:
+    text = repr(value)
+    return text if len(text) <= 200 else text[:200] + "..."
+
+
+def equal(actual: object, expected: object, what: str) -> None:
+    check(actual == expected, "{}: expected {}, got {}".format(what, short(expected), short(actual)))
+
+
+# --- Sandbox -----------------------------------------------------------------
+
+class Result:
+    def __init__(self, code: int, out: str, err: str, seconds: float) -> None:
+        self.code, self.out, self.err, self.seconds = code, out, err, seconds
+
+
+class Sandbox:
+    """A temporary git repository plus a private PATH with the fakes."""
+
+    def __init__(self, tmp: Path, helper: Path, origin: Optional[str] = ORIGIN,
+                 routes: Optional[List[Dict[str, Any]]] = None,
+                 gh: Optional[Dict[str, Any]] = None, tools: Tuple[str, ...] = ("glab", "gh")) -> None:
+        self.root, self.helper = tmp, helper
+        self.repo, self.bin = tmp / "repo", tmp / "bin"
+        self.repo.mkdir()
+        self.bin.mkdir()
+        git = shutil.which("git")
+        if git is None:
+            raise Failed("setup: git not found")
+        (self.bin / "git").symlink_to(git)
+        for name in tools:
+            fake = self.bin / name
+            fake.write_text("#!{} -IS\n{}".format(sys.executable, FAKE), encoding="utf-8")
+            fake.chmod(0o755)
+        (tmp / "scenario.json").write_text(
+            json.dumps({"routes": routes or [], "gh": gh or {"exit": 1}}), encoding="utf-8")
+        self.env = {"PATH": str(self.bin), "HOME": str(tmp), "LANG": "C.UTF-8",
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "tracked.txt").write_text("one\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("-c", "user.name=Example", "-c", "user.email=example@example.invalid",
+                 "commit", "-q", "-m", "init")
+        (self.repo / "tracked.txt").write_text("two\n", encoding="utf-8")   # dirty tree
+        (self.repo / "untracked.txt").write_text("new\n", encoding="utf-8")
+        if origin is not None:
+            self.git("remote", "add", "origin", origin)
+
+    def git(self, *args: str) -> str:
+        done = subprocess.run([str(self.bin / "git"), *args], cwd=str(self.repo), env=self.env,
+                              capture_output=True, timeout=HARNESS_TIMEOUT_S)
+        if done.returncode != 0:
+            raise Failed("setup: git {} failed: {}".format(args[0], done.stderr.decode(errors="replace")))
+        return done.stdout.decode("utf-8", errors="replace")
+
+    def snapshot(self) -> Tuple[object, ...]:
+        files = sorted((p.name, p.read_bytes()) for p in self.repo.iterdir() if p.is_file())
+        return (self.git("for-each-ref"), self.git("symbolic-ref", "HEAD"),
+                self.git("rev-parse", "HEAD"), self.git("status", "--porcelain"), files)
+
+    def file(self, name: str, data: bytes) -> str:
+        path = self.root / name
+        path.write_bytes(data)
+        return str(path)
+
+    def run(self, *args: str, timeout: int = 10) -> Result:
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-B", str(self.helper), "--timeout", str(timeout), *args],
+            cwd=str(self.repo), env=self.env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            out, err = process.communicate(timeout=HARNESS_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise Failed("helper still running after {} s".format(HARNESS_TIMEOUT_S))
+        result = Result(process.returncode, out.decode("utf-8", errors="replace"),
+                        err.decode("utf-8", errors="replace"), time.monotonic() - started)
+        for secret, what in ((TOKEN, "token"), (URL_SECRET, "URL credential")):
+            check(secret not in result.out + result.err, what + " in the output")
+        return result
+
+    def calls(self, name: str) -> List[Dict[str, Any]]:
+        log = self.root / (name + ".log")
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def glab_calls(self) -> List[Dict[str, Any]]:
+        """The glab log, after the checks that hold for every call: `api` only, pinned
+        hostname, no merge endpoint and no merge-when-pipeline-succeeds field."""
+        calls = self.calls("glab")
+        for call in calls:
+            check(call["argv"][:1] == ["api"], "glab subcommand is not `api`: " + short(call["argv"]))
+            equal(call["hostname"], "gitlab.com", "glab --hostname")
+            path = urllib.parse.urlsplit(call["path"] or "").path
+            check(not path.rstrip("/").endswith("/merge"), "merge endpoint called")
+            check("merge_when_pipeline_succeeds" not in call["stdin"] + short(call["argv"])
+                  and "auto_merge" not in call["stdin"] + short(call["argv"]), "merge field sent")
+        return calls
+
+    def writes(self) -> List[Dict[str, Any]]:
+        return [c for c in self.glab_calls() if (c["method"] or "GET") != "GET"]
+
+
+def success(result: Result) -> Any:
+    check(result.code == 0, "exit {} (stderr {})".format(result.code, short(result.err)))
+    try:
+        return json.loads(result.out)
+    except ValueError:
+        raise Failed("stdout is not one JSON value: " + short(result.out))
+
+
+def failure(result: Result, line: str) -> None:
+    equal(result.code, 1, "exit status")
+    equal(result.err, line + "\n", "stderr")
+    equal(result.out, "", "stdout")
+
+
+def usage(result: Result, operation: str) -> None:
+    equal(result.code, 2, "exit status")
+    prefix = "forge: {}: usage (".format(operation)
+    check(result.err.startswith(prefix) and result.err.endswith(")\n") and result.err.count("\n") == 1,
+          "stderr is not one usage line: " + short(result.err))
+    equal(result.out, "", "stdout")
+
+
+# --- Fixtures ----------------------------------------------------------------
+
+def gitlab_mr(iid: int, state: str = "opened", draft: bool = False, author: str = ME,
+              source: int = 1) -> Dict[str, Any]:
+    return {"iid": iid, "state": state, "draft": draft,
+            "web_url": "https://gitlab.com/{}/-/merge_requests/{}".format(PROJECT, iid),
+            "source_branch": BRANCH, "target_branch": "main", "sha": "{:040x}".format(iid),
+            "source_project_id": source, "target_project_id": 1,
+            "author": {"username": author},
+            "merged_at": "2026-01-02T03:04:05Z" if state == "merged" else None}
+
+
+def normalized(iid: int, state: str = "OPEN", draft: bool = False) -> Dict[str, Any]:
+    return {"number": iid, "state": state, "isDraft": draft,
+            "url": "https://gitlab.com/{}/-/merge_requests/{}".format(PROJECT, iid),
+            "headRefName": BRANCH, "headRefOid": "{:040x}".format(iid),
+            "isCrossRepository": False, "author": {"login": ME},
+            "mergedAt": "2026-01-02T03:04:05Z" if state == "MERGED" else None}
+
+
+def route(method: str, path: str, *replies: Dict[str, Any]) -> Dict[str, Any]:
+    return {"method": method, "path": path, "replies": list(replies)}
+
+
+def user_route(*replies: Dict[str, Any]) -> Dict[str, Any]:
+    return route("GET", "user", *(replies or ({"body": {"username": ME, "id": 5}},)))
+
+
+def listed(*pages: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The MR list route, one reply per page."""
+    return {"method": "GET", "path": MR_LIST, "pages": [{"body": page} for page in pages]}
+
+
+Case = Callable[[Path, Path], None]
+CASES: List[Tuple[str, Case]] = []
+
+
+def case(name: str) -> Callable[[Case], Case]:
+    def register(function: Case) -> Case:
+        CASES.append((name, function))
+        return function
+    return register
+
+
+# --- AC-1: detect ------------------------------------------------------------
+
+def detect_case(name: str, origin: Optional[str], provider: str, project: Optional[str] = None,
+                no_host: bool = False, flags: Tuple[str, ...] = ()) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, origin=origin)
+        value = success(sandbox.run("detect", *flags))
+        check(isinstance(value, dict) and set(value) == {"provider", "host", "project"},
+              "keys: " + short(value))
+        if provider == "gitlab":
+            equal(value, {"provider": "gitlab", "host": "gitlab.com", "project": project}, "result")
+        else:
+            equal(value["provider"], provider, "provider")
+        if no_host:
+            equal((value["host"], value["project"]), (None, None), "host and project")
+        equal(sandbox.calls("gh"), [], "gh calls")
+        equal(sandbox.calls("glab"), [], "glab calls")
+    case(name)(run)
+
+
+_AUTH = "oauth2:" + URL_SECRET + "@"
+detect_case("detect-gitlab-https", "https://gitlab.com/" + PROJECT, "gitlab", PROJECT)
+detect_case("detect-gitlab-https-credentials", "https://" + _AUTH + "gitlab.com/" + PROJECT + ".git",
+            "gitlab", PROJECT)
+detect_case("detect-gitlab-scp", "git@gitlab.com:" + PROJECT + ".git", "gitlab", PROJECT)
+detect_case("detect-gitlab-ssh-port", "ssh://git@gitlab.com:22/" + PROJECT + ".git", "gitlab", PROJECT)
+detect_case("detect-gitlab-nested", "git@gitlab.com:" + NESTED + ".git", "gitlab", NESTED)
+detect_case("detect-gitlab-dot-git", "https://gitlab.com/" + PROJECT + ".git", "gitlab", PROJECT)
+detect_case("detect-gitlab-trailing-slash", "https://gitlab.com/" + PROJECT + "/", "gitlab", PROJECT)
+detect_case("detect-github-https", "https://" + _AUTH + "github.com/" + PROJECT + ".git", "github")
+detect_case("detect-github-scp", "git@github.com:" + PROJECT + ".git", "github")
+detect_case("detect-local-no-origin", None, "github", no_host=True)
+detect_case("detect-local-path", "/srv/git/example-project.git", "github", no_host=True)
+detect_case("detect-local-relative", "../gitlab.com:example-project.git", "github", no_host=True)
+detect_case("detect-local-file", "file:///srv/git/example-project.git", "github", no_host=True)
+detect_case("detect-rest-other-host", "https://" + _AUTH + "git.example.com/" + PROJECT, "github",
+            flags=("--rest",))
+detect_case("detect-rest-gitlab", ORIGIN, "gitlab", PROJECT, flags=("--rest",))
+
+
+# --- AC-2: other hosts -------------------------------------------------------
+
+OTHER = "https://" + _AUTH + "git.example.com/" + PROJECT + ".git"
+
+
+@case("detect-other-gh-ok")
+def _other_gh_ok(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, origin=OTHER, gh={"exit": 0})
+    equal(success(sandbox.run("detect"))["provider"], "github", "provider")
+    calls = sandbox.calls("gh")
+    check(len(calls) == 1 and calls[0]["argv"][:2] == ["repo", "view"], "gh calls: " + short(calls))
+    equal(sandbox.calls("glab"), [], "glab calls")
+
+
+@case("detect-other-underscore-alias")
+def _other_underscore(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, origin="git@github_work:" + PROJECT + ".git", gh={"exit": 0})
+    equal(success(sandbox.run("detect"))["provider"], "github", "provider")
+
+
+def foreign_case(name: str, origin: str, host: str, gh: Optional[Dict[str, Any]], timeout: int = 10) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        tools = ("glab", "gh") if gh is not None else ("glab",)
+        sandbox = Sandbox(tmp, helper, origin=origin, gh=gh, tools=tools)
+        before = sandbox.snapshot()
+        result = sandbox.run("detect", timeout=timeout)
+        failure(result, "forge: detect: unsupported (host {})".format(host))
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        equal(sandbox.snapshot(), before, "repository state")
+        equal(sandbox.calls("glab"), [], "glab calls")
+    case(name)(run)
+
+
+FOREIGN = {"exit": 1, "err": "none of the git remotes configured for this repository point to a "
+           "known GitHub host.\n"}
+
+foreign_case("detect-foreign-gh-unknown", OTHER, "git.example.com", FOREIGN)
+foreign_case("detect-foreign-lookalike", "git@gitlab.com.example.org:" + PROJECT + ".git",
+             "gitlab.com.example.org", FOREIGN)
+
+
+def kept_case(name: str, origin: str, gh: Optional[Dict[str, Any]], timeout: int = 10) -> None:
+    """A repository that works on GitHub today stays `github`."""
+    def run(tmp: Path, helper: Path) -> None:
+        tools = ("glab", "gh") if gh is not None else ("glab",)
+        sandbox = Sandbox(tmp, helper, origin=origin, gh=gh, tools=tools)
+        result = sandbox.run("detect", timeout=timeout)
+        equal(success(result)["provider"], "github", "provider")
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+    case(name)(run)
+
+
+kept_case("detect-other-gh-transient", OTHER, {"exit": 1, "err": "HTTP 502\n"})
+kept_case("detect-other-gh-hangs", OTHER, {"hang": True}, timeout=1)
+kept_case("detect-other-gh-missing", OTHER, None)
+kept_case("detect-other-loopback", "http://p@127.0.0.1:8080/git/o/r", FOREIGN)
+kept_case("detect-other-loopback-ipv6", "http://p@[::1]:80/git/o/r", FOREIGN)
+kept_case("detect-other-odd-alias", "gh+work:o/r.git", {"exit": 0})
+
+
+# --- AC-3: login -------------------------------------------------------------
+
+@case("login-ok")
+def _login_ok(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=[user_route()])
+    equal(success(sandbox.run("login")), {"login": ME}, "result")
+    equal([(c["method"] or "GET", c["path"].lstrip("/")) for c in sandbox.glab_calls()],
+          [("GET", "user")], "glab calls")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+def login_case(name: str, kind: str, reply: Optional[Dict[str, Any]], timeout: int = 10) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        if reply is None:
+            sandbox = Sandbox(tmp, helper, tools=("gh",))
+        else:
+            sandbox = Sandbox(tmp, helper, routes=[user_route(reply)])
+        result = sandbox.run("login", timeout=timeout)
+        failure(result, "forge: login: " + kind)
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        if reply is not None:
+            count = len(sandbox.glab_calls())
+            check(1 <= count <= (2 if kind == "transient" else 1), "glab calls: {}".format(count))
+        equal(sandbox.calls("gh"), [], "gh calls")
+    case(name)(run)
+
+
+def _error(status: Optional[int]) -> Dict[str, Any]:
+    return {"status": status, "body": {"message": "failure " + TOKEN}}
+
+
+login_case("login-unavailable", "unavailable", None)
+login_case("login-401", "auth", _error(401))
+login_case("login-403", "permission", _error(403))
+login_case("login-404", "not-found", _error(404))
+login_case("login-500", "transient", _error(500))
+login_case("login-503", "transient", _error(503))
+login_case("login-no-status", "transient", _error(None))
+login_case("login-hang", "transient", {"hang": True}, timeout=1)
+
+
+# --- AC-4: pr-create ---------------------------------------------------------
+
+REPORT = "Report line\n\n" + BLOCK + "\n"
+
+
+def create(sandbox: Sandbox, *extra: str, timeout: int = 10, title: str = "P1 item",
+           body: str = REPORT) -> Result:
+    return sandbox.run("pr-create", "--base", "main", "--head", BRANCH, "--title", title,
+                       "--body-file", sandbox.file("body.md", body.encode("utf-8")), *extra,
+                       timeout=timeout)
+
+
+def posts(sandbox: Sandbox) -> List[Dict[str, Any]]:
+    writes = sandbox.writes()
+    for call in writes:
+        equal((call["method"], call["path"].lstrip("/")), ("POST", MR_LIST), "write call")
+    return writes
+
+
+def created_case(name: str, draft: bool) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        # A fork MR and another author's MR on the branch are not loop MRs: still create.
+        others = [gitlab_mr(3, source=2), gitlab_mr(2, author="example-other-user"),
+                  gitlab_mr(1, state="closed")]
+        sandbox = Sandbox(tmp, helper, routes=[
+            user_route(), listed(others),
+            route("POST", MR_LIST, {"status": 201, "body": gitlab_mr(7, draft=draft)})])
+        value = success(create(sandbox, *(("--draft",) if draft else ())))
+        equal(value, {"created": True, "pr": normalized(7, draft=draft)}, "result")
+        sent = posts(sandbox)
+        equal(len(sent), 1, "POST count")
+        equal(json.loads(sent[0]["stdin"]),
+              {"source_branch": BRANCH, "target_branch": "main",
+               "title": ("Draft: " if draft else "") + "P1 item", "description": REPORT},
+              "POST payload")
+        equal(sandbox.calls("gh"), [], "gh calls")
+    case(name)(run)
+
+
+created_case("create-new", False)
+created_case("create-draft", True)
+
+
+@case("create-existing")
+def _create_existing(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed([gitlab_mr(7)])])
+    equal(success(create(sandbox)), {"created": False, "pr": normalized(7)}, "result")
+    equal(posts(sandbox), [], "writes")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+def failed_post_case(name: str, reply: Dict[str, Any], found: bool, kind: str, timeout: int = 10) -> None:
+    """The list is empty before the POST; the re-read finds the MR only when `found`."""
+    def run(tmp: Path, helper: Path) -> None:
+        after = [gitlab_mr(7)] if found else []
+        sandbox = Sandbox(tmp, helper, routes=[
+            user_route(), route("GET", MR_LIST, {"body": []}, {"body": after}),
+            route("POST", MR_LIST, reply)])
+        result = create(sandbox, timeout=timeout)
+        if found:
+            value = success(result)
+            equal(value.get("pr"), normalized(7), "pr")
+        else:
+            failure(result, "forge: pr-create: " + kind)
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        equal(len(posts(sandbox)), 1, "POST count")
+        lists = [c for c in sandbox.glab_calls()
+                 if (c["method"] or "GET") == "GET" and "merge_requests" in c["path"]]
+        check(len(lists) >= 2, "no re-read after the failed POST")
+        equal(sandbox.calls("gh"), [], "gh calls")
+    case(name)(run)
+
+
+failed_post_case("create-post-500-found", _error(500), True, "")
+failed_post_case("create-post-500-missing", _error(500), False, "transient")
+failed_post_case("create-post-409-found", _error(409), True, "")
+failed_post_case("create-post-409-missing", _error(409), False, "rejected")
+failed_post_case("create-post-hang-found", {"hang": True}, True, "", timeout=1)
+
+
+# --- AC-5: descriptions ------------------------------------------------------
+
+MR_ONE = MR_LIST + "/7"
+
+
+def edit(sandbox: Sandbox, data: bytes) -> Result:
+    return sandbox.run("pr-edit-body", "--number", "7", "--body-file", sandbox.file("body.md", data))
+
+
+def mr_routes() -> List[Dict[str, Any]]:
+    body = dict(gitlab_mr(7), description="old")
+    return [user_route(), listed([]),
+            route("GET", MR_ONE, {"body": body, "stateful": True}),
+            route("PUT", MR_ONE, {"body": body, "stateful": True}),
+            route("POST", MR_LIST, {"status": 201, "body": gitlab_mr(7)})]
+
+
+@case("body-roundtrip")
+def _body_roundtrip(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=mr_routes())
+    equal(success(edit(sandbox, REPORT.encode("utf-8"))),
+          {"number": 7, "url": gitlab_mr(7)["web_url"]}, "pr-edit-body result")
+    value = success(sandbox.run("pr-body", "--number", "7"))
+    equal(set(value), {"body"}, "pr-body keys")
+    lines = [l for l in value["body"].split("\n") if l.startswith("<!-- agentic-backlog-state ")]
+    equal(lines, [BLOCK], "state block line")
+    writes = sandbox.writes()
+    equal([(c["method"], c["path"].lstrip("/")) for c in writes], [("PUT", MR_ONE)], "writes")
+    equal(json.loads(writes[0]["stdin"]), {"description": REPORT}, "PUT payload")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+@case("body-null-description")
+def _body_null(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=[
+        route("GET", MR_ONE, {"body": dict(gitlab_mr(7), description=None)})])
+    equal(success(sandbox.run("pr-body", "--number", "7")), {"body": ""}, "result")
+
+
+QUICK = "/merge\n  /close\n\t/Approve\ntext /merge stays\n// comment\n/ spaced\n" + BLOCK + "\n"
+QUICK_SENT = "\\/merge\n  \\/close\n\t\\/Approve\ntext /merge stays\n// comment\n/ spaced\n" + BLOCK + "\n"
+
+
+@case("body-quick-action")
+def _body_quick_action(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=mr_routes())
+    success(edit(sandbox, QUICK.encode("utf-8")))
+    equal([json.loads(c["stdin"]) for c in sandbox.writes()], [{"description": QUICK_SENT}], "PUT payload")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+@case("body-quick-action-create")
+def _body_quick_action_create(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=mr_routes())
+    success(create(sandbox, body=QUICK))
+    equal([json.loads(c["stdin"])["description"] for c in posts(sandbox)], [QUICK_SENT], "description")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+def invalid_body_case(name: str, data: Optional[bytes]) -> None:
+    """Both writing operations refuse the body file before any call."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, routes=mr_routes())
+        path = str(tmp / "absent.md") if data is None else sandbox.file("body.md", data)
+        usage(sandbox.run("pr-edit-body", "--number", "7", "--body-file", path), "pr-edit-body")
+        usage(sandbox.run("pr-create", "--base", "main", "--head", BRANCH, "--title", "P1 item",
+                          "--body-file", path), "pr-create")
+        equal(sandbox.calls("glab"), [], "glab calls")
+        equal(sandbox.calls("gh"), [], "gh calls")
+    case(name)(run)
+
+
+invalid_body_case("body-invalid-empty", b"")
+invalid_body_case("body-invalid-blank", b" \n\t\n")
+invalid_body_case("body-invalid-non-utf8", b"report \xff\xfe\n")
+invalid_body_case("body-invalid-oversized", b"a" * 1_000_001)
+invalid_body_case("body-invalid-oversized-escaped", b"/x\n" + b"a" * 999_997)
+invalid_body_case("body-invalid-missing", None)
+
+
+# --- AC-6: pr-for-branch -----------------------------------------------------
+
+def for_branch(sandbox: Sandbox) -> Result:
+    return sandbox.run("pr-for-branch", "--branch", BRANCH)
+
+
+def fork_page(first: int, count: int) -> List[Dict[str, Any]]:
+    return [gitlab_mr(first - n, source=2) for n in range(count)]
+
+
+@case("branch-two-pages")
+def _branch_two_pages(tmp: Path, helper: Path) -> None:
+    first = [gitlab_mr(500)] + fork_page(499, 99)
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed(first, [gitlab_mr(5, state="merged")])])
+    equal(success(for_branch(sandbox)), [normalized(500), normalized(5, "MERGED")], "result")
+    lists = [c["path"] for c in sandbox.glab_calls() if "merge_requests" in c["path"]]
+    queries = [dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(p).query)) for p in lists]
+    equal([q.get("page") for q in queries], ["1", "2"], "pages requested")
+    for query in queries:
+        equal((query.get("state"), query.get("source_branch"), query.get("per_page")),
+              ("all", BRANCH, "100"), "list query")
+    check(all("agent%2FP1-item" in p for p in lists), "branch is not quoted in the query")
+    equal(sandbox.writes(), [], "writes")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+@case("branch-loop-only")
+def _branch_loop_only(tmp: Path, helper: Path) -> None:
+    page = [gitlab_mr(9, source=2), gitlab_mr(8, author="example-other-user"),
+            gitlab_mr(7, draft=True), gitlab_mr(6, state="locked"),
+            gitlab_mr(5, state="merged"), gitlab_mr(4, state="closed")]
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed(page)])
+    equal(success(for_branch(sandbox)),
+          [normalized(7, draft=True), normalized(6), normalized(5, "MERGED"), normalized(4, "CLOSED")],
+          "result")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+def invalid_branch_case(name: str, second: Dict[str, Any], kind: str = "rejected") -> None:
+    """Page 1 is full and holds a loop MR; the bad answer is page 2, so a partial list shows."""
+    def run(tmp: Path, helper: Path) -> None:
+        pages = {"method": "GET", "path": MR_LIST,
+                 "pages": [{"body": [gitlab_mr(500)] + fork_page(499, 99)}, second]}
+        sandbox = Sandbox(tmp, helper, routes=[user_route(), pages])
+        failure(for_branch(sandbox), "forge: pr-for-branch: " + kind)
+        equal(sandbox.writes(), [], "writes")
+        equal(sandbox.calls("gh"), [], "gh calls")
+    case(name)(run)
+
+
+def _without(*keys: str) -> Dict[str, Any]:
+    mr = gitlab_mr(5)
+    for key in keys:
+        del mr[key]
+    return mr
+
+
+invalid_branch_case("branch-invalid-not-json", {"raw": "<html>" + TOKEN + "</html>"})
+invalid_branch_case("branch-invalid-not-a-list", {"body": {"message": "unexpected"}})
+for _field in ("iid", "state", "draft", "web_url", "source_branch", "sha", "source_project_id",
+               "target_project_id", "author", "merged_at"):
+    invalid_branch_case("branch-invalid-missing-" + _field.replace("_", "-"), {"body": [_without(_field)]})
+invalid_branch_case("branch-invalid-unknown-state", {"body": [gitlab_mr(5, state="reopened")]})
+invalid_branch_case("branch-invalid-field-type", {"body": [dict(gitlab_mr(5), iid="5")]})
+invalid_branch_case("branch-invalid-page-2-500", _error(500), "transient")
+
+
+@case("branch-deleted-fork")
+def _branch_deleted_fork(tmp: Path, helper: Path) -> None:
+    gone = dict(gitlab_mr(9, author="somebody"), source_project_id=None)
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed([gone, gitlab_mr(3)])])
+    equal(success(for_branch(sandbox)), [normalized(3)], "loop MRs")
+
+
+@case("body-quick-action-carriage-return")
+def _body_quick_action_cr(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=mr_routes())
+    success(edit(sandbox, b"/\rmerge\n"))
+    sent = json.loads(sandbox.writes()[0]["stdin"])["description"]
+    check(sent.startswith("\\/"), "slash not escaped: " + short(sent))
+
+
+@case("branch-invalid-too-many-pages")
+def _branch_too_many_pages(tmp: Path, helper: Path) -> None:
+    pages = [fork_page(2000 - 100 * n, 100) for n in range(11)]
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed(*pages)])
+    failure(for_branch(sandbox), "forge: pr-for-branch: rejected")
+
+
+# --- Runner ------------------------------------------------------------------
+
+def run_case(item: Tuple[str, Case], helper: Path) -> str:
+    name, function = item
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            function(Path(tmp), helper)
+    except Failed as error:
+        return "{}: FAILED {}".format(name, str(error).replace("\n", "\\n"))
+    except Exception as error:  # a broken answer must fail its case, not the run
+        return "{}: FAILED {}: {}".format(name, type(error).__name__, short(str(error)))
+    return name + ": ok"
+
+
+def main(argv: List[str]) -> int:
+    if len(argv) != 1 or not Path(argv[0]).is_dir():
+        sys.stderr.write("usage: agentic_forge_selftest.py <repo>\n")
+        return 2
+    helper = Path(argv[0]).resolve() / HELPER_REL
+    if not helper.is_file():
+        sys.stderr.write("missing {}\n".format(HELPER_REL.as_posix()))
+        return 1
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        lines = list(pool.map(lambda item: run_case(item, helper), CASES))
+    passed = sum(1 for line in lines if line.endswith(": ok"))
+    print("\n".join(lines))
+    print("cases: {}; ok: {}; failed: {}".format(len(lines), passed, len(lines) - passed))
+    return 0 if passed == len(lines) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
