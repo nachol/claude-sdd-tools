@@ -96,7 +96,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 | On gitlab.com a tick ends with an open MR carrying the state block; on an unsupported host it stops at start | MR with block and no `gh` call; foreign host leaves no branch or commit; missing `glab` auth stops with a reason | — | delivered | high |
-| O-02 | A later tick sees a human merge and advances the item; lost local state is rebuilt from the loop's MRs | item advances; a fork MR or another author's MR is ignored | O-01 | in-progress | medium |
+| O-02 | A later tick sees a human merge and advances the item; lost local state is rebuilt from the loop's MRs | item advances; a fork MR or another author's MR is ignored | O-01 | delivered | medium |
 | O-03 | Pipeline results drive the item: green, pending, project failure, `infra` retry | stale pipeline is not green; a refused retry blocks as `infra` | O-01 | pending | high |
 | O-04 | With `--auto-merge` a green MR is merged; without it nothing is merged | moved head refuses the merge; no merge-when-pipeline-succeeds ever | O-03 | pending | high |
 | O-05 | A failed unit leaves a draft MR that an authorized person resumes by label or `/unblock` | notes below Developer, system notes and old notes are ignored | O-02 | pending | medium |
@@ -123,6 +123,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
 | 2026-12-23 | O-01 | A tick following the skill used the helper and no `gh` on gitlab.com (third row of 3.1). The Claude Code CLI itself runs `gh pr view` after a push, so a `gh` stub must tell the two apart. Only a `gh` message naming an unknown host is safe evidence to stop. Note texts need the quick-action escaping | none (O-05 carries the escaping) |
+| 2026-12-23 | O-02 | A merged MR keeps its branch name and commit after branch deletion; the MR list is the only record of a delivered item then, so no new item may start without it | none |
 
 ## 6. Decision Log
 

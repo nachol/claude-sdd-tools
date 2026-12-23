@@ -174,4 +174,20 @@ FG_RETIRED: Tuple[str, ...] = ("MR state is not available on GitLab yet",)
 
 ## 7. Delivery Record
 
-_Pending — appended by odd-deliver when the outcome closes._
+**Delivered:** 2026-12-23   **Baseline:** `4dc96bb`
+
+| Criterion | Test | Red evidence | Green evidence |
+|-----------|------|--------------|----------------|
+| AC-1, AC-4 | self-test › `state-*` | failed: unknown operation | passed |
+| AC-2, AC-3, AC-5 | self-test › `loop-*` | failed: unknown operation | passed |
+| AC-6 | lint check 20 and its mutants | not run red (lint pins are step 3) | 0 problems apart from the check 18 latency limit under load |
+| AC-7 | `git diff --exit-code` demo | n/a | `same` |
+
+**Files changed:** `scripts/agentic_forge.py` — `pr-state`, `loop-prs`; `scripts/agentic_forge_selftest.py` — cases; `references/backlog-gitlab.md` — In-review MRs, merge watch, reconstruction; `scripts/lint_plugin.py` — check 20; `README.md`, `CLAUDE.md` — descriptions.
+**Tests:** 42 added — command: `python3 -I -B scripts/agentic_forge_selftest.py .` — result: 114 passed, 0 failed.
+**Sandbox (sanitized):** an MR merged with source-branch deletion was read as `MERGED` with its branch name and commit kept, and its state block survived. One tick (Sonnet) on a fresh clone with no `state.json` rebuilt the item from the block and marked it `done`, with no call to `gh` (SC-2). The path with an existing `in-review` state entry uses the same read and was not run separately.
+**Smoke evals:** not run, by the requester's decision: no case reads any changed file; they run before the release.
+**Review findings:** 4 found, 4 fixed, 0 open (D-16).
+**Docs updated:** `README.md`, `CLAUDE.md`
+**Deviations from card:** J-6 narrowed by D-16 (a failed `in-review` read never blocks); the doc sweep ran inside the review pass.
+**Learnings:** a merged MR keeps `source_branch` and `sha` after its branch is deleted; the `author_username` filter works.
