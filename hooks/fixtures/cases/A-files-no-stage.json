@@ -1,0 +1,19 @@
+{
+  "id": "A-files-no-stage",
+  "rule": "guarded-files",
+  "expected": "allow",
+  "note": "AC-4 (O-05): B-files-backlog with one fact changed, nothing is inflight (the tick is left over).",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "backlog.md",
+    "old_string": "Body.",
+    "new_string": "Changed."
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "backlog.md": "# Backlog\n\n## Add export\n\n```yaml\nid: BL-1\ntitle: Add export\n```\n\nBody.\n",
+    "agentic-backlog.yaml": "version: 1\n",
+    ".agentic-backlog/state.json": "{\"version\": 2, \"tick\": {\"id\": \"20260101T000000Z-1\"}, \"items\": {\"BL-1\": {\"status\": \"in-progress\"}}, \"inflight\": []}\n",
+    ".agentic-backlog/inputs/BL-1.md": "# Backlog\n\n## Add export\n\n```yaml\nid: BL-1\ntitle: Add export\n```\n\nBody.\n"
+  }
+}

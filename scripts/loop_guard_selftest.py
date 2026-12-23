@@ -9,12 +9,14 @@ Runs each PreToolUse fixture under <repo>/hooks/fixtures/cases/ through the guar
 deny assertion (the guard fed '{}' and 'not json' must exit 2 with a 'malformed input'
 stderr), and a '--status' assertion (the guard invoked with '--status' must exit 0 and
 print a line equal to the exact banner 'loop_guard active; allow-by-default; rules:
-home-path, pycache'). Each allow case additionally requires a median wall-clock of 3
+home-path, pycache, git-history, guarded-files'). Each allow case additionally requires a median wall-clock of 3
 guard runs under 50 ms (NFR-1); each block case requires the guard to exit 2 with a
 stderr exactly equal to 'loop_guard: blocked: <fixture.rule>\\n' (the exact per-rule
 reason, J-3/O-03) and no stdout. A 'cwd_repo': 'git' fixture (O-02 rule 2 staged scan
 / O-03 rule 3 staged scan, SC-3) is run inside a throwaway temp git repo whose
-'staged_files' are staged with `git -C <sandbox> add -A`; the guard gets subprocess
+'staged_files' are staged with `git -C <sandbox> add -A`; in their content the tokens
+@OWNER_PID@, @OWNER_START@ and @NOW@ become the harness pid, its `ps -o lstart=` output and
+the current UTC time (O-05: a live stage); the guard gets subprocess
 cwd = and payload 'cwd' = <sandbox>, and the sandbox is deleted afterwards. Prints one
 '<id>: ok|FAILED <detail>' line per fixture, an 'N-malformed: ok|FAILED' line, a
 '--status: ok|FAILED <detail>' line, an optional 'latency <id>: X ms' line per allow
@@ -52,6 +54,7 @@ odd/P160-hooks/outcomes/O-02-home-path-rule.md):
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -64,9 +67,9 @@ LATENCY_MAX_MS = 50.0                       # NFR-1 bound (map), AC-4 failure pa
 FIXTURES_REL = Path("hooks") / "fixtures" / "cases"
 GUARD_REL = Path("scripts") / "loop_guard.py"
 ALLOWED_EXPECTED = ("allow", "block")
-# The exact --status banner (O-03): RULES = ("home-path", "pycache"). A guard
-# without rule 3 prints 'rules: home-path' and fails the --status assertion.
-EXPECTED_STATUS_LINE = "loop_guard active; allow-by-default; rules: home-path, pycache, git-history"
+# The exact --status banner (O-05). A guard that lacks a rule fails the --status assertion.
+EXPECTED_STATUS_LINE = ("loop_guard active; allow-by-default; rules: "
+                        "home-path, pycache, git-history, guarded-files")
 
 
 def _run_guard(guard: Path, payload: str,
@@ -118,6 +121,22 @@ def _median_ms(guard: Path, payload: str,
     return samples[len(samples) // 2]
 
 
+def _live_values(content: str) -> str:
+    """`content` with the O-05 live-stage tokens replaced by this process's identity.
+
+    Validates:  any string; `ps` runs only when @OWNER_START@ is present
+    Fails with: OSError, subprocess.TimeoutExpired or CalledProcessError from ps (the
+                caller reports a sandbox-prep FAILED)
+    Invariants: read-only
+    """
+    if "@OWNER_START@" in content:
+        start = subprocess.run(["ps", "-o", "lstart=", "-p", str(os.getpid())],
+                               capture_output=True, text=True, check=True, timeout=30)
+        content = content.replace("@OWNER_START@", start.stdout.strip())
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return content.replace("@OWNER_PID@", str(os.getpid())).replace("@NOW@", now)
+
+
 def _make_sandbox(staged_files: Dict[str, str]) -> Optional[Path]:
     """Prepare a throwaway git repo with `staged_files` staged (card O-02 section 5.3,
     J-5). Returns the sandbox dir for the caller to delete with shutil.rmtree, or None on
@@ -152,13 +171,13 @@ def _make_sandbox(staged_files: Dict[str, str]) -> Optional[Path]:
                     failed = True
                     break
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content, encoding="utf-8")
+                target.write_text(_live_values(content), encoding="utf-8")
         if not failed:
             done = subprocess.run(["git", "-C", str(sandbox), "add", "-A", "-f"],
                                   capture_output=True, timeout=30)
             if done.returncode != 0:
                 failed = True
-    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         failed = True
     if failed:
         shutil.rmtree(sandbox, ignore_errors=True)
@@ -311,9 +330,7 @@ def main() -> int:
         failed += 1
 
     # AC-5 (--status, O-03): the guard's self-report must exit 0 and print exactly
-    # one line: the full declared banner 'loop_guard active; allow-by-default;
-    # rules: home-path, pycache' (a guard missing rule 3 prints 'rules: home-path'
-    # and fails here). The report line is styled '--status: ok|FAILED <detail>'
+    # one line: the full declared banner (EXPECTED_STATUS_LINE). The report line is styled '--status: ok|FAILED <detail>'
     # (leading '-' so check 18's per-fixture ok-line regexp does not count it).
     status_ok = True
     status_detail = ""
