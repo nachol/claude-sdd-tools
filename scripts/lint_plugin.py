@@ -34,7 +34,8 @@ Checks, with the standard library only:
       exists and carries its five rule phrases.
   13. Cheap-gate contract: commands.preflight and commands.reuse_suite are documented in the skill,
       the template and README; the skill's gate reference carries both check blocks verbatim, the
-      seven fixed report lines and the rule anchors (two anchors stay in the skill); both blocks are executed in temporary directories (the reuse
+      seven fixed report lines and the rule anchors (one anchor stays in the skill, one is in its
+      failure-handling reference); both blocks are executed in temporary directories (the reuse
       block on temporary git repositories).
   14. Scoped-verification contract: both agentic delivery skills carry the scoped-verification
       sentence and the scoped Tests line and never the full-suite wording; test-agent has the
@@ -301,6 +302,9 @@ ABSENT_DEFAULT = "absent means delegated"                    # compared lower-ca
 INLINE_PREFIX = "inline contract: "
 # Quality gate steps moved out of the core (card: odd/P160-context-diet/outcomes/O-02-quality-gate.md).
 QG_REF = "references/backlog-quality-gate.md"
+# Failure handling, Infra failures and CI failures moved out of the core
+# (card: odd/P160-context-diet/outcomes/O-09-failure-handling.md).
+FH_REF = "references/backlog-failure-handling.md"
 # Check 7 (inline-roles): ABSENT_DEFAULT is read from this file; AGENT_STOP_REASON and the
 # tick Result's Stop reason line stay on skills/agentic-backlog/SKILL.md.
 INLINE_ABSENT_FILE = QG_REF
@@ -2406,6 +2410,7 @@ GO_HELPER = "scripts/agentic_gate_summary.py"
 GO_SKILL = "skills/agentic-backlog/SKILL.md"
 # Gate-output: GO_SECTION span, GO_SENTENCES, GO_CAPTURE_LINE and GO_FILE_ANCHORS are read from GO_GATE.
 GO_GATE = QG_REF
+GO_FAILURE = FH_REF
 GO_SECTION = "**Gate logs and summary.**"                       # span start (line containing it)
 GO_SECTION_END = "**Test summary (`commands.test_summary` set).**"  # span end, exclusive; absent -> EOF
 GO_CAPTURE_LINE = 'bash -o pipefail -c "$CMD" > .agentic-backlog/gate/<item>-<name>.log 2>&1'
@@ -2438,16 +2443,16 @@ GO_CAPTURE_TIMEOUT_S = 30
 # Fix-pass handoff (card: odd/P150-gate-output/outcomes/O-02-fix-pass-handoff.md). Whole-file checks.
 GO_HANDOFF_LINE = "Full gate log: <path> (read it by line ranges)"
 # Required verbatim anywhere in GO_GATE, in report order, except the indices in
-# GO_HANDOFF_IN_CORE, which are required in GO_SKILL.
+# GO_HANDOFF_IN_FAILURE, which are required in GO_FAILURE.
 GO_HANDOFF_ANCHORS: Tuple[str, ...] = (
     "**Fix-pass handoff.**",
     f"`{GO_HANDOFF_LINE}`",
     "or the line `gate summary unavailable: <name>` in their place",
     "The fix agent never gets the log body in its prompt",
     "the `check` line plus the fix-pass handoff of step 2",
-    "the fix-pass handoff of [Quality gate](#quality-gate) step 2",
+    "the fix-pass handoff of [Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2",
 )
-GO_HANDOFF_IN_CORE = frozenset({5})      # "the fix-pass handoff of [Quality gate](#quality-gate) step 2" (Failure handling)
+GO_HANDOFF_IN_FAILURE = frozenset({5})   # Failure handling step 1 (FH)
 # Must not occur anywhere in GO_RETIRED_FILES (R-5: replaced, not supplemented), in report order.
 GO_HANDOFF_RETIRED: Tuple[str, ...] = (
     "keep the failing output (trimmed)",
@@ -2688,8 +2693,8 @@ def _selftest_capture_line() -> List[str]:
 def check_gate_output_contract(root: Path) -> None:
     """Gate-output contract: the quality gate reference (GO_GATE) carries the Gate
     logs and summary block (sentences, capture line, anchors); the fix-pass handoff
-    anchors are present (the one in GO_HANDOFF_IN_CORE in the agentic-backlog skill,
-    the others in GO_GATE) and the retired handoff wording is absent from the skill
+    anchors are present (the one in GO_HANDOFF_IN_FAILURE in the failure-handling
+    reference GO_FAILURE, the others in GO_GATE) and the retired handoff wording is absent from the skill
     and every reference of its on-demand registry (GO_RETIRED_FILES = OD_SCAN_FILES); the helper
     exists and passes its self-tests; the pinned capture line works in bash.
 
@@ -2701,7 +2706,7 @@ def check_gate_output_contract(root: Path) -> None:
                 to `problems` only, never alters other checks; called last in main()
     """
     texts: Dict[str, Optional[str]] = {}
-    for rel in dict.fromkeys((GO_SKILL, GO_GATE) + GO_RETIRED_FILES):
+    for rel in dict.fromkeys((GO_SKILL, GO_GATE, GO_FAILURE) + GO_RETIRED_FILES):
         try:
             texts[rel] = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -2731,8 +2736,7 @@ def check_gate_output_contract(root: Path) -> None:
             if anchor not in gate_text:
                 report(gate_path, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
     for i, anchor in enumerate(GO_HANDOFF_ANCHORS):
-        in_core = i in GO_HANDOFF_IN_CORE
-        rel = GO_SKILL if in_core else GO_GATE
+        rel = GO_FAILURE if i in GO_HANDOFF_IN_FAILURE else GO_GATE
         text = texts[rel]
         if text is not None and anchor not in text:
             report(root / rel, 1, GO_PREFIX + f"missing handoff anchor '{anchor}'", root)
@@ -2767,6 +2771,7 @@ CG_README = "README.md"
 CG_KEY_FILES: Tuple[str, ...] = (CG_SKILL, CG_TEMPLATE, CG_README)   # each must mention every CG_KEYS entry
 # Cheap-gate: CG_REUSE_BLOCK, CG_PREFLIGHT_BLOCK and CG_LINES are read from CG_GATE.
 CG_GATE = QG_REF
+CG_FAILURE = FH_REF
 CG_KEYS: Tuple[str, ...] = ("commands.preflight", "commands.reuse_suite")  # raw substrings
 # Whole lines of the template, trailing whitespace ignored, in report order.
 CG_TEMPLATE_LINES: Tuple[str, ...] = (
@@ -2818,7 +2823,8 @@ CG_LINES: Tuple[str, ...] = (
 (CG_L_REUSE, CG_L_NOBASE, CG_L_NODIFF, CG_L_OUTSIDE,
  CG_L_PF_PASS, CG_L_PF_INFRA, CG_L_PF_NOTINFRA) = range(7)
 # Rule anchors (spec §3.2 (d)), required verbatim in CG_GATE, in report order, except the
-# indices in CG_ANCHORS_IN_CORE, which are required in CG_SKILL.
+# indices in CG_ANCHORS_IN_CORE, which are required in CG_SKILL, and in CG_ANCHORS_IN_FAILURE,
+# which are required in CG_FAILURE.
 CG_ANCHORS: Tuple[str, ...] = (
     "Only the literal `true` turns it on",
     "40 lowercase hexadecimal characters",
@@ -2832,8 +2838,8 @@ CG_ANCHORS: Tuple[str, ...] = (
     "fixed strings, case-sensitive",
     "a pre-flight run that ended on an API error",
 )
-CG_ANCHORS_IN_CORE = frozenset({0, 10})  # "Only the literal `true` turns it on" (Project config row),
-                                         # "a pre-flight run that ended on an API error" (Infra failures)
+CG_ANCHORS_IN_CORE = frozenset({0})        # "Only the literal `true` turns it on" (Project config row)
+CG_ANCHORS_IN_FAILURE = frozenset({10})    # "a pre-flight run that ended on an API error" (Infra failures)
 CG_SELFTEST_TIMEOUT_S = 60
 
 # --- Self-test data ---
@@ -3209,7 +3215,8 @@ def check_cheap_gate_contract(root: Path) -> None:
     """Check 13 — cheap-gate contract: commands.preflight and commands.reuse_suite
     are documented in the skill, the template and README; the quality gate reference
     (CG_GATE) carries both check blocks verbatim and the seven fixed report lines,
-    and the rule anchors are carried by CG_GATE or, for CG_ANCHORS_IN_CORE, by the skill; both
+    and the rule anchors are carried by CG_GATE or, for CG_ANCHORS_IN_CORE, by the skill, or, for
+    CG_ANCHORS_IN_FAILURE, by the failure-handling reference (CG_FAILURE); both
     blocks are executed in temporary directories (the reuse block on temporary git
     repositories).
 
@@ -3227,6 +3234,8 @@ def check_cheap_gate_contract(root: Path) -> None:
     gate = _cg_read(root, CG_GATE)
     gate_lines = gate.splitlines()
     gate_path = root / CG_GATE
+    failure = _cg_read(root, CG_FAILURE)
+    failure_path = root / CG_FAILURE
 
     # 1. Key mentions.
     for rel in CG_KEY_FILES:
@@ -3267,7 +3276,12 @@ def check_cheap_gate_contract(root: Path) -> None:
         if fixed not in gate:
             report(gate_path, 1, CG_PREFIX + f"missing fixed string '{fixed}'", root)
     for i, anchor in enumerate(CG_ANCHORS):
-        text, path = (skill, skill_path) if i in CG_ANCHORS_IN_CORE else (gate, gate_path)
+        if i in CG_ANCHORS_IN_CORE:
+            text, path = skill, skill_path
+        elif i in CG_ANCHORS_IN_FAILURE:
+            text, path = failure, failure_path
+        else:
+            text, path = gate, gate_path
         if anchor not in text:
             report(path, 1, CG_PREFIX + f"missing anchor '{anchor}'", root)
     # 8. Self-tests: each failed row is one problem on this file.
@@ -4019,6 +4033,24 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
         trigger=("Before the tick's first item-level change that this log records (the earliest is a [Reconstruction](#file-source) at tick-start step 3; the others are a status change, an `inflight` entry written or moved, a persisted stage outcome, a gate step result, a PR opened, pushed or merged, a relaunch, an infra retry and a recorded consultation), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-event-emission.md`, because it holds the 14 emission points: which event type each change appends, with its `from`, `to` and `ref` values, and when and in which order the `decision` and `needs-human` events are appended."),
         when=("Before the tick's first item-level change that the event log records (the earliest is a Reconstruction at tick-start step 3)"),
     ),
+    OnDemandSection(
+        heading="## Failure handling",
+        reference=FH_REF,
+        trigger=("When a unit fails (a delivery `BLOCKED` or `PARTIAL`, a failed gate step 1–3, a red PR CI, or a remote operation that fails past its REST fallback), and before a `fix-pass` stage runs or is relaunched (Step 1b's `code-test` fix pass included), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-failure-handling.md`, because it holds how a failure is classified, the one fix-pass retry and what each fix agent is given, the block after a second failure, and the circuit breaker."),
+        when=("When a unit fails (a delivery `BLOCKED` or `PARTIAL`, a failed gate step, a red PR CI, a remote operation past its REST fallback); before a `fix-pass` stage runs or is relaunched"),
+    ),
+    OnDemandSection(
+        heading="### Infra failures",
+        reference=FH_REF,
+        trigger=("Before the infra cleanup (also at tick-start step 4), and before classifying a failure as `infra` or retrying or blocking a stage as `infra`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-failure-handling.md`, because it holds the environment causes that make a failure `infra`, the cleanup steps, the `infra_attempts` cap, how each stage is retried and the `infra` block."),
+        when=("Before the infra cleanup (also at tick-start step 4); before classifying, retrying or blocking a failure as `infra`"),
+    ),
+    OnDemandSection(
+        heading="### CI failures",
+        reference=FH_REF,
+        trigger=("When a PR's CI is red, and before rerunning failed CI jobs (Step 1b's `failed_stage: ci` or a relaunched `ci` stage included), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-failure-handling.md`, because it holds how failed jobs are read and classified, the rerun and its cap, the \"CI rerun not permitted\" block, and the ban on empty commits."),
+        when=("When a PR's CI is red; before rerunning failed CI jobs"),
+    ),
 )
 # The core plus every distinct OD_SECTIONS reference: core first, then registry order
 # (map D-28, D-40). The negative pins and check 9's marker scan (a) read every file.
@@ -4232,7 +4264,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 83952
+CORE_CEILING_BYTES = 77996
 
 
 def _core_size(path: Path) -> Optional[int]:

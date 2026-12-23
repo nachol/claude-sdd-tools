@@ -1,0 +1,32 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.5.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=83952, core=83952 bytes
+B2 ceiling below O-08 ceiling: PENDING — CORE_CEILING_BYTES=83952 is not below the O-08 ceiling 83952
+B3 ceiling at most 78300: PENDING — CORE_CEILING_BYTES=83952 is not at most the O-09 target 78300
+T1 FH trigger removed: PENDING — registry OD_SECTIONS has no entry '## Failure handling'
+T2 FH trigger moved after the End of tick heading: PENDING — registry OD_SECTIONS has no entry '## Failure handling'
+T3 FH stub heading renamed: PENDING — registry OD_SECTIONS has no entry '## Failure handling'
+T4 IF trigger removed: PENDING — registry OD_SECTIONS has no entry '### Infra failures'
+T5 IF trigger moved after the Failure handling heading: PENDING — registry OD_SECTIONS has no entry '### Infra failures'
+T6 IF stub heading renamed: PENDING — registry OD_SECTIONS has no entry '### Infra failures'
+T7 CF trigger removed: PENDING — registry OD_SECTIONS has no entry '### CI failures'
+T8 CF trigger moved after the End of tick heading: PENDING — registry OD_SECTIONS has no entry '### CI failures'
+T9 CF stub heading renamed: PENDING — registry OD_SECTIONS has no entry '### CI failures'
+T10 FH deleted: PENDING — registry OD_SECTIONS has no entry '## Failure handling'
+T11 FH README row deleted: PENDING — registry OD_SECTIONS has no entry '## Failure handling'
+T12 IF README row deleted: PENDING — registry OD_SECTIONS has no entry '### Infra failures'
+T13 CF README row deleted: PENDING — registry OD_SECTIONS has no entry '### CI failures'
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+G1 Anchor 5 deleted from FH: PENDING — FH_REF does not exist in the lint module
+G2 Anchor 5 moved from FH to the core (binding): PENDING — FH_REF does not exist in the lint module
+G3 Anchor 5 link changed back in FH: PENDING — FH_REF does not exist in the lint module
+K1 Anchor 10 deleted from FH: PENDING — FH_REF does not exist in the lint module
+K2 Anchor 10 moved from FH to the core (binding): PENDING — FH_REF does not exist in the lint module
+K3 Anchor 1 deleted from the core: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+N1 backlog-archive appended to FH: PENDING — FH_REF does not exist in the lint module
+N2 GO_HANDOFF_RETIRED[0] appended to FH: PENDING — FH_REF does not exist in the lint module
+E1 event: pr-pushed marker appended to FH: PENDING — FH_REF does not exist in the lint module
+L1 FH in-file link broken: PENDING — FH_REF does not exist in the lint module
+L2 FH link into the core broken: PENDING — FH_REF does not exist in the lint module
+M1 FH deleted (gate-output): PENDING — FH_REF does not exist in the lint module
+M2 FH deleted (cheap-gate): PENDING — FH_REF does not exist in the lint module
+rows: 31; ok: 4; failed: 27

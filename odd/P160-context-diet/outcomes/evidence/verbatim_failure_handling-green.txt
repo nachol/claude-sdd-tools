@@ -1,0 +1,6 @@
+fh-ref: ok — references/backlog-failure-handling.md equals the head and baseline 471-494, 498-527, 531-536 (70 lines)
+core-diff: ok — core equals the baseline with the three replacements (571 lines)
+lint-diff: ok — lint module equals the baseline except the section 5.2 changes
+new-text: ok — no trigger or bridge text can satisfy a binding row
+evals-scope: ok — no file under evals/ changed or untracked
+verbatim: ok
