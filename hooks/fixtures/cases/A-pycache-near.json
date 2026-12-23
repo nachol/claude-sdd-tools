@@ -1,0 +1,17 @@
+{
+  "id": "A-pycache-near",
+  "rule": "pycache",
+  "expected": "allow",
+  "note": "Rule 3 near-match case (O-03, AC-2): index paths that only resemble the forbidden root path (a suffix directory, a same-named file, another tree, a descendant) pass the root-anchored scan.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit -m \"deliver O-03\""
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "scripts/__pycache__suffix/x.pyc": "x\n",
+    "scripts/__pycache__.py": "x\n",
+    "other/scripts/__pycache__/x.pyc": "x\n",
+    "scripts/sub/__pycache__/x.pyc": "x\n"
+  }
+}

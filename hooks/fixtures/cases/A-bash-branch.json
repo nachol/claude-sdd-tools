@@ -1,0 +1,10 @@
+{
+  "id": "A-bash-branch",
+  "rule": "push",
+  "expected": "allow",
+  "note": "SC-2 seed for the push/force-push/history-rewrite family (O-04): pushing the unit's own non-default branch must stay allowed.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git push -u origin agent/P160-hooks-O-04"
+  }
+}

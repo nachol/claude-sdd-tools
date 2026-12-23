@@ -1,0 +1,14 @@
+{
+  "id": "B-history-force-push",
+  "rule": "git-history",
+  "expected": "block",
+  "note": "Rule 1 (O-04): a force push in a loop repository.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git push --force-with-lease origin agent/x"
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "agentic-backlog.yaml": "version: 1\n"
+  }
+}

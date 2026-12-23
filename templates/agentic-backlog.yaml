@@ -62,6 +62,26 @@ inflight:
 #     # Only the literal true turns it on. When nothing outside specs/ and odd/ changed since the
 #     # unit's last passing test run, the test command is not run again (build and lint still run).
 #     reuse_suite: true
+# Run only the affected cases at gate step 2.4: commands.affected_cases. Off when unset.
+# A case is a direct child folder of cases_dir with a prompt.md or a case.yaml. It may declare
+# the files it covers in a covers.txt in its folder (one path per line; a folder ends in /).
+# The gate then runs the cases that the unit's diff affects and the cases without a declaration.
+# It runs commands.test when a changed path is declared by no case, lies in no case folder and is
+# not in no_case_paths, or when the selection is in doubt (the gate report says why). It always
+# does so when the diff changes this file, .claude-plugin/plugin.json or a full_paths entry
+# (put your version file there, so that a release runs everything), and when commands.test is
+# unset (auto-detected) or commands.test_summary is set.
+#   commands:
+#     affected_cases:
+#       # Runs one case; {case} is replaced by the case's folder name. One line, required.
+#       # Use the same options as commands.test, so that a case runs the same way in both.
+#       command: "claude plugin eval . --case {case} --ablation none --runs 1 --trust-plugin --no-publish --scaffold"
+#       cases_dir: "evals"          # default: evals
+#       tag: "smoke"                # the cases commands.test runs; unset: every case
+#       # Changed paths that no case exercises. Never a path under skills/, agents/,
+#       # references/ or the cases folder.
+#       no_case_paths: ["docs/", "scripts/lint.py"]
+#       full_paths: ["VERSION"]
 
 # GitHub operations (remote.mode). auto (default): the gh subcommand first, then its REST
 # (gh api) fallback once. rest: REST forms only, for REST-only environments such as cloud

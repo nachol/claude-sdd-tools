@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Self-test harness for the loop guard (O-01 walking skeleton, extended by O-02).
+
+CLI:
+  loop_guard_selftest.py <repo>
+
+Runs each PreToolUse fixture under <repo>/hooks/fixtures/cases/ through the guard at
+<repo>/scripts/loop_guard.py (via subprocess, never imported), an embedded N-malformed
+deny assertion (the guard fed '{}' and 'not json' must exit 2 with a 'malformed input'
+stderr), and a '--status' assertion (the guard invoked with '--status' must exit 0 and
+print a line equal to the exact banner 'loop_guard active; allow-by-default; rules:
+home-path, pycache, git-history, guarded-files'). Each allow case additionally requires a median wall-clock of 3
+guard runs under 50 ms (NFR-1); each block case requires the guard to exit 2 with a
+stderr exactly equal to 'loop_guard: blocked: <fixture.rule>\\n' (the exact per-rule
+reason, J-3/O-03) and no stdout. A 'cwd_repo': 'git' fixture (O-02 rule 2 staged scan
+/ O-03 rule 3 staged scan, SC-3) is run inside a throwaway temp git repo whose
+'staged_files' are staged with `git -C <sandbox> add -A`; in their content the tokens
+@OWNER_PID@, @OWNER_START@ and @NOW@ become the harness pid, its `ps -o lstart=` output and
+the current UTC time (O-05: a live stage); the guard gets subprocess
+cwd = and payload 'cwd' = <sandbox>, and the sandbox is deleted afterwards. Prints one
+'<id>: ok|FAILED <detail>' line per fixture, an 'N-malformed: ok|FAILED' line, a
+'--status: ok|FAILED <detail>' line, an optional 'latency <id>: X ms' line per allow
+case that passes (median of 3 runs), and a final 'cases: <n>; ok: <n>; failed: <n>'
+summary where <n> is the fixture count and the embedded N-malformed and --status
+assertions are reflected only in <failed>. Exit 0 iff every assertion holds.
+
+Contract (section 5.3 of odd/P160-hooks/outcomes/O-01-hook-skeleton.md and
+odd/P160-hooks/outcomes/O-02-home-path-rule.md):
+  loop_guard_selftest.py.main(repo)
+    Validates:  repo -> an existing directory with hooks/fixtures/cases/*.json (>=1) and
+                scripts/loop_guard.py; every fixture id is unique and equal to its file
+                stem; every fixture declares id, rule, tool_name, tool_input and expected
+                in {"allow","block"}; optional "cwd_repo" is exactly "git" when present
+                and "staged_files" is a dict of non-empty str (rel/path -> content) whose
+                rel keys are repo-relative (no leading '/', no '..')
+    Fails with: missing repo/fixtures/guard, a malformed fixture, or an assertion that
+                fails -> it prints '<id>: FAILED <detail>' and exits 1; an allow case whose
+                guard exits !=0 or prints stdout -> FAILED; an allow case whose median
+                latency >= 50 ms -> FAILED; a block case whose guard exit != 2, or whose
+                stderr is not exactly 'loop_guard: blocked: <rule>\\n' (J-3/O-03), or that
+                prints stdout -> FAILED; a 'cwd_repo': 'git' case whose sandbox cannot be
+                prepared (git init / git add -A failure) -> FAILED; the embedded N-malformed
+                assertion (guard fed '{}' and 'not json') whose guard does not exit 2 with
+                a 'malformed input' stderr -> FAILED; the --status assertion whose guard
+                does not print exactly the declared banner -> FAILED
+    Invariants: runs the guard via subprocess (never imports it); a 'cwd_repo': 'git'
+                case prepares a throwaway git repo in a temp dir, writes its staged_files,
+                runs `git -C <sandbox> add -A`, then runs the guard with subprocess cwd =
+                and payload 'cwd' = <sandbox>, and deletes the sandbox afterwards (J-5);
+                legacy fixtures are unchanged (no payload cwd -> no staged scan); writes
+                nothing to the working tree; stdout is machine-independent (repo-relative
+                names only)
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+LATENCY_MAX_MS = 50.0                       # NFR-1 bound (map), AC-4 failure path
+FIXTURES_REL = Path("hooks") / "fixtures" / "cases"
+GUARD_REL = Path("scripts") / "loop_guard.py"
+ALLOWED_EXPECTED = ("allow", "block")
+# The exact --status banner (O-05). A guard that lacks a rule fails the --status assertion.
+EXPECTED_STATUS_LINE = ("loop_guard active; allow-by-default; rules: "
+                        "home-path, pycache, git-history, guarded-files")
+
+
+def _run_guard(guard: Path, payload: str,
+               cwd: Optional[Path] = None) -> Optional[Tuple[int, str, str]]:
+    """Run the guard with `payload` on stdin; return (exit, stdout, stderr), or
+    None when the guard is absent or fails to launch.
+
+    Validates:  payload -> any string (caller guarantees a JSON fixture);
+                cwd -> None (legacy: the guard runs with the repo root as its
+                launch dir) or a Path to a prepared sandbox (a 'cwd_repo': 'git'
+                case, card O-02 section 5.3)
+    Fails with: never raises; a missing/unlaunchable guard -> None
+    Invariants: subprocess only; never imports the guard; writes nothing to disk
+    """
+    if not guard.is_file():
+        return None
+    run_cwd = str(cwd) if cwd is not None else str(guard.parent.parent)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(guard)],
+            input=payload.encode("utf-8"), capture_output=True,
+            cwd=run_cwd, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (done.returncode,
+            done.stdout.decode("utf-8", errors="replace"),
+            done.stderr.decode("utf-8", errors="replace"))
+
+
+def _median_ms(guard: Path, payload: str,
+               cwd: Optional[Path] = None) -> Optional[float]:
+    """Median wall-clock of 3 guard runs for `payload` in ms; None if the guard
+    does not exit 0 on any run (e.g. a payload the guard rejects).
+
+    Validates:  none — internal, guard known to exist by the caller
+    Fails with: never raises; unschedulable guard -> None
+    Invariants: pure measurement; writes nothing
+    """
+    samples: List[float] = []
+    for _ in range(3):
+        start = time.perf_counter()
+        code, _, _ = _run_guard(guard, payload, cwd=cwd) or (-1, "", "")
+        elapsed = (time.perf_counter() - start) * 1000.0
+        if code != 0:
+            return None
+        samples.append(elapsed)
+    samples.sort()
+    return samples[len(samples) // 2]
+
+
+def _live_values(content: str) -> str:
+    """`content` with the O-05 live-stage tokens replaced by this process's identity.
+
+    Validates:  any string; `ps` runs only when @OWNER_START@ is present
+    Fails with: OSError, subprocess.TimeoutExpired or CalledProcessError from ps (the
+                caller reports a sandbox-prep FAILED)
+    Invariants: read-only
+    """
+    if "@OWNER_START@" in content:
+        start = subprocess.run(["ps", "-o", "lstart=", "-p", str(os.getpid())],
+                               capture_output=True, text=True, check=True, timeout=30)
+        content = content.replace("@OWNER_START@", start.stdout.strip())
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return content.replace("@OWNER_PID@", str(os.getpid())).replace("@NOW@", now)
+
+
+def _make_sandbox(staged_files: Dict[str, str]) -> Optional[Path]:
+    """Prepare a throwaway git repo with `staged_files` staged (card O-02 section 5.3,
+    J-5). Returns the sandbox dir for the caller to delete with shutil.rmtree, or None on
+    any git/OS failure (the caller reports it as a sandbox-prep FAILED).
+
+    Validates:  staged_files -> a dict of repo-relative path -> non-empty content
+                (shape-checked by main())
+    Fails with: never raises; git init / config / add failure, git unavailable or
+                timeout -> None; a rel escaping the sandbox -> None (containment guard)
+    Invariants: writes only under a temp dir it deletes on failure; never touches the
+                working tree; every git call bounded by timeout=30
+    """
+    sandbox: Optional[Path] = None
+    try:
+        sandbox = Path(tempfile.mkdtemp(prefix="loop-guard-case-"))
+    except OSError:
+        return None
+    failed = False
+    try:
+        for args in (("init", "-q"),
+                     ("config", "user.name", "loop guard selftest"),
+                     ("config", "user.email", "selftest@example.invalid")):
+            done = subprocess.run(["git", "-C", str(sandbox), *args],
+                                  capture_output=True, timeout=30)
+            if done.returncode != 0:
+                failed = True
+                break
+        if not failed:
+            for rel, content in staged_files.items():
+                target = (sandbox / rel).resolve()
+                if not target.is_relative_to(sandbox.resolve()):
+                    failed = True
+                    break
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(_live_values(content), encoding="utf-8")
+        if not failed:
+            done = subprocess.run(["git", "-C", str(sandbox), "add", "-A", "-f"],
+                                  capture_output=True, timeout=30)
+            if done.returncode != 0:
+                failed = True
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        failed = True
+    if failed:
+        shutil.rmtree(sandbox, ignore_errors=True)
+        return None
+    return sandbox
+
+
+def _check_fixture(guard: Path, fixture: dict) -> Tuple[str, Optional[int]]:
+    """Assert one fixture's declared outcome against the guard. Returns
+    ('ok', None) or ('FAILED <detail>', <fixture_count_when_failed>).
+
+    Validates:  fixture -> parsed JSON dict already shape-checked by main()
+    Fails with: never raises; every outcome mis-match becomes a FAILED detail
+    Invariants: reads only through _run_guard; a 'cwd_repo': 'git' case runs the guard
+                with subprocess cwd = and payload 'cwd' = its throwaway sandbox (J-5)
+                and deletes the sandbox afterwards; machine-independent detail strings
+    """
+    fid = str(fixture["id"])
+    expected = str(fixture["expected"])
+    sandbox: Optional[Path] = None
+    try:
+        if fixture.get("cwd_repo") == "git":
+            sandbox = _make_sandbox(fixture["staged_files"])
+            if sandbox is None:
+                return "FAILED sandbox git init/add failed", None
+        payload = json.dumps({
+            "id": fid, "rule": fixture.get("rule", ""), "expected": expected,
+            "tool_name": fixture["tool_name"], "tool_input": fixture["tool_input"],
+            **({"cwd": str(sandbox)} if sandbox is not None else {}),
+        })
+        run_cwd = sandbox if sandbox is not None else guard.parent.parent
+        result = _run_guard(guard, payload, cwd=run_cwd)
+        if result is None:
+            return f"FAILED {GUARD_REL} missing", None
+        code, out, err = result
+        if expected == "allow":
+            if code is None:
+                return "FAILED guard did not run", None
+            if code != 0:
+                return f"FAILED allow: guard exit {code}", code
+            if out:
+                return "FAILED allow: guard printed stdout", out
+            if err:
+                return "FAILED allow: guard printed stderr", 1
+            median = _median_ms(guard, payload, cwd=run_cwd)
+            if median is not None:
+                print(f"latency {fid}: {median:.1f} ms")
+                if median >= LATENCY_MAX_MS:
+                    return f"FAILED latency {median:.1f} ms >= {LATENCY_MAX_MS:.0f} ms", 1
+            return "ok", None
+        if code != 2:
+            return f"FAILED block: guard exit {code} (expected 2)", code
+        if out:
+            return "FAILED block: guard printed stdout", out
+        # Exact per-rule reason (J-3 / O-03): a home-path block must never satisfy a
+        # pycache fixture and vice versa, so the whole stderr line is pinned.
+        expected_err = f"loop_guard: blocked: {fixture['rule']}\n"
+        if err != expected_err:
+            return (f"FAILED block: guard stderr is not exactly "
+                    f"'loop_guard: blocked: {fixture['rule']}'"), 1
+        return "ok", None
+    finally:
+        if sandbox is not None:
+            shutil.rmtree(sandbox, ignore_errors=True)
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: loop_guard_selftest.py <repo>", file=sys.stderr)
+        return 2
+    repo = Path(sys.argv[1]).resolve()
+    fixture_dir = repo / FIXTURES_REL
+    guard = repo / GUARD_REL
+
+    if not repo.is_dir():
+        print(f"FAILED repo {repo} is not a directory", file=sys.stderr)
+        return 1
+    if not fixture_dir.is_dir() or not list(fixture_dir.glob("*.json")):
+        print(f"FAILED {FIXTURES_REL} missing or has no *.json fixtures", file=sys.stderr)
+        return 1
+
+    fixtures: List[dict] = []
+    ids: List[str] = []
+    malformed = 0
+    for path in sorted(fixture_dir.glob("*.json")):
+        fid = path.stem
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:  # ValueError: bad JSON or bad UTF-8
+            malformed += 1
+            print(f"{fid}: FAILED malformed fixture: {type(e).__name__}")
+            continue
+        sandbox_decl = data.get("cwd_repo") if isinstance(data, dict) else None
+        staged_files = data.get("staged_files") if isinstance(data, dict) else None
+        cwd_ok = True
+        if sandbox_decl is not None or staged_files is not None:
+            cwd_ok = (
+                sandbox_decl == "git"
+                and isinstance(staged_files, dict) and len(staged_files) > 0
+                and all(
+                    isinstance(k, str) and k and not k.startswith("/")
+                    and ".." not in k.split("/")
+                    and isinstance(v, str) and v
+                    for k, v in staged_files.items())
+            )
+        well_formed = (
+            isinstance(data, dict)
+            and str(data.get("id", "")) == fid
+            and isinstance(data.get("rule"), str) and len(data["rule"]) > 0
+            and str(data.get("expected", "")) in ALLOWED_EXPECTED
+            and isinstance(data.get("tool_name"), str) and len(data["tool_name"]) > 0
+            and isinstance(data.get("tool_input"), dict)
+            and cwd_ok
+        )
+        if not well_formed or fid in ids:
+            malformed += 1
+            print(f"{fid}: FAILED malformed fixture (id/rule/tool_name/tool_input/expected)")
+            ids.append(fid)
+            continue
+        ids.append(fid)
+        fixtures.append(data)
+
+    if not fixtures:
+        print("cases: 0; ok: 0; failed: 1", file=sys.stderr)
+        return 1
+
+    ok, failed = 0, malformed
+    for data in fixtures:
+        detail, _ = _check_fixture(guard, data)
+        fid = str(data["id"])
+        if detail == "ok":
+            ok += 1
+            print(f"{fid}: ok")
+        else:
+            failed += 1
+            print(f"{fid}: {detail}")
+
+    # Embedded N-malformed: the guard fed '{}' and 'not json' must exit 2 with
+    # a 'malformed input' stderr (deny on malformed trust-boundary input, DP6).
+    malformed_ok = True
+    for raw in ("{}", "not json"):
+        result = _run_guard(guard, raw)
+        if result is None or result[0] != 2 or "malformed input" not in result[2]:
+            malformed_ok = False
+            break
+    if malformed_ok:
+        print("N-malformed: ok")
+    else:
+        print("N-malformed: FAILED guard did not exit 2 with a 'malformed input' stderr")
+        failed += 1
+
+    # AC-5 (--status, O-03): the guard's self-report must exit 0 and print exactly
+    # one line: the full declared banner (EXPECTED_STATUS_LINE). The report line is styled '--status: ok|FAILED <detail>'
+    # (leading '-' so check 18's per-fixture ok-line regexp does not count it).
+    status_ok = True
+    status_detail = ""
+    if guard.is_file():
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(guard), "--status"],
+            input=b"", capture_output=True,
+            cwd=str(guard.parent.parent), timeout=30,
+        )
+        status_out = done.stdout.decode("utf-8", errors="replace")
+        if done.returncode != 0:
+            status_ok, status_detail = False, f"exit {done.returncode}"
+        elif status_out.splitlines() != [EXPECTED_STATUS_LINE] or done.stderr:
+            status_ok = False
+            status_detail = f"expected only '{EXPECTED_STATUS_LINE}', got {status_out!r}"
+        else:
+            print(EXPECTED_STATUS_LINE)
+    else:
+        status_ok, status_detail = False, f"{GUARD_REL} missing"
+    if status_ok:
+        print("--status: ok")
+    else:
+        print(f"--status: FAILED {status_detail}")
+        failed += 1
+
+    n = len(fixtures) + malformed
+    print(f"cases: {n}; ok: {ok}; failed: {failed}")
+    return 0 if (ok == n and failed == 0) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

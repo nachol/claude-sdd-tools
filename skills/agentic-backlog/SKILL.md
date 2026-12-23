@@ -17,8 +17,6 @@ Designed to run as:
 
 No interval is given to `/loop`, so pacing is dynamic: you decide the next wakeup with `ScheduleWakeup` at the end of every tick (see [Pacing](#pacing)). It can also run under `/goal` (one tick per turn, see [Pacing](#pacing)), or be invoked once to run a single tick; in that case skip `ScheduleWakeup` and report what the next tick would do.
 
-The loop is built to survive unattended runs: a session can die at any point and the next tick resumes the unfinished stage ([Reconciliation](#tick-start--reconciliation-and-preconditions)); environment failures are retried as `infra` instead of being blamed on the deliverable ([Failure handling](#failure-handling)); every remote operation has a REST fallback ([Remote operations](#remote-operations)); and per-project settings live in a versioned [project config](#project-config).
-
 **NEVER stop to wait for human input.** Every decision is resolved by the rules below, by evidence, or by the Advisor Consultation Protocol. The only ways to finish a tick are the [Result](#result) block.
 
 ## Arguments
@@ -55,8 +53,10 @@ Allowed:
 - Merge a PR **only** when `--auto-merge` was given **and** its CI is green **and** its gate passed.
 
 Forbidden, always:
-- Pushing to the default branch, force-pushing (`--force`, `--force-with-lease`), rewriting history (rebase of pushed branches, amend of pushed commits, reset of shared refs).
-- Stashing, discarding, or committing changes the loop did not make. Pushing an empty commit to retrigger CI.
+
+Hook `scripts/loop_guard.py` (`--status`): home-directory, scripts/__pycache__, history, files.
+- Pushing to default, force-pushing (`--force`, `--force-with-lease`), rewriting pushed history.
+- Stashing, discarding, or committing others' changes. Empty CI-retrigger commits.
 - Merging without `--auto-merge` and green CI.
 
 If the repository has no remote or `gh` is not authenticated, commits on local branches still happen, but no push/PR/merge is attempted; units stop at `in-review` with the reason recorded, and the tick reports it.
@@ -153,8 +153,9 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `infra.max_failures` | `3` | The unit is blocked `infra` when `infra_attempts` reaches this number |
 | `commands.allow_narrowing` | `false` | Allow a narrowed test command (e.g. a deliberate `-k "not slow"`); a warning is still written to every report |
 | `commands.test_summary` | unset (summary rule off) | Gate step 2.4, for test runners whose exit status does not reflect failures. A Python `re` pattern with named groups `passed` and `failed` (`skipped` optional), single-quoted in YAML. When set, it applies to the test command's captured output, also when the test command is auto-detected; see [Quality gate](#quality-gate) step 2.4. It is not a command: the masking and narrowing check skips `commands.test_summary`. Validated at [tick start](#tick-start--reconciliation-and-preconditions) step 3 |
-| `commands.preflight` | unset (no pre-flight) | Gate step 2.4: one cheap test case, run right before the test command. When it exits non-zero and its log has an API error, the gate fails `infra` there and the test command does not run. Checked for masks like every gate command, never for narrowing: it names one case by design |
-| `commands.reuse_suite` | `false` | Gate step 2.4 ([Suite reuse](#quality-gate)). Only the literal `true` turns it on: when nothing outside `specs/` and `odd/` changed since the unit's last passing test run, the test command is not run again |
+| `commands.preflight` | unset | Gate step 2.4: one cheap test case, run right before the test command. On a non-zero exit with an API error in its log, the gate fails `infra` without running the test command |
+| `commands.reuse_suite` | `false` | Gate step 2.4 ([Suite reuse](#quality-gate)). Only the literal `true` turns it on: no test rerun when nothing outside `specs/` and `odd/` changed since the unit's last passing test run |
+| `commands.affected_cases` | unset | [Gate](#quality-gate) step 2.4: run only the cases the unit affects |
 | `ci.watch_timeout_s` | `540` | Bounded wait for CI or a human merge per `/goal` turn (max 570, the Bash tool limit minus a margin) |
 | `locks.wait_s` | `1800` | How long a locked command waits for the lock |
 | `inflight.stale_after_s` | `7200` | Only for an owner on another host: an `inflight` entry whose heartbeat is older than this is treated as dead |
@@ -202,6 +203,10 @@ Before the tick's first GitHub call (when [Reconstruction](#file-source) needs o
 | Comment | `gh issue comment <n> --body-file …` |
 | Rerun failed CI jobs | `gh run rerun <run-id> --failed` |
 | Push | `git push -u origin <branch>` |
+
+### Provider
+
+When `origin` is on a host other than `github.com` (a missing `origin` or a local path has none), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-gitlab.md` before any other tick step, because it holds which hosts count as GitHub, as GitLab or stop the tick, the login check, and the GitLab form of the operations above. On gitlab.com never run `gh`.
 
 ## Inflight registry
 
@@ -290,7 +295,7 @@ precondition: the tick goes on exactly as if the event had been written.
 
 Run these steps in order. In this section, "steps" means the numbered tick-start steps below, not the [Tick algorithm](#tick-algorithm--one-unit-of-work-first-applicable) steps. When a step says **stop**, end the loop: under `/loop` that is `ScheduleWakeup` with `stop: true`. Report the reason, and never "fix" the user's working tree.
 
-1. **Repository.** The current directory must be a git repository with a resolvable default branch: `git symbolic-ref refs/remotes/origin/HEAD`, else `main`/`master`. Otherwise, stop.
+1. **Repository.** The current directory must be a git repository with a resolvable default branch: `git symbolic-ref refs/remotes/origin/HEAD`, else `main`/`master`. Otherwise, stop. Then settle the [provider](#provider) from `git remote get-url origin`.
 2. **Read state (no writes yet).** Read `.agentic-backlog/state.json`. It is git-excluded, so it can be read on any branch. Upgrade a version-1 file in memory.
 3. **Live owner?** For an `inflight` entry, decide whether its owner is alive:
 
@@ -308,7 +313,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    - read the [project config](#project-config);
    - retry `pending_sync` writes (both sources).
 
-   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` included, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
+   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` and `commands.affected_cases.command` too, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
 
    Then **validate the test summary pattern**. If the config on `origin/<default>` sets `commands.test_summary`, copy the pattern by hand from the YAML value into a quoted heredoc: a single-quoted scalar is copied without its quotes and `''` becomes `'`; no other YAML escape is interpreted. Run:
 
@@ -535,7 +540,7 @@ End every tick with this block, so the invoking agent (or the next tick) can par
 - **Consecutive blocked:** <n>/<max>
 - **Next wakeup:** <seconds | "stopped" | "/goal: next turn" | "not under /loop" | "FAILED — <reason>">
 - **Stop reason:** <only when STOPPED or ERROR: circuit breaker | backlog empty | dirty working tree | cannot fast-forward default branch | low disk | agent tool unavailable | gh unavailable | ...>
-- **Plugin version:** 1.5.0
+- **Plugin version:** 1.7.0
 ```
 
 `Plugin version` is copied verbatim from this template: it is the version of the skill text that ran. Never read it from a file.
@@ -543,7 +548,6 @@ End every tick with this block, so the invoking agent (or the next tick) can par
 Status rules:
 - `UNIT_DONE` — one unit of work was processed this tick (including a reconciled relaunch).
 - `WAITING_EXTERNAL` — nothing eligible; PRs await CI or a human merge.
-- `WAITING_BACKGROUND` — reserved (a loop-owned background stage is running); not emitted in this version.
 - `IDLE` — nothing eligible, nothing in review, nothing in flight; the loop stops.
 - `STOPPED` — circuit breaker, failed precondition, or low disk; the loop stops.
 - `ERROR` — the source is unreachable (e.g., `gh` not authenticated) or state is unreadable; no side effects other than stopping the loop.

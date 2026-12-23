@@ -1,0 +1,15 @@
+latency A-bash-branch: 20.1 ms
+A-bash-branch: ok
+latency A-bash-lint: 19.9 ms
+A-bash-lint: ok
+latency A-commit-py: 22.3 ms
+A-commit-py: ok
+latency A-write-report: 21.2 ms
+A-write-report: ok
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-home-path-write: ok
+N-malformed: ok
+loop_guard active; allow-by-default; rules: home-path
+--status: ok
+cases: 7; ok: 7; failed: 0

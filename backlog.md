@@ -395,3 +395,88 @@ links:
 3. A commit whose diff contains a home-directory path is rejected, also when the path is in an evidence file.
 4. The README says what the hook rejects and how to turn it off.
 5. The loop skill names the hook next to each rule it enforces, and lint pins that.
+
+## Run only the affected eval cases at the gate
+
+```yaml
+id: P160-affected-cases
+title: Run only the affected eval cases at the gate
+links:
+  - references/backlog-quality-gate.md
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+  - README.md
+```
+
+**Change.** Let a project run only the eval cases that a unit affects at gate step 2, and the full suite before a release. This takes up change 2 of P150-text-gate, which was dropped from 1.5.0. Three changes:
+1. **Each case declares what it covers.** A smoke case names the skills, agents, references or scripts it covers. The mapping is declared in the case, never guessed. A smoke case without a declaration always runs.
+2. **The gate selects by the diff.** When a project turns this on (off by default), gate step 2 runs the lint plus the cases whose declared files are in the unit's diff, and the cases the unit adds or changes. A change to the project config, or to a file that no case declares, runs the full suite. The project config can list paths that no eval case exercises, such as the lint or a hook that the lint tests: a change to them selects no case. A skill, an agent or a reference cannot be on that list. The gate report lists the cases that ran, the cases that were skipped and the reason for a full run.
+3. **The full suite guards the release.** A release unit always runs the full suite, whatever its diff.
+
+**Why.** On 2026-12-22 the full smoke suite had 28 cases and an estimated list-price cost of $3.57 on Sonnet. Every unit pays it, whatever it changes. The four `qga-*` cases cost $0.91 of that, because they launch an agent that runs on Opus, and they matter only when that agent or what it reads changes. 26 of the last 31 units changed the lint, so a rule that runs everything on a lint change would save almost nothing. No eval case runs the lint; every gate does.
+
+**Success criteria.**
+1. With the option on, a unit that changes one agent runs the lint plus exactly the cases that declare that agent and the cases without a declaration.
+2. A unit that changes the project config or an undeclared file runs the full suite, and the report says why. A path listed as not exercised by any eval case does not count as undeclared.
+3. A release unit runs the full suite.
+4. With the option off, the gate behaves as before.
+5. Lint fails when a case declares a path that does not exist.
+6. A selection never passes a unit with zero cases run when its diff changes a skill, an agent or a reference.
+7. The README says how a case declares what it covers and what risk remains: a regression outside the declared files appears only at the next full run.
+
+## GitLab support in the backlog loop
+
+```yaml
+id: P170-gitlab
+title: Support GitLab-hosted repositories in agentic-backlog
+links:
+  - skills/agentic-backlog/SKILL.md
+  - references/backlog-rest-fallbacks.md
+status: ready
+```
+
+`agentic-backlog` (1.6.0) only works with GitHub. Every PR, CI, label and comment operation uses `gh`, and `remote.mode: rest` is `gh api`, so it does not help. On a repository whose only remote is gitlab.com, `gh repo view` and `gh pr list` fail with "none of the git remotes configured for this repository point to a known GitHub host". From the skill text (no tick was run): `git push` would succeed, then PR creation would fail, be classified `infra`, and end up tripping the circuit breaker.
+
+**Scope:** the file source on gitlab.com, using `glab`. A `gitlab:<label>` issue source is out of scope.
+
+**What needs a GitLab form:**
+- Provider detection from the `origin` URL (or a config key), including nested group paths: `{o}/{r}` does not fit `group/subgroup/project`.
+- Every row of "Remote operations": MR state, MR for a branch, create, edit body, ready/draft, merge methods, merge, labels, notes, CI status, job logs, retry.
+- Trust rules: `isCrossRepository` maps to `source_project_id != target_project_id`. The `author_association` and collaborator-permission checks behind `/unblock` need an equivalent based on project membership level.
+- CI: classify from the MR's `head_pipeline`; read failed job logs and retry jobs.
+- `--auto-merge`: `glab mr merge` defaults to `--auto-merge=true` (checked on glab 1.53.0), so it must be disabled explicitly. The merge method is mostly a project setting on GitLab, not a free choice per call.
+- Authentication check with `glab auth status`.
+- `workflow-status` and `backlog-archive` also read PR state and need the same forms.
+- `scripts/lint_plugin.py` pins GitHub wording in the skill text; update the pins together with the text.
+
+**Success criteria.**
+1. On a gitlab.com remote with `glab` authenticated, one tick takes a file-source item to an open MR with the state block in its description, without calling `gh`.
+2. A later tick detects a merge done by a human and advances the item.
+3. A red pipeline is classified (project failure or `infra`) and handled as on GitHub.
+4. A draft MR of a blocked item is resumed by the `agent:unblocked` label or by an `/unblock` note from an authorized member; other notes are ignored.
+5. Without `--auto-merge`, no MR is merged or set to merge when the pipeline succeeds.
+6. On an unsupported host, the tick stops at start with a clear reason, before any branch or commit is created.
+7. GitHub behavior is unchanged.
+
+## `--auto-merge` checks the target branch and a fresh default branch (GitHub)
+
+```yaml
+id: P180-automerge-guard
+title: Guard the GitHub auto-merge against a retargeted PR and a stale default branch
+links:
+  - skills/agentic-backlog/SKILL.md
+status: ready
+```
+
+Found while reviewing the GitLab merge of `P170-gitlab` (from the skill text; neither case was reproduced on GitHub). The "CI green + `--auto-merge`" rule of Step 1 (1.6.0) has two gaps, and a merge cannot be undone:
+
+- **Target branch not checked.** The ancestor check compares with the default branch, but `gh pr merge <n>` merges into the PR's own base. If someone retargets a loop PR to another branch, the loop merges it there; an SDD item becomes `done` without reaching the default branch, and an ODD outcome can be delivered again.
+- **Stale default branch.** Under `/goal`, a CI watch of several minutes can run between the tick's `git fetch` and the ancestor check, so a PR that is behind the new default branch can pass the check and merge without its combination ever being gated.
+
+The GitLab path already guards both (`pr-merge --base`, and a `git fetch` right before the check).
+
+**Success criteria.**
+1. A green loop PR whose base is not the default branch is not merged and is listed under **Needs human attention**.
+2. The default branch is fetched right before the ancestor check; if the PR branch moved since CI was read, nothing is merged this tick.
+3. Without `--auto-merge`, behavior is unchanged.
+4. `skills/agentic-backlog/SKILL.md` does not grow past its lint ceiling.

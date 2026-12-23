@@ -1,0 +1,1 @@
+loop_guard active; allow-by-default; rules: none

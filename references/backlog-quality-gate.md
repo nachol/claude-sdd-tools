@@ -40,6 +40,7 @@ This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md
         - each skip, focus or disable marker the diff adds, matched as a call or annotation, not a substring: `it.skip(`/`describe.skip(`/`test.skip(`, `xit(`, `fit(`, `.only(`, `@Disabled`, `@pytest.mark.skip`, `pytest.skip(`, `t.Skip(`, `#[ignore]`.
 
         A deleted test file that the spec/plan or card does not name as removed → FAIL.
+      - **Case declarations changed.** Applies only when `commands.affected_cases` is set: record as a fact each `covers.txt` in the cases folder that the diff adds, changes or deletes.
       - **Nothing ran.** Applies only when `commands.test_summary` is unset; when it is set, rule e of step 2.4 replaces this check. After step 2.4, FAIL when the **total** number of tests executed is zero. Read it from the runner's summary with whole-number matches: `\b0 passed\b` with no other passed count, `no tests ran`, `Tests:\s+0 total`, `running 0 tests` on every target, `ok .* \[no test files\]` on every package. A summary such as `120 passed` never matches. The check does not apply in a reused gate, which has no test run to read.
 
       Pass every recorded fact to `quality-gate-agent` in step 3 under **Verifier-integrity facts**. It rules on each one:
@@ -56,7 +57,7 @@ This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md
 
       Run them under the `gate` lock unless `locks.gate: false`, plus any matching `locks.commands`. Run long commands with the Bash tool's timeout raised to its maximum (600000 ms); if a command needs longer, run it with `run_in_background` and wait for its completion notification within the same tick, refreshing `heartbeat_at` while waiting.
 
-      **Order of step 2.4.** Build, then lint, then the [suite reuse check](#quality-gate). When the check does not reuse the test run, or reuse is off, the [pre-flight](#quality-gate) runs when one is configured, and then the test command. A reused gate ends step 2 after the reuse check.
+      **Order of step 2.4.** Build, then lint, then the [suite reuse check](#quality-gate). When the check does not reuse the test run, or reuse is off, the [pre-flight](#quality-gate) runs when one is configured, and then the test command. A reused gate ends step 2 after the reuse check. When `commands.affected_cases` is set, the selection of **Affected cases** runs between the reuse check and the pre-flight.
 
       **Gate logs and summary.** Every command of steps 2.3 and 2.4 writes its full output to a log file, and a helper prints a bounded summary of that log. The names are `pre_gate-<i>` (the i-th `pre_gate` command, counting from 1), `build`, `lint`, `preflight` and `test`; each configured command runs as one command under its own name. Naming never changes which commands run, their grouping or their lock. An auto-detected chain is not split: it runs as one command, as today, and is logged as `test`. When `commands.test_summary` is set, step 2.4 already splits an auto-detected chain and only its test part runs in step 2.4.1; the remaining non-test part stays one chain and is logged as `build`. A command the project does not have gets no log.
       1. Before the first command of step 2.3 or 2.4, run `mkdir -p .agentic-backlog/gate`. Then run each command under its locks with the redirection outside the whole wrapper (`flock` included), so the exit status is the command's own, exit 75 included. Replace `<item>` and `<name>` before running it:
@@ -128,6 +129,40 @@ This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md
 
       **Writing `suite_head`.** The field changes only when the test command runs: write `git rev-parse HEAD` to it when the run passes (exit 0, or the `commands.test_summary` PASS), and `null` when the run fails, whatever the class of the failure. A reused gate leaves it unchanged. Persist the field with the report line, before step 3. A new unit starts with `suite_head: null`.
 
+      **Affected cases (`commands.affected_cases` set).** When `commands.affected_cases` is unset, skip this block: nothing in it applies. When it is set, a helper compares the unit's diff with what each case declares in its `covers.txt`, read at the merge base so that a unit cannot narrow its own gate, and the gate runs only the cases the unit can affect. Whenever that is not certain it does the **full run**: the test command of step 2.4, exactly as when the key is unset. The fields are `command` (required; one line with `{case}`, which runs one case), `cases_dir` (default `evals`), `tag` (the cases that belong to the suite; unset: every case), `no_case_paths` (changed paths that no case exercises) and `full_paths` (paths that force the full run, besides `agentic-backlog.yaml` and `.claude-plugin/plugin.json`).
+
+         A case is a direct child folder of `cases_dir` that holds a `prompt.md` or a `case.yaml`; `{case}` is its folder name.
+
+         Two settings always give the full run, without a selection. Write the line to the report under gate step 2:
+         - `commands.test` is unset: `affected cases: full run - commands.test is unset`. An auto-detected command may also hold the build and the lint, which a subset would drop.
+         - `commands.test_summary` is set: `affected cases: full run - commands.test_summary is set`. That runner's exit status does not show a failure, and one case's summary would hide another case that ran nothing.
+
+      1. Otherwise run the selection right after the reuse check and before the pre-flight. A gate that reused the test run has already ended step 2 and runs no selection. From the repository root, with each value in single quotes, `--tag` only when `tag` is set, and one `--no-case-path` or `--full-path` per list entry (`command` is copied from the YAML value by hand, as the `commands.test_summary` pattern is at tick start):
+
+         ```bash
+         mkdir -p .agentic-backlog/gate
+         timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_affected_cases.py" select \
+             --base origin/<default> --cases-dir '<cases_dir>' --tag '<tag>' \
+             --no-case-path '<entry>' --full-path '<entry>' \
+             --script .agentic-backlog/gate/<item>-affected.sh <<'EOF'
+         <command exactly as in agentic-backlog.yaml>
+         EOF
+         ```
+
+      2. Copy its stdout verbatim to the report under gate step 2. With exit 0 it is either the one line `affected cases: full run - <reason>` or these three lines:
+
+         ```text
+         affected cases: <k> of <n> suite cases, <c> changed path(s) since <base, 12 characters>
+         run: <names sorted, separated by ", ", or "none">
+         skip: <names sorted, separated by ", ", or "none">
+         ```
+
+         The reasons are `full-run path changed: <path>`, `case left the suite: <name>`, `unsupported case layout: <path>`, `no suite case found` and `no case declares <path>`.
+      3. A `full run` line: do the full run. A non-zero exit (3 prints `config: invalid commands.affected_cases (<reason>)`, 4 is a git or file error, 124 is the timeout) or any other output: write `affected cases: full run - helper failed (exit <n>)` to the report and do the full run. A helper failure is never `infra` and never passes a unit.
+      4. `<k>` is 0: neither the pre-flight nor any test command runs. The "Nothing ran" check does not apply. The build and the lint decide step 2, which ends with `GATE_EXIT=0` when they passed.
+      5. `<k>` is 1 or more: after the pre-flight, when one is configured, run `bash -o pipefail .agentic-backlog/gate/<item>-affected.sh` once in place of the test command: under the same locks, with the log name `test`, the same failure classes and fix-pass handoff. The "Nothing ran" check applies to each case on its own: to the part of the log after its `affected case: <name>` line, up to the next one. The script runs every selected case and exits with the status of the last one that failed.
+      6. `suite_head` records full runs only: a passing subset, or a selection of 0 cases, leaves `suite_head` unchanged; a failing subset sets it to `null`; a full run writes it as in **Writing `suite_head`**.
+
       **Pre-flight (`commands.preflight` set).** When the project config sets `commands.preflight`, run that command once right before the test command, never in a gate that reused the test run: under the same locks as the test command, with the capture line of **Gate logs and summary** (`<name>` is `preflight`, so the log is `.agentic-backlog/gate/<item>-preflight.log`), then the same gate summary helper. It is one more command of step 2.4 for `heartbeat_at`, the logs and `GATE_EXIT`.
 
       1. Exit status 75 (the lock wait timed out) is `infra` as for every locked command. The pre-flight command did not run, so no `Pre-flight:` line is written.
@@ -158,6 +193,7 @@ This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md
    - the governing artifacts: for SDD the spec + plan folder, for ODD the map + the outcome card;
    - the defensive baseline path `${CLAUDE_PLUGIN_ROOT}/references/defensive-programming.md`;
    - the note that gate step 2 passed: the build and lint ran at this head, and the test run is this head's own or, when the report has a `Suite reused:` line, the run recorded at `suite_head`, reused because nothing outside `specs/` and `odd/` changed since (copy that line);
+   - when `commands.affected_cases` is set and the test run was a subset, the note that it was a subset, with the helper's `affected cases:`, `run:` and `skip:` lines copied verbatim (with `run: none`, no case ran);
    - the **Verifier-integrity facts** from step 2.2, or "none".
 
    **Do not pass the delivery skill's Result block or its conclusions.** Parse `## Quality Gate Result`; fail when `Overall: FAIL`. Copy each entry of the `Artifact notes` item to the PR body under **Needs human attention**; artifact notes never fail the gate. On PASS, copy the notes of the latest step-3 run; a note never starts a fix pass. A Result block without an `Artifact notes` item, or with `none`, has no notes. This thread always launches `quality-gate-agent` itself, whatever the delivery's `Execution` value.

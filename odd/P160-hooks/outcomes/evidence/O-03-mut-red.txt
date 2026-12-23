@@ -1,0 +1,15 @@
+B0: FAILED baseline copy must be green and seed the artifacts: lint exit 1, artifact(s) missing
+S1: ok
+S2: ok
+T1: ok
+T2: ok
+T3: ok
+T4: ok
+H1: ok
+H2: FAILED (lint exit 1; expected exit 1 with a 'hook contract: ' line naming ['wired_hook_homepath']); got: self-test gate: B-pycache-staged: FAILED block: guard exit 0 (expected 2)
+H3: ok
+P1: ok
+P2: ok
+P3: ok
+T5: FAILED (lint exit 1; expected exit 1 with a 'hook contract: ' line naming ['loop skill does not name the pycache rule']); got: self-test gate: B-pycache-staged: FAILED block: guard exit 0 (expected 2)
+rows: 14; ok: 11; failed: 3

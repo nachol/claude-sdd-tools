@@ -1,0 +1,14 @@
+{
+  "id": "B-history-push-default",
+  "rule": "git-history",
+  "expected": "block",
+  "note": "Rule 1 (O-04): a push to the default branch in a loop repository.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git push origin main"
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "agentic-backlog.yaml": "version: 1\n"
+  }
+}

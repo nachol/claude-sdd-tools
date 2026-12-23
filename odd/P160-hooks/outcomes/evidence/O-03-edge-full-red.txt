@@ -1,0 +1,19 @@
+pycache: FAILED nested-cwd: FAILED guard exit 0 (expected 2)
+nested-cwd: FAILED guard exit 0 (expected 2)
+home-precedence: ok
+no-scan: ok
+read-independence: FAILED guard exit 0 (expected 2)
+read-failures: FAILED nonzero-read: git reads ['diff'] (expected ['diff', 'ls-files'])
+textconv-inert: ok
+nested-cache: FAILED guard exit 0 (expected 2)
+tracked-cache: FAILED guard exit 0 (expected 2)
+untracked-cache: ok
+deleted-cache: ok
+content-only: ok
+commit-flags: FAILED sub-case 1: guard exit 0 (expected 2)
+cwd-boundary: FAILED -C-target sub-case: guard exit 0 (expected 2)
+read-commands: FAILED guard exit 0 (expected 2)
+nonexistent-cwd: ok
+non-repo-cwd: FAILED git reads ['diff'] (expected ['diff', 'ls-files'])
+exact-cache-path: FAILED guard exit 0 (expected 2)
+invalid-utf8: FAILED git reads ['diff'] (expected ['diff', 'ls-files'])

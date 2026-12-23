@@ -21,6 +21,8 @@ You are **strictly read-only**. You never change state, never fix what you find,
 
 Read the artifact formats from their source of truth when a detail matters: `${CLAUDE_PLUGIN_ROOT}/skills/agentic-backlog/SKILL.md` (state fields, statuses, labels, branch names), `${CLAUDE_PLUGIN_ROOT}/skills/odd-map/SKILL.md` (map.md template), `${CLAUDE_PLUGIN_ROOT}/agents/outcome-agent.md` (card template), `${CLAUDE_PLUGIN_ROOT}/skills/agentic-spec/SKILL.md` (spec layout).
 
+**GitLab.** Run `git remote get-url origin | sed -E 's#^[A-Za-z+]+://##; s#^[^/]*@##; s#[:/].*##'` first: it prints only the host of `origin`, because the URL can hold a credential. Only when that host is `gitlab.com`, read `${CLAUDE_PLUGIN_ROOT}/references/workflow-status-gitlab.md` before the list below: it replaces every `gh` command of this skill, and `gh` is never run.
+
 1. **Backlog loop**
    - File source: the backlog file (`## <title>` sections with a fenced `yaml` block: `id`, `title`, `links`, `status: ready | hold`), `.agentic-backlog/state.json` (`items.<id>`: `status`, `method`, `artifacts`, `outcome`, `branch`, `pr`, `attempts`, `report`, `triage`, `refine_pending`, `block_kind` (`code-test | refine | artifact | infra`), `guidance`, `infra_attempts`, `failed_stage`, `blocked_at`; global `consecutive_blocked`, `inflight` (stage records: `item`, `branch`, `prev_branch`, `stage`, `started_at`, `heartbeat_at`, `relaunches`, `owner`), `pending_sync` (remote writes not yet applied: GitHub-source labels and comments, file-source PR state blocks and label removals); `children`; a `version: 1` file has no `inflight`), `.agentic-backlog/reports/<id>.md` (read only the latest sections you need), and `.agentic-backlog/salvage/` (patches saved from dead stages). The event log `.agentic-backlog/events.jsonl` (format: `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`) is read as described in [Reading the event log](#reading-the-event-log), for both sources: it is a local file.
    - Project config: `agentic-backlog.yaml` at the repository root (read it with `git show <default>:agentic-backlog.yaml`; note whether it exists and any keys not documented in the agentic-backlog skill's Project config section).
@@ -33,7 +35,7 @@ Read the artifact formats from their source of truth when a detail matters: `${C
 4. **Git** — `git status --porcelain` (ignoring `.agentic-backlog/`), current and default branch (`git symbolic-ref refs/remotes/origin/HEAD`, fallback `main`), ahead/behind the remote using the existing remote-tracking refs (`git rev-list --left-right --count <default>...origin/<default>`; do not fetch — say the result is as fresh as the last fetch), and `git branch -a --list '*agent/*'`.
 5. **GitHub PRs** (only if `gh auth status` succeeds; otherwise mark every PR/CI field "not checked" and continue): `gh pr list --state all --search "head:agent/" --json number,title,headRefName,state,isDraft,url,mergedAt,statusCheckRollup,reviewDecision,isCrossRepository,author --limit 100`. Read a body (`gh pr view <n> --json body`) only for a loop PR (`isCrossRepository` false, author = the login) that the state-block rule above needs. Comments are read only when their `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`, selected in `--jq`.
 
-Use only read-only commands. Allowed: `git status`, `git log`, `git branch`, `git rev-list`, `git symbolic-ref`, `git show`, `gh auth status`, `gh pr list/view`, `gh issue list/view`, `gh repo view`, `gh api user`. Never run `git fetch`, `git checkout`, `git merge`, `git push`, `gh pr merge/create/edit`, `gh issue edit/comment`, `gh label create`, or anything that writes.
+Use only read-only commands. Allowed: `git status`, `git log`, `git branch`, `git rev-list`, `git symbolic-ref`, `git show`, `gh auth status`, `gh pr list/view`, `gh issue list/view`, `gh repo view`, `gh api user`, `git remote get-url origin | sed -E 's#^[A-Za-z+]+://##; s#^[^/]*@##; s#[:/].*##'` (only in the host-only form above), and, on gitlab.com, the helper operations of the GitLab reference. Never run `git fetch`, `git checkout`, `git merge`, `git push`, `gh pr merge/create/edit`, `gh issue edit/comment`, `gh label create`, or anything that writes.
 
 ## Implementation status of SDD work
 
@@ -154,7 +156,7 @@ End your response with this block (always, even when sections are empty), so an 
 - **Next action:** <the first recommended next action>
 - **Report file:** <path | "not written">
 - **Error:** <only when ERROR or PARTIAL: what could not be read>
-- **Plugin version:** 1.5.0
+- **Plugin version:** 1.7.0
 ```
 
 `Plugin version` is copied verbatim from this template: it is the version of the skill text that ran. Never read it from a file.

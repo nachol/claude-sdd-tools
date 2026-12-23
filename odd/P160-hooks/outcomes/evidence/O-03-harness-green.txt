@@ -1,0 +1,20 @@
+latency A-bash-branch: 28.2 ms
+A-bash-branch: ok
+latency A-bash-lint: 28.2 ms
+A-bash-lint: ok
+latency A-commit-py: 30.0 ms
+A-commit-py: ok
+latency A-pycache-clean: 35.1 ms
+A-pycache-clean: ok
+latency A-pycache-near: 34.8 ms
+A-pycache-near: ok
+latency A-write-report: 28.8 ms
+A-write-report: ok
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-home-path-write: ok
+B-pycache-staged: ok
+N-malformed: ok
+loop_guard active; allow-by-default; rules: home-path, pycache
+--status: ok
+cases: 10; ok: 10; failed: 0

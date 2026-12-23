@@ -1,0 +1,14 @@
+{
+  "id": "A-pycache-clean",
+  "rule": "pycache",
+  "expected": "allow",
+  "note": "Rule 3 clean staged-source case (O-03, AC-2): a commit whose staged content is clean source (scripts/guard.py) passes the index-path scan.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit -m \"deliver O-03\""
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "scripts/guard.py": "print('ok')\n"
+  }
+}

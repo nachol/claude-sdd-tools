@@ -1,0 +1,12 @@
+{
+  "id": "A-home-path-edit",
+  "rule": "home-path",
+  "expected": "allow",
+  "note": "Rule 2 covers commits only: an Edit under a home directory must stay allowed.",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "\/home\/alice/repo/notes.md",
+    "old_string": "\/home\/alice/a",
+    "new_string": "b"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "A-files-other",
+  "rule": "guarded-files",
+  "expected": "allow",
+  "note": "AC-3 (O-05): B-files-backlog with one fact changed, the target is the loop's own copy of the item.",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": ".agentic-backlog/inputs/BL-1.md",
+    "old_string": "Body.",
+    "new_string": "Changed."
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "backlog.md": "# Backlog\n\n## Add export\n\n```yaml\nid: BL-1\ntitle: Add export\n```\n\nBody.\n",
+    "agentic-backlog.yaml": "version: 1\n",
+    ".agentic-backlog/state.json": "{\"version\": 2, \"tick\": {\"id\": \"20260101T000000Z-1\"}, \"items\": {\"BL-1\": {\"status\": \"in-progress\"}}, \"inflight\": [{\"item\": \"BL-1\", \"stage\": \"implement\", \"heartbeat_at\": \"@NOW@\", \"owner\": {\"host\": \"h\", \"pid\": @OWNER_PID@, \"pid_start\": \"@OWNER_START@\"}}]}\n",
+    ".agentic-backlog/inputs/BL-1.md": "# Backlog\n\n## Add export\n\n```yaml\nid: BL-1\ntitle: Add export\n```\n\nBody.\n"
+  }
+}

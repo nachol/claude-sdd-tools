@@ -1,0 +1,14 @@
+{
+  "id": "A-history-tick-push",
+  "rule": "git-history",
+  "expected": "allow",
+  "note": "SC-2 (O-04): the tick pushes its own unit branch.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git push -u origin agent/P1"
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "agentic-backlog.yaml": "version: 1\n"
+  }
+}

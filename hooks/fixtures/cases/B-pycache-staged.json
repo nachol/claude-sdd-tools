@@ -1,0 +1,14 @@
+{
+  "id": "B-pycache-staged",
+  "rule": "pycache",
+  "expected": "block",
+  "note": "Rule 3 staged-cache case (O-03, AC-1): an unborn sandbox repo with scripts/__pycache__/guard.cpython-313.pyc staged is rejected by the root-anchored index-path scan.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit -m \"deliver O-03\""
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "scripts/__pycache__/guard.cpython-313.pyc": "x"
+  }
+}
