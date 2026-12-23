@@ -72,8 +72,8 @@ The helper's line is one of:
 | CI checks | `ci-state --number '<n>' --head '<sha>'` (`state`, `reason`, `pipeline`, `kind`, `failedJobs`); the log of a failed job: `ci-log --job '<id>'` |
 | Create PR | `pr-create --base '<base>' --head '<branch>' --title '<title>' --body-file '<file>'`, adding `--draft` for a draft (returns `created` and `pr`; an open loop MR of the branch is returned unchanged with `"created": false`) |
 | Mark ready / back to draft | not available yet |
-| Merge methods | not available yet |
-| Merge | not available yet |
+| Merge methods | none: the project's settings choose the merge method and squash |
+| Merge | `pr-merge --number '<n>' --head '<sha>' --base '<default>'` (`result`, `reason`, `pr`) |
 | List source issues | not available yet |
 | Issue comments | not available yet |
 | Create label | not available yet |
@@ -94,11 +94,11 @@ For each `in-review` item, read its MR with "PR state", or with "PR for a branch
 - `MERGED`: "Already merged" in [Step 1](../skills/agentic-backlog/SKILL.md#step-1--service-open-prs) applies as written, also with `--auto-merge`. GitLab may have deleted the source branch: this is normal, never a lost branch.
 - `OPEN`:
   An open `in-review` MR: the "Conflicts with the default branch" bullet of Step 1 applies first, then its CI bullets with the `state` of `ci-state`
-  `<sha>` is `git rev-parse origin/<branch>` after this tick's `git fetch`. A failed `ci-state` is a failed read of an `in-review` MR. If a conflict re-gate or a CI failure blocks the item, its MR cannot be turned into a draft yet: record that in the report. No merge runs, also with `--auto-merge`.
+  `<sha>` is `git rev-parse origin/<branch>` after this tick's `git fetch`. A failed `ci-state` is a failed read of an `in-review` MR. If any re-gate or a CI failure blocks the item, its MR cannot be turned into a draft yet: record that in the report.
 
   | `state` | What the tick does |
   |---------|--------------------|
-  | `green` | The item stays `in-review`; not a unit. With `--auto-merge`, no merge and no re-gate run yet: say so in the report |
+  | `green` | The item stays `in-review`; not a unit. With `--auto-merge`, the skill's "CI green + `--auto-merge`" bullet applies as written, with **Merges** below in place of its method choice |
   | `pending` | Skip the item; the report names the `reason` when it is `other-commit` or `head-moved` |
   | `none` | The item stays `in-review`; not a unit. List it with its `reason` under **Needs human attention** |
   | `red` | [CI failures](../skills/agentic-backlog/SKILL.md#ci-failures). `kind: infra` is final: run "Rerun failed CI jobs". `kind: project`: read the log of the failed jobs (at most the first three) and apply the skill's Infra list to it; otherwise run the fix pass. With no failed job, give the fix agent the pipeline URL |
@@ -109,6 +109,18 @@ For each `in-review` item, read its MR with "PR state", or with "PR for a branch
   The same holds for job names. A `ci-log` that is `not-found`: continue without that log. Any other failed `ci-log` is run once more with `--timeout 60`; if it fails again, continue without that log and give the fix agent the pipeline URL (`auth` follows [Errors](#errors)).
 
   **Retries.** `forge: ci-rerun: permission`: apply the skill's "The rerun is not permitted" bullet. `"started": false`: do not count it in `infra_attempts`; a later tick reads the state. One failed retry counts once in `infra_attempts`, not once for the red pipeline and once for the error.
+
+  **Merges.** Run `pr-merge` only in a tick started with `--auto-merge`
+  Never set an MR to merge by itself, and never send a merge call other than `pr-merge`
+  `<sha>` is the `<sha>` that `ci-state` got this tick. Run `git fetch` immediately before the ancestor check of the bullet, even if this tick already fetched (a watch may have run since): if `origin/<branch>` is no longer `<sha>`, do not merge this tick. A tick that re-gates does not merge.
+
+  - `merged`: do the rest of the bullet (`git fetch`, fast-forward the default branch, advance the item). This is the tick's unit. GitLab may have deleted the source branch: this is normal.
+  - A `waiting` or `blocked` result is not a unit: the item stays `in-review`
+  - `waiting`: a later tick tries again; the report names the `reason`.
+  - `blocked`: list the MR with its `reason` under **Needs human attention** (for example `not_approved` waits for an approval).
+  - `forge: pr-merge: permission`: as `blocked`, with "not permitted"; it does not count in `infra_attempts`.
+  - `forge: pr-merge: auth`: [Errors](#errors) applies.
+  - `transient`, `rejected`, `not-found` or `unavailable`: not a unit; the item stays `in-review`, the report names the class, and it does not count in `infra_attempts`. Do not run `pr-merge` again in this tick; a later tick reads the MR first, so a merge that went through is seen as `MERGED`.
 - `CLOSED`:
   An `in-review` MR closed without merge: leave the item `in-review`
   Run no Step 1 bullet for it and list it under **Needs human attention**. Reopening the MR is enough to resume.
@@ -124,8 +136,8 @@ A failed operation exits 1 with one line, `forge: <operation>: <class>`. After t
 | Class | What the loop does |
 |-------|--------------------|
 | `auth` | As `gh` not authenticated in [Git policy](../skills/agentic-backlog/SKILL.md#git-policy--scoped-exception) |
-| `permission` | Report "not permitted"; for "Create PR" it is an `infra` failure; for "Rerun failed CI jobs", the skill's "The rerun is not permitted" bullet |
-| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads and the reads of [In-review MRs](#in-review-mrs) |
+| `permission` | Report "not permitted"; for "Create PR" it is an `infra` failure; for "Rerun failed CI jobs", the skill's "The rerun is not permitted" bullet; for "Merge", as a `blocked` result with "not permitted", not counted in `infra_attempts` |
+| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads the reads of [In-review MRs](#in-review-mrs) and `pr-merge` (see **Merges**) |
 | `unsupported (host <host>)` | End the tick `STOPPED` with the helper's line: `origin` is no longer on `gitlab.com` |
 
 Exit 2 (`forge: <operation>: usage (<text>)`) means a wrong argument or body file, and no call was made: correct it (for example a shorter title) and run the operation again once.
