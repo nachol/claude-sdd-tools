@@ -35,6 +35,13 @@ The toolkit is **polyglot**: skills and agents adapt to the project's language a
                                                  └────────────┘
 ```
 
+## What's new in 1.7.0
+
+These are the changes since 1.6.0. The release is tagged `v1.7.0` on `main`.
+
+- **GitLab support.** On a gitlab.com repository with a file backlog, the loop opens merge requests, follows their pipelines, services conflicts, merges with `--auto-merge`, and blocks and unblocks items, using `glab` and never `gh`; workflow-status and backlog-archive work there too. Self-managed hosts and the GitHub-issue source are not supported there. See [agentic-backlog](#agentic-backlog).
+- **Two more hook rules.** The hook now also rejects a force push or a rewrite of published history, and a `Write` or `Edit` of the backlog file or `agentic-backlog.yaml` while a stage of the loop is running. See [Hook](#hook).
+
 ## What's new in 1.6.0
 
 These are the changes since 1.5.1. The release is tagged `v1.6.0` on `main`.
@@ -932,7 +939,7 @@ The loop's core skill (`skills/agentic-backlog/SKILL.md`) keeps the heading of e
 - Optional: `python3` ≥ 3.8 for the gate summary (`scripts/agentic_gate_summary.py`). Without it the gate still saves each command's full log and gives the log path only; the verdict does not change.
 - **One machine per repository.** Any number of sessions on that machine are safe (only one owns a unit at a time), but the loop's in-flight state is local, so two machines must not consume the same backlog.
 - On GitHub, a remote and an **authenticated `gh`** to push, open PRs and merge (for gitlab.com see the next item). Without them, commits still happen on local branches and units stop at `in-review`. With the GitHub source, an unauthenticated `gh` ends the tick with `ERROR`.
-- **GitLab (gitlab.com): partial and unreleased.** With the file source, a tick can open a merge request whose description carries the PR state block. It needs `python3` ≥ 3.8 and `glab` with a working login, and never runs `gh`; see [`references/backlog-gitlab.md`](references/backlog-gitlab.md). It also sees a human merge and advances the item, and rebuilds lost state from its merge requests. It reads the pipeline of the merge request's head commit: a project failure starts a fix pass with the failed job's log (except on merged-results pipelines, which stay pending), and an infrastructure failure is retried or, when the retry is refused, blocks the item. A conflict with the default branch is serviced too. With `--auto-merge`, it merges a merge request whose head commit is green, gated against the current default branch and mergeable for GitLab (the project's settings choose the merge method and squash), and never sets one to merge by itself. A unit that fails twice leaves its merge request as a draft, and a later tick resumes it when the merge request has the label `agent:unblocked` or an `/unblock <guidance>` comment, newer than the block, from a member with Developer access or higher. Without `--auto-merge` a green merge request, and in any tick a closed one, leaves its item `in-review`. The `github:<label>` source stops the tick on gitlab.com. Self-managed GitLab hosts are not supported: the tick stops at start when `gh` says the host is not a known GitHub host (not checked with `remote.mode: rest`). [workflow-status](#workflow-status-1) reports the loop's merge requests and their pipelines, and [backlog-archive](#backlog-archive) names a merge request in its hand-over.
+- **GitLab (gitlab.com).** With the file source, a tick can open a merge request whose description carries the PR state block. It needs `python3` ≥ 3.8 and `glab` with a working login, and never runs `gh`; see [`references/backlog-gitlab.md`](references/backlog-gitlab.md). It also sees a human merge and advances the item, and rebuilds lost state from its merge requests. It reads the pipeline of the merge request's head commit: a project failure starts a fix pass with the failed job's log (except on merged-results pipelines, which stay pending), and an infrastructure failure is retried or, when the retry is refused, blocks the item. A conflict with the default branch is serviced too. With `--auto-merge`, it merges a merge request whose head commit is green, gated against the current default branch and mergeable for GitLab (the project's settings choose the merge method and squash), and never sets one to merge by itself. A unit that fails twice leaves its merge request as a draft, and a later tick resumes it when the merge request has the label `agent:unblocked` or an `/unblock <guidance>` comment, newer than the block, from a member with Developer access or higher. Without `--auto-merge` a green merge request, and in any tick a closed one, leaves its item `in-review`. The `github:<label>` source stops the tick on gitlab.com. Self-managed GitLab hosts are not supported: the tick stops at start when `gh` says the host is not a known GitHub host (not checked with `remote.mode: rest`). [workflow-status](#workflow-status-1) reports the loop's merge requests and their pipelines, and [backlog-archive](#backlog-archive) names a merge request in its hand-over.
 - **CI on pull requests** — it is the final gate and the condition for `--auto-merge`.
 - **The Agent tool in the loop's own session.** The loop invokes the delivery skills with the Skill tool in its own thread (never inside a subagent) and always launches `quality-gate-agent` itself. Without the Agent tool the tick ends `STOPPED` with stop reason `agent tool unavailable — the loop cannot launch quality-gate-agent`.
 - The [advisor](#requirements) configured, for low-confidence triage and before blocking a unit.
@@ -1388,7 +1395,7 @@ claude-sdd-tools/
 ├── scripts/
 │   ├── agentic_affected_cases.py # Affected-case selection for the gate (select) used by agentic-backlog
 │   ├── agentic_events.py      # Event-log writer and validator used by agentic-backlog
-│   ├── agentic_forge.py       # GitLab forge helper (partial) used by agentic-backlog
+│   ├── agentic_forge.py       # GitLab forge helper used by agentic-backlog
 │   ├── agentic_forge_selftest.py # Self-test harness for agentic_forge.py
 │   ├── agentic_gate_summary.py # Gate-log summary helper (display only) used by agentic-backlog
 │   ├── agentic_test_summary.py # Test-summary gate helper (validate / check) used by agentic-backlog
