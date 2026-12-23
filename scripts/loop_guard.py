@@ -26,10 +26,9 @@ relative/symlink indirection is out of scope (Q-3); an uninspectable repo never 
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
-from typing import List, Optional, Tuple
+from typing import List, NamedTuple, Optional, Tuple, Union
 
 GUARD_NAME = "loop_guard"
 REQUIRED_TOOLS = ("Bash", "Write", "Edit")          # the wired matcher surface (J-1)
@@ -49,7 +48,7 @@ HOME_PATH_RE = re.compile(
 # taking a value (`git -q commit`, `git -C <path> commit`, `git -c <k=v> commit`) (J-4, review
 # fix). Rules 2 and 3 apply to these commands only; the staged reads also need a payload cwd (J-5).
 GIT_COMMIT_RE = re.compile(
-    r"(?:^|[\s;&|])(?:git|git\.exe)(?:\s+-[^\s]+(?:\s+[^\s]+)?)*\s+commit(?:\s|$)", re.IGNORECASE
+    r"(?:^|[\s;&|])(?:git|git\.exe)(?:\s+-[^\s]+(?:\s+[^-\s][^\s]*)?)*\s+commit(?:\s|$)", re.IGNORECASE
 )
 
 GIT_TIMEOUT_S = 5                                       # DP5: bounded git read
@@ -58,18 +57,27 @@ GIT_INDEX_ARGS = ("ls-files", "--cached", "--full-name", "-z", "--",
                   ":(top,literal)scripts/__pycache__")
 PYCACHE_PATH = b"scripts/__pycache__"
 
-# Rule 1: the shell reader. A token made only of OPERATORS ends a command or redirects it.
-OPERATORS = "();<>|&\n"
-HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+# Rule 1: the shell reader, one linear pass over the command.
+LEXEME_RE = re.compile(
+    r"""(?P<blank>(?:[ \t\r]|\\\n)+)|(?P<plain>[^ \t\r\n\\'"#$;&|()<>]+)|(?P<single>'[^']*')"""
+    r"""|(?P<double>"(?:\\.|[^"\\])*")|(?P<arithmetic>\$\(\(.*?\)\))|(?P<escape>\\.)"""
+    r"""|(?P<redirect><<<|<<-?|&>>?|>>|>&|>\||<&|<>|<|>)|(?P<operator>[;&|()\n])|(?P<other>.)""",
+    re.DOTALL)
+UNESCAPE_RE = re.compile(r"""\\([\\"$`])""")
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
 PREFIXES = {"env", "command", "sudo", "nice", "nohup", "time", "timeout", "rtk", "if", "then",
             "elif", "else", "while", "do", "!", "{"}
 GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace"}
 PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--receive-pack", "--exec"}
 COMMIT_VALUE_OPTIONS = {"--message", "--file", "--reuse-message", "--reedit-message"}
+COMMIT_VALUE_LETTERS = "mFCct"
 REBASE_VALUE_OPTIONS = {"--onto", "-s", "--strategy", "-X", "--strategy-option", "-x", "--exec"}
 REBASE_CONTROL = {"--abort", "--continue", "--skip", "--quit", "--edit-todo",
                   "--show-current-patch"}
+HEAD_RE = re.compile(r"(?:HEAD|@)(?P<steps>\^|~\d*)?$")
+GUARDED_WORDS = ("push", "reset", "rebase", "--amend")
+# Git must never fetch a missing object for a read: a repository config could name a program.
+GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 LOOP_MARKERS = ("agentic-backlog.yaml", ".agentic-backlog")
 
 
@@ -120,7 +128,7 @@ def _read_staged(cwd: str, args: Tuple[str, ...]) -> Optional[bytes]:
     try:
         done = subprocess.run(
             ["git", "-C", cwd, *args],
-            capture_output=True, timeout=GIT_TIMEOUT_S,
+            capture_output=True, timeout=GIT_TIMEOUT_S, env={**os.environ, **GIT_ENV},
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -170,62 +178,76 @@ def _staged_has_pycache(cwd: str) -> bool:
     return False
 
 
-def _tokens(text: str) -> List[str]:
-    """Shell words and operators of `text`; ValueError when a quote is not closed."""
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=OPERATORS)
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    return list(lexer)
-
-
-def _segments(command: str) -> List[List[str]]:
-    """The simple commands of a shell text, each as its words, without redirections.
+def _segments(command: str) -> List[Union[str, List[str]]]:
+    """The simple commands of a shell text, each as its words, in order, with "(" and ")"
+    where a subshell opens and closes.
 
     Validates:  any string
-    Fails with: never fails; a line that cannot be read is dropped when the whole text cannot be
-    Invariants: pure; heredoc bodies are not commands
+    Fails with: never fails; reading stops at a quote that is never closed
+    Invariants: pure and linear; comments, redirections and heredoc bodies are dropped
     """
-    lines: List[str] = []
-    end = ""
-    for line in command.replace("\\\n", " ").split("\n"):
-        if end:
-            end = "" if line.strip() == end else end
-            continue
-        lines.append(line)
-        opening = HEREDOC_RE.search(line)
-        if opening:
-            end = opening.group(2)
-    try:
-        tokens = _tokens("\n".join(lines))
-    except ValueError:
-        tokens = []
-        for line in lines:
-            try:
-                tokens += _tokens(line) + ["\n"]
-            except ValueError:
-                continue
-    segments: List[List[str]] = [[]]
-    target = False                                       # the next word is a redirection target
-    for token in tokens:
-        if token and all(char in OPERATORS for char in token):
-            if "<" in token or ">" in token:
-                if segments[-1] and segments[-1][-1].isdigit():
-                    segments[-1].pop()
-                target = True
-            else:
-                segments.append([])
-                target = False
-        elif target:
-            target = False
+    found: List[Union[str, List[str]]] = []
+    words: List[str] = []
+    word: Optional[str] = None
+    target = heredoc = False                  # the next word: a redirection target, a delimiter
+    delimiters: List[str] = []
+    position = 0
+
+    def end_word() -> None:
+        nonlocal word, target, heredoc
+        if word is None:
+            return
+        if heredoc:
+            delimiters.append(word)
+        elif not target:
+            words.append(word)
+        word = None
+        target = heredoc = False
+
+    while position < len(command):
+        match = LEXEME_RE.match(command, position)
+        assert match is not None                             # "other" takes any character
+        kind, text = match.lastgroup, match.group()
+        position = match.end()
+        if kind == "blank":
+            end_word()
+        elif kind == "other" and text == "#" and word is None:
+            newline = command.find("\n", position)
+            position = len(command) if newline < 0 else newline
+        elif kind == "other" and text in "'\"":
+            break
+        elif kind == "redirect":
+            if word is not None and word.isdigit():
+                word = None
+            end_word()
+            heredoc = text in ("<<", "<<-")
+            target = not heredoc
+        elif kind == "operator":
+            end_word()
+            if words:
+                found.append(words)
+                words = []
+            target = heredoc = False
+            if text in "()":
+                found.append(text)
+            while text == "\n" and delimiters:              # skip the heredoc bodies
+                newline = command.find("\n", position)
+                line = command[position:] if newline < 0 else command[position:newline]
+                position = len(command) if newline < 0 else newline + 1
+                if line.strip() == delimiters[0] or position >= len(command):
+                    delimiters.pop(0)
         else:
-            segments[-1].append(token)
-    for words in segments:
-        for index, word in enumerate(words):
-            if word.startswith("#"):
-                del words[index:]
-                break
-    return [words for words in segments if words]
+            if kind == "single":
+                text = text[1:-1]
+            elif kind == "double":
+                text = UNESCAPE_RE.sub(r"\1", text[1:-1])
+            elif kind == "escape":
+                text = text[1:]
+            word = (word or "") + text
+    end_word()
+    if words:
+        found.append(words)
+    return found
 
 
 def _git(cwd: str, *args: str) -> Optional[Tuple[int, str]]:
@@ -239,7 +261,7 @@ def _git(cwd: str, *args: str) -> Optional[Tuple[int, str]]:
         return None
     try:
         done = subprocess.run(["git", "-C", cwd, *args], capture_output=True,
-                              timeout=GIT_TIMEOUT_S)
+                              timeout=GIT_TIMEOUT_S, env={**os.environ, **GIT_ENV})
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     return done.returncode, done.stdout.decode("utf-8", errors="replace").strip()
@@ -255,110 +277,174 @@ def _commit_of(cwd: str, rev: str) -> Optional[str]:
     return _read(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", rev + "^{commit}")
 
 
+def _folder(cwd: str, path: str) -> str:
+    """`path` seen from `cwd` when it is a folder, else `cwd`: a variable or a command
+    substitution cannot be followed."""
+    try:
+        joined = os.path.join(cwd, os.path.expanduser(path))
+        return joined if os.path.isdir(joined) else cwd
+    except ValueError:
+        return cwd
+
+
 def _git_words(words: List[str], cwd: str) -> Optional[Tuple[str, List[str], str]]:
     """(subcommand, arguments, folder) when `words` run git, else None."""
     index = 0
-    while index < len(words) and (ASSIGNMENT_RE.match(words[index]) or words[index] in PREFIXES
-                                  or (index and words[index][:1] in "-0123456789")):
+    while index < len(words) and (
+            ASSIGNMENT_RE.match(words[index]) or words[index] in PREFIXES
+            or (index and words[index][:1] in "-0123456789")
+            or (index and words[index - 1] == "rtk" and words[index] in ("bypass", "proxy"))):
         index += 1
     if index >= len(words) or os.path.basename(words[index]) != "git":
         return None
     index += 1
     while index < len(words) and words[index].startswith("-"):
         if words[index] == "-C" and index + 1 < len(words):
-            cwd = os.path.join(cwd, os.path.expanduser(words[index + 1]))
+            cwd = _folder(cwd, words[index + 1])
             index += 2
         else:
             index += 2 if words[index] in GIT_VALUE_OPTIONS else 1
     return (words[index], words[index + 1:], cwd) if index < len(words) else None
 
 
-def _push_blocked(args: List[str], cwd: str) -> bool:
+class _State(NamedTuple):
+    """What the earlier commands of the same call changed."""
+    cwd: str
+    branch: str = "HEAD"        # "HEAD": as the repository says now; "": unknown
+    commits: int = 0            # commits added, which no remote has
+
+
+def _head(state: _State) -> Optional[str]:
+    """The branch a command runs on at this point of the call, or None."""
+    if state.branch != "HEAD":
+        return state.branch or None
+    return _read(state.cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+
+
+def _switched(subcommand: str, args: List[str], state: _State) -> _State:
+    """The state after `git checkout` or `git switch`."""
+    for index, arg in enumerate(args[:-1]):
+        if arg in ("-b", "-B", "-c", "-C", "--create", "--orphan"):
+            return state._replace(branch=args[index + 1], commits=0)
+    if "--" in args:
+        return state                                     # paths are restored
+    if "--detach" in args or "-" in args:
+        return state._replace(branch="")
+    names = [arg for arg in args if not arg.startswith("-")]
+    if len(names) == 1:
+        for ref in ("refs/heads/", "refs/remotes/origin/"):
+            if _commit_of(state.cwd, ref + names[0]):
+                return state._replace(branch=names[0], commits=0)
+        if subcommand == "switch" or _commit_of(state.cwd, names[0]):
+            return state._replace(branch="")
+    return state
+
+
+def _push_blocked(args: List[str], state: _State) -> bool:
     """True for a force push or a push that updates the default branch."""
     positional: List[str] = []
-    skip = everything = tags_only = False
+    skip = everything = tags_only = force = False
     for arg in args:
         if skip:
             skip = False
         elif arg in PUSH_VALUE_OPTIONS:
             skip = True
         elif arg.startswith("--"):
-            if arg == "--mirror" or arg == "--force" or arg.startswith("--force-with-lease"):
-                return True
+            if arg == "--dry-run":
+                return False
+            force = force or arg == "--mirror" or arg == "--force" or arg.startswith(
+                "--force-with-lease")
             everything = everything or arg in ("--all", "--branches")
             tags_only = tags_only or arg == "--tags"
         elif arg.startswith("-") and not arg.startswith("-o"):
-            if "f" in arg:
-                return True
+            if "n" in arg:
+                return False
+            force = force or "f" in arg
         elif not arg.startswith("-"):
             positional.append(arg)
     refspecs = positional[1:]
-    if everything or any(spec.startswith("+") for spec in refspecs):
+    if force or everything or any(spec.startswith("+") for spec in refspecs):
         return True
-    head = _read(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
-    origin = _read(cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    head = _head(state)
+    origin = _read(state.cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
     defaults = {origin[len("refs/remotes/origin/"):]} if origin else {"main", "master"}
     if not refspecs:
         return not tags_only and head in defaults
     targets = (spec.rpartition(":")[2] for spec in refspecs)
-    return any((head if target == "HEAD" else re.sub("^refs/heads/", "", target)) in defaults
-               for target in targets)
+    return any((head if target in ("HEAD", "@") else re.sub("^refs/heads/", "", target))
+               in defaults for target in targets)
 
 
-def _new_base(subcommand: str, args: List[str]) -> Optional[Tuple[str, str]]:
-    """(revision the branch will stand on, branch) for an amend, reset or rebase, else None.
-    An empty revision means that nothing is kept."""
+def _new_base(subcommand: str, args: List[str]) -> Optional[Tuple[str, str, bool]]:
+    """(revision the branch will stand on, branch, plain rebase) for an amend, reset or
+    rebase, else None. An empty revision means that nothing is kept."""
     options = args[:args.index("--")] if "--" in args else args
     positional: List[str] = []
     flags: List[str] = []
-    skip = False
+    onto = ""
+    skip = ""
     for arg in options:
         if skip:
-            skip = False
+            onto = arg if skip == "--onto" else onto
+            skip = ""
         elif arg.startswith("-"):
             flags.append(arg)
             if subcommand == "rebase":
-                skip = arg in REBASE_VALUE_OPTIONS
+                onto = arg[len("--onto="):] if arg.startswith("--onto=") else onto
+                skip = arg if arg in REBASE_VALUE_OPTIONS else ""
             elif subcommand == "commit":
-                skip = arg in COMMIT_VALUE_OPTIONS or (
-                    not arg.startswith("--") and arg[-1] in "mFCc")
+                letters = [n for n, char in enumerate(arg[1:], 1) if char in COMMIT_VALUE_LETTERS]
+                glued = arg.startswith("--") or not letters or letters[0] != len(arg) - 1
+                skip = arg if arg in COMMIT_VALUE_OPTIONS or not glued else ""
         else:
             positional.append(arg)
     if subcommand == "commit":
-        return ("HEAD^", "HEAD") if "--amend" in flags else None
+        return ("HEAD^", "HEAD", False) if "--amend" in flags else None
     if subcommand == "reset":
         if "--" in args or len(positional) > 1:
             return None                                  # paths are reset, not the branch
-        return (positional[0] if positional else "HEAD"), "HEAD"
+        return (positional[0] if positional else "HEAD"), "HEAD", False
     if REBASE_CONTROL.intersection(flags):
         return None
     if "--root" in flags:
-        return "", (positional[0] if positional else "HEAD")
+        return "", (positional[0] if positional else "HEAD"), False
     upstream = positional[0] if positional else "@{upstream}"
-    return upstream, (positional[1] if len(positional) > 1 else "HEAD")
+    branch = positional[1] if len(positional) > 1 else "HEAD"
+    return onto or upstream, branch, not onto and not flags
 
 
-def _rewrite_blocked(subcommand: str, args: List[str], cwd: str) -> bool:
+def _rewrite_blocked(subcommand: str, args: List[str], state: _State) -> bool:
     """True when the newest commit shared with the published branch would be dropped."""
     change = _new_base(subcommand, args)
     if change is None:
         return False
-    base, branch = change
-    name = (_read(cwd, "symbolic-ref", "--quiet", "--short", "HEAD") if branch == "HEAD"
-            else branch)
+    base, branch, plain = change
+    name = _head(state) if branch == "HEAD" else branch
     if not name:
         return False                                     # detached: no published branch
-    published = _commit_of(cwd, "refs/remotes/origin/" + name)
-    tip = _commit_of(cwd, branch)
-    shared = _read(cwd, "merge-base", tip, published) if tip and published else None
+    relative = HEAD_RE.match(base)
+    if relative:
+        steps = relative.group("steps") or ""
+        back = 0 if not steps else int(steps[1:] or 1) if steps[0] == "~" else 1
+        if state.commits and (subcommand == "commit" or back <= state.commits):
+            return False                                 # only commits of this call change
+        base = f"{name}~{back - state.commits}"
+    published = _commit_of(state.cwd, "refs/remotes/origin/" + name)
+    tip = _commit_of(state.cwd, name)
+    shared = _read(state.cwd, "merge-base", tip, published) if tip and published else None
     if not shared:
         return False
     if not base:
         return True
-    target = _commit_of(cwd, base)
+    target = _commit_of(state.cwd, base)
     if not target:
         return False
-    done = _git(cwd, "merge-base", "--is-ancestor", shared, target)
+    if plain and subcommand == "rebase":
+        ahead = _git(state.cwd, "merge-base", "--is-ancestor", target, tip)
+        merges = _git(state.cwd, "rev-list", "--merges", "--max-count=1", f"{target}..{tip}")
+        if ahead and ahead[0] == 0 and merges == (0, ""):
+            return False                                 # already up to date: a no-op
+    done = _git(state.cwd, "merge-base", "--is-ancestor", shared, target)
     return bool(done) and done[0] == 1
 
 
@@ -367,28 +453,44 @@ def _history_blocked(command: str, cwd: str) -> bool:
 
     Validates:  string command and non-empty cwd (caller)
     Fails with: never fails; anything that cannot be inspected is allowed
-    Invariants: no git process unless there is a push, amend, reset or rebase; follows
-                `cd <folder>` and `git -C <folder>`
+    Invariants: a text without git and a guarded word is not read, and git does not run;
+                follows cd, subshells, `git -C`, checkout, switch and commit
     """
+    if "git" not in command or not any(word in command for word in GUARDED_WORDS):
+        return False
+    state = _State(cwd)
+    outer: List[_State] = []
     for words in _segments(command):
-        if words[0] == "cd" and len(words) > 1:
-            cwd = os.path.join(cwd, os.path.expanduser(words[1]))
-            continue
-        found = _git_words(words, cwd)
-        if found is None:
-            continue
-        subcommand, args, folder = found
-        if subcommand not in ("push", "reset", "rebase") and not (
-                subcommand == "commit" and "--amend" in args):
-            continue
-        root = _read(folder, "rev-parse", "--show-toplevel")
-        if not root or not any(os.path.exists(os.path.join(root, mark)) for mark in LOOP_MARKERS):
-            continue
-        if subcommand == "push":
-            if _push_blocked(args, folder):
-                return True
-        elif _rewrite_blocked(subcommand, args, folder):
-            return True
+        if words == "(":
+            outer.append(state)
+        elif words == ")":
+            state = outer.pop() if outer else state
+        elif words[0] == "cd":
+            paths = [word for word in words[1:] if word not in ("--", "-L", "-P")]
+            if paths:
+                folder = _folder(state.cwd, paths[0])
+                state = state if folder == state.cwd else _State(folder)
+        else:
+            found = _git_words(words, state.cwd)
+            if found is None:
+                continue
+            subcommand, args, folder = found
+            here = state if folder == state.cwd else _State(folder)
+            guarded = subcommand in ("push", "reset", "rebase") or (
+                subcommand == "commit" and "--amend" in args)
+            if guarded:
+                root = _read(folder, "rev-parse", "--show-toplevel")
+                if root and any(os.path.exists(os.path.join(root, mark))
+                                for mark in LOOP_MARKERS):
+                    if subcommand == "push":
+                        if _push_blocked(args, here):
+                            return True
+                    elif _rewrite_blocked(subcommand, args, here):
+                        return True
+            elif folder == state.cwd and subcommand in ("checkout", "switch"):
+                state = _switched(subcommand, args, state)
+            elif folder == state.cwd and subcommand == "commit":
+                state = state._replace(commits=state.commits + 1)
     return False
 
 

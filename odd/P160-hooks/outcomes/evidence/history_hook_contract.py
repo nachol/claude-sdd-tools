@@ -70,6 +70,10 @@ def build(scratch: Path) -> dict:
     adds = new("adds")
     (adds / "c2").write_text("path " + HOME + "/y\n", encoding="utf-8")
     git(adds, "add", "c2")
+    moved = new("moved")                             # main moved on after unit branched
+    git(moved, "switch", "-q", "main")
+    commit(moved, "m2")
+    git(moved, "switch", "-q", "unit")
     (repos["ahead"] / "sub").mkdir()
     return repos
 
@@ -93,7 +97,7 @@ def rows(repos: dict):
         ("force-cd", "plain", f"cd {ahead} && git push -f origin unit", h),
         ("force-dash-c", "plain", f"git -C {ahead} push -f origin unit", h),
         ("force-after-heredoc", "ahead", "cat > f <<'EOF'\nit's text\nEOF\ngit push -f origin unit", h),
-        ("force-line-two", "ahead", "echo don't\ngit push -f origin unit", h),
+        ("force-line-two", "ahead", "# don't\ngit push -f origin unit", h),
         ("default-name", "ahead", "git push origin main", h),
         ("default-full", "ahead", "git push origin refs/heads/main", h),
         ("default-src-dst", "ahead", "git push origin unit:main", h),
@@ -113,7 +117,8 @@ def rows(repos: dict):
         ("reset-to-published", "ahead", "git reset --hard HEAD~1", p),
         ("reset-to-ref", "ahead", "git reset origin/unit", p),
         ("reset-main", "ahead", "git reset --hard main", h),
-        ("rebase-published", "ahead", "git rebase main", h),
+        ("rebase-published", "moved", "git rebase main", h),
+        ("rebase-noop", "ahead", "git rebase main", p),
         ("rebase-interactive", "ahead", "git rebase -i HEAD~2", h),
         ("rebase-unpublished", "ahead", "git rebase -i origin/unit", p),
         ("rebase-abort", "ahead", "git rebase --abort", p),
@@ -142,6 +147,38 @@ def rows(repos: dict):
         ("text-grep", "ahead", "grep -rn \"git push --force\" docs", p),
         ("fail-not-repo", "..", "git push -f origin main", p),
         ("fail-bad-rev", "tip", "git reset --hard nope", p),
+        ("chain-new-branch", "onmain", "git checkout -b x && git push -u origin HEAD", p),
+        ("chain-switch-new", "onmain", "git switch -c x && git push", p),
+        ("chain-checkout-reset", "ahead", "git checkout main && git reset --hard origin/main", p),
+        ("chain-to-main-push", "ahead", "git checkout main && git push", h),
+        ("chain-to-unit-reset", "onmain", "git checkout unit && git reset --hard HEAD~1", h),
+        ("chain-commit-amend", "tip", "git commit -m a && git commit --amend --no-edit", p),
+        ("chain-commit-reset", "tip", "git commit -m n && git reset --soft HEAD~1", p),
+        ("chain-commit-reset-two", "tip", "git commit -m n && git reset --soft HEAD~2", h),
+        ("comment-semicolon", "ahead", "ls # later; git push --force", p),
+        ("comment-semicolon-main", "onmain", "ls # later; git push origin main", p),
+        ("comment-quote-push", "ahead", "git push --force origin unit # let's go", h),
+        ("comment-quote-reset", "tip", "git reset --hard HEAD~1 # don't", h),
+        ("comment-message", "ahead", "# don't squash\ngit commit -m 'x\ngit push -f is bad'", p),
+        ("heredoc-escaped", "ahead", "cat <<\\EOF\ngit push -f\nEOF", p),
+        ("heredoc-dashed-word", "ahead", "cat <<\"END-X\"\ngit push -f\nEND-X", p),
+        ("heredoc-two", "ahead", "cat <<A <<B\nx\nA\ngit push -f\nB", p),
+        ("heredoc-quoted-mark", "ahead", "echo \"a <<EOF b\"\ngit push -f", h),
+        ("heredoc-arithmetic", "ahead", "echo $((1<<n))\ngit push -f", h),
+        ("push-dry-run", "ahead", "git push --dry-run origin main", p),
+        ("push-dry-short", "ahead", "git push -n -f", p),
+        ("quoted-operator", "ahead", "echo \";\" git push -f", p),
+        ("onto-head", "ahead", "git rebase --onto main HEAD", h),
+        ("onto-equals", "ahead", "git rebase --onto=main HEAD", h),
+        ("amend-glued-message", "tip", "git commit -m\"sync\" --amend", h),
+        ("amend-hash-message", "tip", "git commit -m '#12 fix' --amend", h),
+        ("rtk-bypass", "ahead", "rtk bypass git push -f", h),
+        ("cd-subshell", "ahead", "(cd .. && ls) && git push -f", h),
+        ("cd-dashes", "ahead", "cd -- . && git push -f", h),
+        ("cd-unknown", "ahead", "cd \"$(git rev-parse --show-toplevel)\" && git push -f", h),
+        ("cd-nul", "ahead", "cd ~\x00x && git push -f", h),
+        ("push-at", "onmain", "git push origin @", h),
+        ("large-command", "ahead", "echo '" + "git push " * 120000 + "'", p),
         ("home-removed", "removes", "git commit -m 'drop the path'", p),
         ("home-added", "adds", "git commit -m 'deliver'", "home-path"),
     ]
