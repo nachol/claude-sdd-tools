@@ -17,8 +17,6 @@ Designed to run as:
 
 No interval is given to `/loop`, so pacing is dynamic: you decide the next wakeup with `ScheduleWakeup` at the end of every tick (see [Pacing](#pacing)). It can also run under `/goal` (one tick per turn, see [Pacing](#pacing)), or be invoked once to run a single tick; in that case skip `ScheduleWakeup` and report what the next tick would do.
 
-The loop is built to survive unattended runs: a session can die at any point and the next tick resumes the unfinished stage ([Reconciliation](#tick-start--reconciliation-and-preconditions)); environment failures are retried as `infra` instead of being blamed on the deliverable ([Failure handling](#failure-handling)); every remote operation has a REST fallback ([Remote operations](#remote-operations)); and per-project settings live in a versioned [project config](#project-config).
-
 **NEVER stop to wait for human input.** Every decision is resolved by the rules below, by evidence, or by the Advisor Consultation Protocol. The only ways to finish a tick are the [Result](#result) block.
 
 ## Arguments
@@ -206,6 +204,10 @@ Before the tick's first GitHub call (when [Reconstruction](#file-source) needs o
 | Rerun failed CI jobs | `gh run rerun <run-id> --failed` |
 | Push | `git push -u origin <branch>` |
 
+### Provider
+
+When `origin` is on a host other than `github.com` (a missing `origin` or a local path has none), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-gitlab.md` before any other tick step, because it holds which hosts count as GitHub, as GitLab or stop the tick, the login check, and the GitLab form of the operations above. On gitlab.com never run `gh`.
+
 ## Inflight registry
 
 `inflight` (in `state.json`) is a write-ahead record of the stage being run, so that a tick knows exactly what a dead session left unfinished — and can tell a dead session from a live one. In this version at most one entry exists, because one unit runs per tick and no stage outlives its tick.
@@ -293,7 +295,7 @@ precondition: the tick goes on exactly as if the event had been written.
 
 Run these steps in order. In this section, "steps" means the numbered tick-start steps below, not the [Tick algorithm](#tick-algorithm--one-unit-of-work-first-applicable) steps. When a step says **stop**, end the loop: under `/loop` that is `ScheduleWakeup` with `stop: true`. Report the reason, and never "fix" the user's working tree.
 
-1. **Repository.** The current directory must be a git repository with a resolvable default branch: `git symbolic-ref refs/remotes/origin/HEAD`, else `main`/`master`. Otherwise, stop.
+1. **Repository.** The current directory must be a git repository with a resolvable default branch: `git symbolic-ref refs/remotes/origin/HEAD`, else `main`/`master`. Otherwise, stop. Then settle the [provider](#provider) from `git remote get-url origin`.
 2. **Read state (no writes yet).** Read `.agentic-backlog/state.json`. It is git-excluded, so it can be read on any branch. Upgrade a version-1 file in memory.
 3. **Live owner?** For an `inflight` entry, decide whether its owner is alive:
 
@@ -603,7 +605,6 @@ End every tick with this block, so the invoking agent (or the next tick) can par
 Status rules:
 - `UNIT_DONE` — one unit of work was processed this tick (including a reconciled relaunch).
 - `WAITING_EXTERNAL` — nothing eligible; PRs await CI or a human merge.
-- `WAITING_BACKGROUND` — reserved (a loop-owned background stage is running); not emitted in this version.
 - `IDLE` — nothing eligible, nothing in review, nothing in flight; the loop stops.
 - `STOPPED` — circuit breaker, failed precondition, or low disk; the loop stops.
 - `ERROR` — the source is unreachable (e.g., `gh` not authenticated) or state is unreadable; no side effects other than stopping the loop.

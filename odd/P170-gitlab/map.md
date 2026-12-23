@@ -95,7 +95,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | On gitlab.com a tick ends with an open MR carrying the state block; on an unsupported host it stops at start | MR with block and no `gh` call; foreign host leaves no branch or commit; missing `glab` auth stops with a reason | — | pending | high |
+| O-01 | On gitlab.com a tick ends with an open MR carrying the state block; on an unsupported host it stops at start | MR with block and no `gh` call; foreign host leaves no branch or commit; missing `glab` auth stops with a reason | — | in-progress | high |
 | O-02 | A later tick sees a human merge and advances the item; lost local state is rebuilt from the loop's MRs | item advances; a fork MR or another author's MR is ignored | O-01 | pending | medium |
 | O-03 | Pipeline results drive the item: green, pending, project failure, `infra` retry | stale pipeline is not green; a refused retry blocks as `infra` | O-01 | pending | high |
 | O-04 | With `--auto-merge` a green MR is merged; without it nothing is merged | moved head refuses the merge; no merge-when-pipeline-succeeds ever | O-03 | pending | high |
@@ -140,11 +140,14 @@ The advisor was unavailable: every consultation below is `self-decided`.
 | D-8 | 2 | Trust level | R-5 | self-decided | Conservative |
 | D-9 | 2 | Error model | R-6 | self-decided | Reuse existing handling |
 | D-10 | 3 | Slicing and order | O-01 to O-06, risk first within dependencies | self-decided | Each slice is observable and has a failure path |
+| D-11 | deliver/O-01 | With `remote.mode: rest`, how is a host other than gitlab.com classified? | As `github`, without a probe (refines R-4) | self-decided | The probe is forbidden in REST mode and would stop loops that work today |
+| D-12 | deliver/O-01 | Gate 1: approve the card (7 criteria, 4 steps) | Approved as written | self-decided | Failure paths present, no horizontal step, skill stays under its ceiling |
+| D-13 | deliver/O-01 | Review: a single failed `gh repo view` would stop working GitHub loops (refines R-4) | Stop as unsupported only when `gh` says the host is unknown; loopback hosts stay `github` | self-decided | GitHub behavior is a hard constraint |
 
 ## 7. Open Questions for the Requester
 
 | # | Question | Assumption adopted | Impact if wrong |
 |---|----------|--------------------|-----------------|
 | Q-1 | Is self-managed GitLab needed? | No | A config key or host list in a later item |
-| Q-2 | Should the helper scripts be listed in `commands.affected_cases.no_case_paths` (a separate configuration PR)? No eval can execute them | Not until you say so | Every slice that adds or changes a helper runs the full smoke suite (about $3.70) |
+| Q-2 | Should the helper scripts be listed in `commands.affected_cases.no_case_paths` (a separate configuration PR)? No eval can execute them | Resolved 2026-12-23: the requester approved it; merged before O-01 | none |
 | Q-3 | Is Developer the right minimum role for `/unblock`? | Yes | Trusted reporters cannot resume items by note |

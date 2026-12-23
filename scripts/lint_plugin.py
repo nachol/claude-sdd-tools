@@ -65,6 +65,11 @@ Checks, with the standard library only:
       rules that depend on the key; README says how a case declares its coverage and the remaining
       risk; the helper (on temporary git repositories) and the check are self-tested on every run.
 
+  20. Forge contract: the forge helper's self-test passes with at least one case per group
+      (detect, login, create, body, branch); tick-start step 1 of the agentic-backlog skill
+      routes to the Provider section; references/backlog-gitlab.md names every operation that
+      `commands` prints; neither it nor the helper names a porcelain glab MR or CI command.
+
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
   and the fix list; contract-sweep names the exception; gate step 3 of the
@@ -3938,6 +3943,10 @@ class OnDemandSection(NamedTuple):
 # (card: odd/P160-context-diet/outcomes/O-03-inflight-reconciliation.md).
 IR_REF = "references/backlog-inflight-reconciliation.md"
 
+# The GitLab forms of the remote operations, routed by the Provider stub (check 20)
+# (card: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md).
+FG_REF = "references/backlog-gitlab.md"
+
 OD_SECTIONS: Tuple[OnDemandSection, ...] = (
     OnDemandSection(
         heading="## Remote operations",
@@ -3952,6 +3961,15 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
         when=("Before the tick's first GitHub call when the project config sets `remote.mode` to a value "
               "other than `auto` or sets `remote.mark_ready` or `remote.mark_draft`; before retrying, "
               "classifying or reporting a failed Primary command"),
+    ),
+    OnDemandSection(
+        heading="### Provider",
+        reference=FG_REF,
+        trigger=("When `origin` is on a host other than `github.com` (a missing `origin` or a local path has "
+                 "none), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-gitlab.md` before any other tick step, "
+                 "because it holds which hosts count as GitHub, as GitLab or stop the tick, the login check, "
+                 "and the GitLab form of the operations above. On gitlab.com never run `gh`."),
+        when=("At tick-start step 1, when `origin` is on a host other than `github.com`"),
     ),
     OnDemandSection(
         heading="## Quality gate",
@@ -5233,6 +5251,102 @@ def check_affected_cases_contract(root: Path) -> None:
         report(lint_path, 1, AC_PREFIX + f"docs self-test {failure}", root)
 
 
+# --- Forge contract, check 20 (card: odd/P170-gitlab/outcomes/O-01) ---
+
+FG_PREFIX = "forge contract: "
+FG_HELPER = "scripts/agentic_forge.py"
+FG_SELFTEST = "scripts/agentic_forge_selftest.py"
+FG_STEP1 = "Then settle the [provider](#provider) from `git remote get-url origin`."
+FG_STEP1_START = "1. **Repository.**"                                  # the tick-start step 1 line
+FG_CASE_PREFIXES: Tuple[str, ...] = ("detect-", "login-", "create-", "body-", "branch-")
+FG_FORBIDDEN: Tuple[str, ...] = ("glab mr", "glab ci")                  # R-2: `glab api` only
+
+
+def _forge_findings(skill: str, reference: str, operations: Tuple[str, ...]) -> List[Tuple[str, str]]:
+    """Pure core of check 20: (file, message) pairs, [] when clean. An operation is named
+    by the reference when it opens a code span: `name` or `name <options>`.
+
+    Validates:  none — internal, texts read by check_forge_contract (unreadable text arrives as "")
+    Fails with: never raises; every violation -> one (file, message) pair
+    Invariants: pure
+    """
+    found: List[Tuple[str, str]] = []
+    if not any(line.startswith(FG_STEP1_START) and FG_STEP1 in line for line in skill.split("\n")):
+        found.append((OD_CORE, "tick-start step 1 does not route to the Provider section"))
+    for name in operations:
+        if not re.search("`" + re.escape(name) + "(?=[ `])", reference):
+            found.append((FG_REF, f"operation '{name}' is not named"))
+    for phrase in FG_FORBIDDEN:
+        if phrase in reference:
+            found.append((FG_REF, f"names '{phrase}'"))
+    return found
+
+
+def _selftest_forge() -> List[str]:
+    """In-memory mutants of a clean fixture: each must give its finding.
+
+    Validates:  none — internal, called by check_forge_contract only
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected";
+                findings on the fixture -> "self-test: fixture not clean"
+    Invariants: reads and writes no file
+    """
+    skill = f"{FG_STEP1_START} Stop. {FG_STEP1}\n"
+    reference = "`detect --rest` and `login`\n"
+    operations = ("detect", "login")
+    unrouted = "tick-start step 1 does not route to the Provider section"
+    cases: List[Tuple[str, str, str, str]] = [
+        ("step-missing", skill.replace(FG_STEP1, ""), reference, unrouted),
+        ("step-elsewhere", skill.replace(FG_STEP1, "") + FG_STEP1 + "\n", reference, unrouted),
+        ("operation", skill, reference.replace("`login`", "login"), "operation 'login' is not named"),
+        ("glab-mr", skill, reference + "glab mr create\n", "names 'glab mr'"),
+        ("glab-ci", skill, reference + "glab ci status\n", "names 'glab ci'"),
+    ]
+    failures = [f"self-test: {label} not detected" for label, mutant, text, expected in cases
+                if expected not in [message for _, message in _forge_findings(mutant, text, operations)]]
+    if _forge_findings(skill, reference, operations):
+        failures.append("self-test: fixture not clean")
+    return failures
+
+
+def check_forge_contract(root: Path) -> None:
+    """Check 20: self-test green, step 1 routed, reference complete.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report line with FG_PREFIX
+    Invariants: read-only; runs the self-test and `commands` through _run_helper from a
+                temporary directory
+    """
+    def fail(rel: str, message: str) -> None:
+        report(root / rel, 1, FG_PREFIX + message, root)
+
+    operations: Tuple[str, ...] = ()
+    helper, selftest = root / FG_HELPER, root / FG_SELFTEST
+    for rel, path in ((FG_HELPER, helper), (FG_SELFTEST, selftest)):
+        if not path.is_file():
+            fail(rel, f"{rel} does not exist")
+    if helper.is_file() and selftest.is_file():
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = _run_helper(selftest, [str(root)], "", Path(tmp))
+            lines = out.splitlines()
+            if code != 0 or not lines or not lines[-1].endswith("failed: 0"):
+                detail = next((line for line in lines if ": FAILED " in line), err.strip())
+                fail(FG_SELFTEST, f"self-test failed (exit {code}): {detail}")
+            for prefix in FG_CASE_PREFIXES:
+                if not any(line.startswith(prefix) and line.endswith(": ok") for line in lines):
+                    fail(FG_SELFTEST, f"self-test has no passing '{prefix}' case")
+            code, out, _ = _run_helper(helper, ["commands"], "", Path(tmp))
+            operations = tuple(out.split())
+            if code != 0 or not operations:
+                fail(FG_HELPER, f"`commands` failed (exit {code})")
+    for rel, message in _forge_findings(_cg_read(root, OD_CORE), _cg_read(root, FG_REF), operations):
+        fail(rel, message)
+    for phrase in FG_FORBIDDEN:
+        if phrase in _cg_read(root, FG_HELPER):
+            fail(FG_HELPER, f"names '{phrase}'")
+    for message in _selftest_forge():
+        fail("scripts/lint_plugin.py", message)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -5258,6 +5372,7 @@ def main() -> int:
     check_core_ceiling_contract(root)
     check_hook_contract(root)
     check_affected_cases_contract(root)
+    check_forge_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
