@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only PreToolUse guard: rules 1-3 (git-history, home-path, pycache) live; rule 4 pending (O-05).
+"""Read-only PreToolUse guard: rules 1-4 (git-history, home-path, pycache, guarded-files).
 
 CLI:
   loop_guard.py --status              print the active banner, exit 0
@@ -8,6 +8,7 @@ CLI:
                                         rule 2 match    -> exit 2, stderr 'loop_guard: blocked: home-path'
                                         rule 3 match    -> exit 2, stderr 'loop_guard: blocked: pycache'
                                         rule 1 match    -> exit 2, stderr 'loop_guard: blocked: git-history'
+                                        rule 4 match    -> exit 2, stderr 'loop_guard: blocked: guarded-files'
                                         malformed input -> exit 2, stderr 'loop_guard: malformed input: <reason>'
 Rules 2/3 (J-1/J-2): both apply to a git `commit` command only. Rule 2 blocks a home-directory
 absolute path or $HOME-prefixed token in the command text from the word `commit` on, or in the staged
@@ -19,21 +20,27 @@ index occupies the root scripts/__pycache__ path or a slash-delimited descendant
 Rule 1 applies only in a repository that uses the backlog loop (agentic-backlog.yaml or
 .agentic-backlog/ at its root): it blocks a force push, a push to the default branch, and an amend,
 reset or rebase that drops a commit of refs/remotes/origin/<branch>.
-Never writes state; the only external reads are bounded read-only git subprocesses
-(GIT_TIMEOUT_S each). Best-effort: `bash -c`, scripts, aliases and variables are not read;
+Rule 4 applies to Write and Edit only, the one rule that does: while a stage of the loop is running
+(an inflight entry with a live owner and a heartbeat under HEARTBEAT_MAX_S old) it blocks a write of
+the repository's backlog file or of its root agentic-backlog.yaml.
+Never writes state; the only external reads are the loop state and the target file of a Write or Edit
+(MAX_READ_CHARS each) and bounded read-only git and ps subprocesses (GIT_TIMEOUT_S, PS_TIMEOUT_S).
+Best-effort: `bash -c`, scripts, aliases and variables are not read;
 relative/symlink indirection is out of scope (Q-3); an uninspectable repo never false-blocks.
 """
+import calendar
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from typing import List, NamedTuple, Optional, Tuple, Union
 
 GUARD_NAME = "loop_guard"
 REQUIRED_TOOLS = ("Bash", "Write", "Edit")          # the wired matcher surface (J-1)
 
-RULES = ("home-path", "pycache", "git-history")      # rules 2/3/1; O-05 appends
+RULES = ("home-path", "pycache", "git-history", "guarded-files")      # rules 2/3/1/4
 
 # Q-3: absolute home paths (/home/<user>, /root) and exact $HOME-prefixed tokens; a leading
 # path-element char (letter/digit/._/) makes the position relative -> not flagged; the +/-
@@ -82,6 +89,21 @@ GUARDED_WORDS = ("push", "reset", "rebase", "--amend")
 # Git must never fetch a missing object for a read: a repository config could name a program.
 GIT_ENV = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 LOOP_MARKERS = ("agentic-backlog.yaml", ".agentic-backlog")
+
+# Rule 4: the files it guards and the bounds of its reads.
+STATE_FILE = os.path.join(".agentic-backlog", "state.json")
+CONFIG_FILE = "agentic-backlog.yaml"
+HEARTBEAT_MAX_S = 7200          # J-2
+MAX_PATH_CHARS = 4096
+MAX_READ_CHARS = 4_000_000      # per file; a longer state is unreadable, a longer backlog is cut
+PS_TIMEOUT_S = 2
+
+# J-3: a "## " section whose first fenced block is a yaml block with an id. No line of the match
+# may start another section or fence, which also keeps the search linear.
+BACKLOG_ITEM_RE = re.compile(
+    r"^## [^\n]*\n(?:(?!## |[ \t]*```)[^\n]*\n)*[ \t]*```ya?ml[ \t]*\n"
+    r"(?:(?!## |[ \t]*```)[^\n]*\n)*?id:[ \t]*[\"']?([^\s\"'#]+)",
+    re.MULTILINE)
 
 
 def _parse_payload(raw: str) -> Optional[dict]:
@@ -577,29 +599,124 @@ def _history_blocked(command: str, cwd: str) -> bool:
     return False
 
 
-def _blocking_rule(payload: dict) -> Optional[str]:
-    """Return the rule name to block this payload for, else None (allow). Order matters:
-    only a Bash command can be blocked: home-path and pycache for a commit, then git-history
-    (rule 1). A home path after its `commit` word blocks without touching git; the staged scans run only when the payload carries a
-    non-empty `cwd` (J-5), home-path first and then pycache. The two staged reads are
-    independent (O-03 J-2): a home-path match wins and the pycache read is skipped; a
-    home-path read failure (no match) never suppresses the pycache read.
+def _stage_running(state: dict) -> bool:
+    """True iff an inflight entry has a live owner process and a recent heartbeat.
 
-    Validates:  none - internal, envelope validated by main; optional command/cwd fields
-                inspected with delivered type guards before use
-    Fails with: rule match -> home-path, pycache or git-history; otherwise None
-    Invariants: every Write and Edit call is allowed; at most two staged reads
-                per recognized commit, ordered home-path first and skipped after a
+    Validates:  inflight -> list; entry -> dict; owner -> dict; owner.pid -> decimal digits (int
+                or string); owner.pid_start -> non-empty string; heartbeat_at -> UTC
+                YYYY-MM-DDTHH:MM:SS..., less than HEARTBEAT_MAX_S away from now
+    Fails with: never fails; an invalid entry, a missing ps, a ps error or timeout -> not running
+    Invariants: read-only; ps runs without a shell, bounded by PS_TIMEOUT_S, and only for an
+                entry whose other fields are valid
+    """
+    inflight = state.get("inflight")
+    if not isinstance(inflight, list):
+        return False
+    for entry in inflight:
+        owner = entry.get("owner") if isinstance(entry, dict) else None
+        if not isinstance(owner, dict):
+            continue
+        pid, start, beat = owner.get("pid"), owner.get("pid_start"), entry.get("heartbeat_at")
+        if not (isinstance(pid, (int, str)) and isinstance(start, str) and start
+                and isinstance(beat, str)):
+            continue
+        try:
+            pid_text = str(pid)
+            if not re.fullmatch(r"[0-9]+", pid_text):
+                continue
+            beat_at = calendar.timegm(time.strptime(beat[:19], "%Y-%m-%dT%H:%M:%S"))
+            if abs(time.time() - beat_at) >= HEARTBEAT_MAX_S:
+                continue
+            # The unchanged environment: the time zone affects lstart, and the loop wrote it.
+            done = subprocess.run(["ps", "-o", "lstart=", "-p", pid_text],
+                                  capture_output=True, timeout=PS_TIMEOUT_S)
+        except (OSError, ValueError, OverflowError, subprocess.TimeoutExpired):
+            continue
+        if (done.returncode == 0
+                and done.stdout.decode("utf-8", errors="replace").split() == start.split()):
+            return True
+    return False
+
+
+def _read_text(path: str, limit: int) -> Optional[str]:
+    """At most `limit` characters of the regular file `path`, or None if it is not one.
+
+    Validates:  none - internal, inputs built by _guarded_file
+    Fails with: OSError or ValueError from the read (caller)
+    Invariants: read-only; a FIFO or a device is never opened
+    """
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8-sig", errors="replace") as handle:
+        return handle.read(limit)
+
+
+def _guarded_file(path: str, cwd: str) -> bool:
+    """True iff `path` is the backlog file or the project config of a repository in which a
+    stage of the loop is running.
+
+    Validates:  path -> at most MAX_PATH_CHARS; a relative path needs a non-empty cwd
+    Fails with: never fails; OSError, ValueError or RecursionError while reading -> False
+    Invariants: read-only; no git; at most two files read, MAX_READ_CHARS each; ps runs only when
+                the path is already known to be guarded
+    """
+    if len(path) > MAX_PATH_CHARS or "\x00" in path or not (cwd or os.path.isabs(path)):
+        return False
+    try:
+        path = os.path.normpath(os.path.join(cwd, path))
+        root = os.path.dirname(path)
+        while not os.path.isfile(os.path.join(root, STATE_FILE)):
+            parent = os.path.dirname(root)
+            if parent == root or os.path.lexists(os.path.join(root, ".git")):
+                return False             # no loop state up to the root of this working tree
+            root = parent
+        text = _read_text(os.path.join(root, STATE_FILE), MAX_READ_CHARS + 1)
+        if text is None or len(text) > MAX_READ_CHARS:
+            return False
+        state = json.loads(text)
+        if not isinstance(state, dict) or not state.get("inflight"):
+            return False
+        relative = os.path.relpath(path, root)
+        if relative.split(os.sep)[0] == os.path.dirname(STATE_FILE):
+            return False                                 # the loop's own files
+        if relative != CONFIG_FILE:
+            items, body = state.get("items"), _read_text(path, MAX_READ_CHARS)
+            if not (isinstance(items, dict) and body is not None
+                    and any(found.group(1) in items for found in BACKLOG_ITEM_RE.finditer(body))):
+                return False
+        return _stage_running(state)
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
+def _blocking_rule(payload: dict) -> Optional[str]:
+    """Return the rule name to block this payload for, else None (allow). Write and Edit can only
+    be blocked by guarded-files (rule 4). For a Bash command order matters: home-path and pycache
+    for a commit, then git-history (rule 1). A home path after its `commit` word blocks without
+    touching git; the staged scans run only when the payload carries a non-empty `cwd` (J-5),
+    home-path first and then pycache. The two staged reads are independent (O-03 J-2): a home-path
+    match wins and the pycache read is skipped; a home-path read failure (no match) never
+    suppresses the pycache read.
+
+    Validates:  Write/Edit -> file_path is a string, cwd is a string or ignored; Bash -> envelope
+                validated by main, optional command/cwd fields inspected with type guards
+    Fails with: never fails; a rule name or None
+    Invariants: rules 1-3 never apply to Write or Edit; rule 4 never applies to Bash; at most two
+                staged reads per recognized commit, ordered home-path first and skipped after a
                 home-path hit
     """
     ti = payload.get("tool_input")
-    if payload.get("tool_name") != "Bash" or not isinstance(ti, dict):
-        return None
-    command = ti.get("command")
-    if not isinstance(command, str):
+    tool = payload.get("tool_name")
+    if tool not in REQUIRED_TOOLS or not isinstance(ti, dict):
         return None
     cwd = payload.get("cwd")
     cwd = cwd if isinstance(cwd, str) else ""
+    if tool != "Bash":
+        path = ti.get("file_path")
+        return "guarded-files" if isinstance(path, str) and _guarded_file(path, cwd) else None
+    command = ti.get("command")
+    if not isinstance(command, str):
+        return None
     commit = GIT_COMMIT_RE.search(command)
     if commit:
         # The text before it (`cd <repo> &&`, `git -C <repo>`) never enters the commit.
@@ -615,14 +732,14 @@ def _blocking_rule(payload: dict) -> Optional[str]:
 
 
 def main() -> int:
-    """Keep the hook/CLI boundary; report home-path or pycache, never offending data.
+    """Keep the hook/CLI boundary; report the rule name, never offending data.
 
     Validates:  stdin -> delivered JSON-object/tool_name/tool_input rules; command -> str
                 before matching; cwd -> non-empty str before staged reads; --status -> sole
                 recognized argument; other tool fields retain O-02 validation/ignore behavior
     Fails with: malformed envelope -> exit 2 and delivered malformed-input reason; invalid
-                argv -> exit 2 usage; rule hit -> exit 2 and exactly one home-path/pycache
-                reason line; no hit -> exit 0 with empty stdout/stderr
+                argv -> exit 2 usage; rule hit -> exit 2 and exactly one reason line that names
+                the rule; no hit -> exit 0 with empty stdout/stderr
     Invariants: no mutation of payload/index/tree; no guarded command execution; home-path
                 precedence; status prints the exact declared banner; no sensitive path output
     """

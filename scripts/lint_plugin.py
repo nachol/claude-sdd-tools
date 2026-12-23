@@ -58,7 +58,10 @@ Checks, with the standard library only:
       the disable path; the self-test Harness passes the semantic gate (SC-1) from a temporary
       directory, the wired-invocation gate (evidence/wired_hook_homepath.py) must print
       'wired: ok' from a temp scratch (D-6), and the rule-3 edge gate
-      (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'.
+      (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'. Rule 4: its four
+      fixtures (two block, two allow) exist; the loop skill says 'files' on the line that names
+      the guard; README '### Hook' names every rule; the files edge gate
+      (evidence/files_hook_contract.py) must print 'files: ok'.
   19. Affected-cases contract: every evals/*/covers.txt has valid entries that exist and covers
       each plugin file its case names; commands.affected_cases is documented in the skill, the
       template and README; the gate reference carries the selection helper's fixed strings and the
@@ -4347,6 +4350,11 @@ HISTORY_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                                   "history_hook_contract.py")
 PYCACHE_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                                   "pycache_hook_contract.py")
+HOOK_RULE4_IDS = {"B-files-backlog", "B-files-config", "A-files-other", "A-files-no-stage"}
+HOOK_SKILL_RULE4 = "files"               # on the skill line that names scripts/loop_guard.py
+HOOK_RULE_NAMES = ("home-path", "pycache", "git-history", "guarded-files")   # each as `name` in README ### Hook
+FILES_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
+                                "files_hook_contract.py")
 
 
 def _hook_matches(tools: Set[str], matcher: str) -> bool:
@@ -4366,7 +4374,7 @@ def _hook_matches(tools: Set[str], matcher: str) -> bool:
 
 
 def check_hook_contract(root: Path) -> None:
-    """Check 18 — hook contract (O-01 + O-02 + O-03): the PreToolUse hook covers Bash/Write/Edit
+    """Check 18 — hook contract (O-01 to O-05): the PreToolUse hook covers Bash/Write/Edit
     with an exact-name alternation, its handler command resolves to scripts/loop_guard.py,
     both scripts, the rule-1 fixtures and edge gate (evidence/history_hook_contract.py), the
     rule-2 fixtures (two block, four allow) and the rule-3 fixtures (one block, two allow)
@@ -4376,10 +4384,13 @@ def check_hook_contract(root: Path) -> None:
     passes the semantic gate (SC-1) from a temporary directory, the wired-invocation gate
     (evidence/wired_hook_homepath.py, D-6) must print 'wired: ok' from a temp scratch, and the
     rule-3 edge gate (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'.
+    Rule 4: its fixtures (two block, two allow) exist, the skill line that names the guard says
+    'files', the README section names every rule, and the edge gate
+    (evidence/files_hook_contract.py) must print 'files: ok'.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; each violation -> one report(...) line prefixed HOOK_PREFIX
-    Invariants: read-only; runs the Harness and the wired / pycache-edge runners via
+    Invariants: read-only; runs the Harness and the edge runners via
                 _run_helper from a TemporaryDirectory (cwd is the temp dir, argv the real
                 root); appends to `problems` only
     """
@@ -4479,6 +4490,9 @@ def check_hook_contract(root: Path) -> None:
         if not any(HOOK_GUARD in line and HOOK_SKILL_RULE3 in line
                    for line in forbidden.split("\n")):
             report(skill, 1, HOOK_PREFIX + "loop skill does not name the pycache rule", root)
+        if not any(HOOK_GUARD in line and HOOK_SKILL_RULE4 in line
+                   for line in forbidden.split("\n")):
+            report(skill, 1, HOOK_PREFIX + "loop skill does not name the files rule", root)
 
         readme_section = ""
         readme = root / HOOK_README
@@ -4493,6 +4507,9 @@ def check_hook_contract(root: Path) -> None:
                     inside = True
         if not readme_section or HOOK_DISABLE not in readme_section:
             report(readme, 1, HOOK_PREFIX + "README hook section missing / disable path missing", root)
+        for name in HOOK_RULE_NAMES:
+            if f"`{name}`" not in readme_section:
+                report(readme, 1, HOOK_PREFIX + f"README hook section does not name {name}", root)
 
         # The SC-1 semantic gate: run the Harness in a temp dir, require exit 0,
         # failed: 0, and one '<id>: ok' line per fixture.
@@ -4513,6 +4530,7 @@ def check_hook_contract(root: Path) -> None:
                    and HOOK_RULE2_IDS.issubset(expected_ids)
                    and HOOK_RULE3_IDS.issubset(expected_ids)
                    and HOOK_RULE1_IDS.issubset(expected_ids)
+                   and HOOK_RULE4_IDS.issubset(expected_ids)
                    and len(ok_ids) == len(expected_ids) and set(expected_ids).issubset(ok_ids)
                    and "N-malformed: ok" in combined.splitlines())
         if not gate_ok:
@@ -4567,6 +4585,21 @@ def check_hook_contract(root: Path) -> None:
                 fail_lines_h = [l for l in combined_h.splitlines() if "FAILED" in l]
                 first_h = fail_lines_h[0] if fail_lines_h else _first_line(combined_h)
                 report(history_runner, 1, HOOK_PREFIX + f"history edge gate: {first_h}", root)
+
+        # The rule-4 edge gate (O-05): run evidence/files_hook_contract.py on a throwaway
+        # loop repository outside root and require exit 0 + 'files: ok'.
+        files_runner = root / FILES_RUNNER_REL
+        if not files_runner.is_file():
+            report(files_runner, 1, HOOK_PREFIX + f"missing {FILES_RUNNER_REL}", root)
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                code_f, out_f, err_f = _run_helper(
+                    files_runner, [str(root), str(tmp)], "", Path(tmp))
+            combined_f = out_f + "\n" + err_f
+            if code_f != 0 or "files: ok" not in combined_f:
+                fail_lines_f = [l for l in combined_f.splitlines() if "FAILED" in l]
+                first_f = fail_lines_f[0] if fail_lines_f else _first_line(combined_f)
+                report(files_runner, 1, HOOK_PREFIX + f"files edge gate: {first_f}", root)
     except (OSError, ValueError, UnicodeError, RuntimeError, RecursionError) as error:
         report(root / HOOK_JSON_PATH, 1,
                HOOK_PREFIX + f"cannot check hook contract ({type(error).__name__})", root)
