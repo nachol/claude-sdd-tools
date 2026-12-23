@@ -60,9 +60,12 @@ PYCACHE_PATH = b"scripts/__pycache__"
 # Rule 1: the shell reader, one linear pass over the command.
 LEXEME_RE = re.compile(
     r"""(?P<blank>(?:[ \t\r]|\\\n)+)|(?P<plain>[^ \t\r\n\\'"#$;&|()<>]+)|(?P<single>'[^']*')"""
-    r"""|(?P<double>"(?:\\.|[^"\\])*")|(?P<arithmetic>\$\(\(.*?\)\))|(?P<escape>\\.)"""
+    r"""|(?P<double>")|(?P<escape>\\.)"""
     r"""|(?P<redirect><<<|<<-?|&>>?|>>|>&|>\||<&|<>|<|>)|(?P<operator>[;&|()\n])|(?P<other>.)""",
     re.DOTALL)
+# Inside double quotes: what can matter. A $( ) opens a new context with its own quotes and heredocs.
+QUOTED_RE = re.compile(r"""\\.|\$\(|["'()\n]|<<<|<<-?[ \t]*\\?["']?(?P<mark>[A-Za-z_][\w-]*)["']?""",
+                       re.DOTALL)
 UNESCAPE_RE = re.compile(r"""\\([\\"$`])""")
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
 PREFIXES = {"env", "command", "sudo", "nice", "nohup", "time", "timeout", "rtk", "if", "then",
@@ -151,9 +154,9 @@ def _staged_has_home_path(cwd: str) -> bool:
     out = _read_staged(cwd, GIT_DIFF_ARGS)
     if out is None:
         return False
-    added = (line for line in out.decode("utf-8", errors="replace").split("\n")
-             if line.startswith("+"))
-    return any(_home_path_in(line) for line in added)
+    added = "\n".join(line for line in out.decode("utf-8", errors="replace").split("\n")
+                      if line.startswith("+"))
+    return _home_path_in(added)
 
 
 def _staged_has_pycache(cwd: str) -> bool:
@@ -178,6 +181,57 @@ def _staged_has_pycache(cwd: str) -> bool:
     return False
 
 
+def _after_heredocs(command: str, position: int, delimiters: List[str]) -> int:
+    """The position after the heredoc bodies that start at `position`; empties `delimiters`."""
+    while delimiters and position < len(command):
+        newline = command.find("\n", position)
+        line = command[position:] if newline < 0 else command[position:newline]
+        position = len(command) if newline < 0 else newline + 1
+        if line.strip() == delimiters[0]:
+            delimiters.pop(0)
+    delimiters.clear()
+    return position
+
+
+def _quoted_end(command: str, position: int) -> int:
+    """The position after the quote that closes the string opened before `position`, or -1.
+
+    Validates:  any string
+    Fails with: never fails
+    Invariants: pure and linear; quotes and heredocs inside $( ) do not close the string
+    """
+    stack = ['"']
+    delimiters: List[str] = []
+    while True:
+        match = QUOTED_RE.search(command, position)
+        if match is None:
+            return -1
+        text, position = match.group(), match.end()
+        if text == '"':
+            if stack[-1] == '"':
+                stack.pop()
+                if not stack:
+                    return position
+            else:
+                stack.append('"')
+        elif text == "$(":
+            stack.append("(")
+        elif stack[-1] == '"':
+            continue                                     # plain text of the string
+        elif text == "(":
+            stack.append("(")
+        elif text == ")":
+            stack.pop()
+        elif text == "'":
+            position = command.find("'", position) + 1
+            if not position:
+                return -1
+        elif match.group("mark"):
+            delimiters.append(match.group("mark"))
+        elif text == "\n" and delimiters:
+            position = _after_heredocs(command, position, delimiters)
+
+
 def _segments(command: str) -> List[Union[str, List[str]]]:
     """The simple commands of a shell text, each as its words, in order, with "(" and ")"
     where a subshell opens and closes.
@@ -192,6 +246,7 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
     target = heredoc = False                  # the next word: a redirection target, a delimiter
     delimiters: List[str] = []
     position = 0
+    arithmetic = True                                    # a "))" may still be ahead
 
     def end_word() -> None:
         nonlocal word, target, heredoc
@@ -205,6 +260,13 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
         target = heredoc = False
 
     while position < len(command):
+        if arithmetic and command.startswith("$((", position):
+            closing = command.find("))", position + 3)
+            arithmetic = closing >= 0
+            if arithmetic:
+                word = (word or "") + command[position:closing + 2]
+                position = closing + 2
+                continue
         match = LEXEME_RE.match(command, position)
         assert match is not None                             # "other" takes any character
         kind, text = match.lastgroup, match.group()
@@ -214,8 +276,14 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
         elif kind == "other" and text == "#" and word is None:
             newline = command.find("\n", position)
             position = len(command) if newline < 0 else newline
-        elif kind == "other" and text in "'\"":
+        elif kind == "other" and text == "'":
             break
+        elif kind == "double":
+            closing = _quoted_end(command, position)
+            if closing < 0:
+                break
+            word = (word or "") + UNESCAPE_RE.sub(r"\1", command[position:closing - 1])
+            position = closing
         elif kind == "redirect":
             if word is not None and word.isdigit():
                 word = None
@@ -230,17 +298,11 @@ def _segments(command: str) -> List[Union[str, List[str]]]:
             target = heredoc = False
             if text in "()":
                 found.append(text)
-            while text == "\n" and delimiters:              # skip the heredoc bodies
-                newline = command.find("\n", position)
-                line = command[position:] if newline < 0 else command[position:newline]
-                position = len(command) if newline < 0 else newline + 1
-                if line.strip() == delimiters[0] or position >= len(command):
-                    delimiters.pop(0)
+            if text == "\n" and delimiters:
+                position = _after_heredocs(command, position, delimiters)
         else:
             if kind == "single":
                 text = text[1:-1]
-            elif kind == "double":
-                text = UNESCAPE_RE.sub(r"\1", text[1:-1])
             elif kind == "escape":
                 text = text[1:]
             word = (word or "") + text
@@ -278,11 +340,16 @@ def _commit_of(cwd: str, rev: str) -> Optional[str]:
 
 
 def _folder(cwd: str, path: str) -> str:
-    """`path` seen from `cwd` when it is a folder, else `cwd`: a variable or a command
-    substitution cannot be followed."""
+    """`path` seen from `cwd`. A variable or a command substitution cannot be followed, so
+    `cwd` stays; a folder that does not exist is unknown (""), and nothing is read there."""
+    if "$" in path or "`" in path:
+        return cwd
     try:
-        joined = os.path.join(cwd, os.path.expanduser(path))
-        return joined if os.path.isdir(joined) else cwd
+        path = os.path.expanduser(path)
+        if not cwd and not os.path.isabs(path):
+            return ""
+        joined = os.path.join(cwd, path)
+        return joined if os.path.isdir(joined) else ""
     except ValueError:
         return cwd
 
@@ -323,6 +390,9 @@ def _head(state: _State) -> Optional[str]:
 
 def _switched(subcommand: str, args: List[str], state: _State) -> _State:
     """The state after `git checkout` or `git switch`."""
+    for arg in args:
+        if arg.startswith(("--create=", "--orphan=")):
+            return state._replace(branch=arg.partition("=")[2], commits=0)
     for index, arg in enumerate(args[:-1]):
         if arg in ("-b", "-B", "-c", "-C", "--create", "--orphan"):
             return state._replace(branch=args[index + 1], commits=0)
@@ -371,7 +441,7 @@ def _push_blocked(args: List[str], state: _State) -> bool:
     if not refspecs:
         return not tags_only and head in defaults
     targets = (spec.rpartition(":")[2] for spec in refspecs)
-    return any((head if target in ("HEAD", "@") else re.sub("^refs/heads/", "", target))
+    return any((head if target in ("HEAD", "@") else re.sub("^(?:refs/)?heads/", "", target))
                in defaults for target in targets)
 
 
@@ -399,7 +469,8 @@ def _new_base(subcommand: str, args: List[str]) -> Optional[Tuple[str, str, bool
         else:
             positional.append(arg)
     if subcommand == "commit":
-        return ("HEAD^", "HEAD", False) if "--amend" in flags else None
+        amend = "--amend" in flags and "--dry-run" not in flags
+        return ("HEAD^", "HEAD", False) if amend else None
     if subcommand == "reset":
         if "--" in args or len(positional) > 1:
             return None                                  # paths are reset, not the branch
@@ -410,7 +481,8 @@ def _new_base(subcommand: str, args: List[str]) -> Optional[Tuple[str, str, bool
         return "", (positional[0] if positional else "HEAD"), False
     upstream = positional[0] if positional else "@{upstream}"
     branch = positional[1] if len(positional) > 1 else "HEAD"
-    return onto or upstream, branch, not onto and not flags
+    quiet = {"-q", "--quiet", "-v", "--verbose"}
+    return onto or upstream, branch, not onto and quiet.issuperset(flags)
 
 
 def _rewrite_blocked(subcommand: str, args: List[str], state: _State) -> bool:

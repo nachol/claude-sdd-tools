@@ -74,6 +74,9 @@ def build(scratch: Path) -> dict:
     git(moved, "switch", "-q", "main")
     commit(moved, "m2")
     git(moved, "switch", "-q", "unit")
+    workdir = new("workdir")                         # "/root" at the end of a line, not of the diff
+    (workdir / "Dockerfile").write_text("WORKDIR /" + "root\nUSER x\n", encoding="utf-8")
+    git(workdir, "add", "Dockerfile")
     (repos["ahead"] / "sub").mkdir()
     return repos
 
@@ -179,8 +182,21 @@ def rows(repos: dict):
         ("cd-nul", "ahead", "cd ~\x00x && git push -f", h),
         ("push-at", "onmain", "git push origin @", h),
         ("large-command", "ahead", "echo '" + "git push " * 120000 + "'", p),
+        ("subst-commit-message", "tip", "git commit -m \"$(cat <<'EOF'\nExplain \"git commit --amend --no-edit\" in the docs\nEOF\n)\"", p),
+        ("subst-pr-body", "ahead", "gh pr create --body \"$(cat <<'EOF'\nStops \"cd x && git push --force origin unit\" calls.\nEOF\n)\"", p),
+        ("subst-nested-quotes", "ahead", "echo \"$(printf \"%s\" \"git push -f\")\"", p),
+        ("subst-then-push", "ahead", "git commit -m \"$(cat <<'EOF'\nit's \"done\"\nEOF\n)\" && git push -f", h),
+        ("large-arithmetic", "ahead", "git push origin unit " + "$((" * 200000, p),
+        ("cd-missing-folder", "onmain", "git worktree add ../w -b q && cd ../w && git push -u origin HEAD", p),
+        ("dash-c-missing", "ahead", "git -C /nonexist push -f", p),
+        ("cd-variable", "ahead", "cd $REPO && git push -f", h),
+        ("rebase-quiet-noop", "ahead", "git rebase -q main", p),
+        ("amend-dry-run", "tip", "git commit --amend --dry-run", p),
+        ("switch-create-equals", "onmain", "git switch --create=zz && git push -u origin HEAD", p),
+        ("default-heads", "ahead", "git push origin heads/main", h),
         ("home-removed", "removes", "git commit -m 'drop the path'", p),
         ("home-added", "adds", "git commit -m 'deliver'", "home-path"),
+        ("home-word-at-line-end", "workdir", "git commit -m 'image'", p),
     ]
     return [(i, str(repos["ahead"] / "sub") if r == "ahead/sub"
              else str(repos["ahead"].parent) if r == ".." else str(repos[r]), c, e)

@@ -93,7 +93,20 @@ cd-unknown: ok
 cd-nul: ok
 push-at: ok
 large-command: ok
+subst-commit-message: ok
+subst-pr-body: ok
+subst-nested-quotes: ok
+subst-then-push: ok
+large-arithmetic: ok
+cd-missing-folder: ok
+dash-c-missing: ok
+cd-variable: ok
+rebase-quiet-noop: ok
+amend-dry-run: ok
+switch-create-equals: ok
+default-heads: ok
 home-removed: ok
 home-added: ok
-rows: 97; failed: 0
+home-word-at-line-end: ok
+rows: 110; failed: 0
 history: ok
