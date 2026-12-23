@@ -932,7 +932,7 @@ The loop's core skill (`skills/agentic-backlog/SKILL.md`) keeps the heading of e
 - Optional: `python3` ≥ 3.8 for the gate summary (`scripts/agentic_gate_summary.py`). Without it the gate still saves each command's full log and gives the log path only; the verdict does not change.
 - **One machine per repository.** Any number of sessions on that machine are safe (only one owns a unit at a time), but the loop's in-flight state is local, so two machines must not consume the same backlog.
 - On GitHub, a remote and an **authenticated `gh`** to push, open PRs and merge (for gitlab.com see the next item). Without them, commits still happen on local branches and units stop at `in-review`. With the GitHub source, an unauthenticated `gh` ends the tick with `ERROR`.
-- **GitLab (gitlab.com): partial and unreleased.** With the file source, a tick can open a merge request whose description carries the PR state block. It needs `python3` ≥ 3.8 and `glab` with a working login, and never runs `gh`; see [`references/backlog-gitlab.md`](references/backlog-gitlab.md). It also sees a human merge and advances the item, and rebuilds lost state from its merge requests. It reads the pipeline of the merge request's head commit: a project failure starts a fix pass with the failed job's log (except on merged-results pipelines, which stay pending), and an infrastructure failure is retried or, when the retry is refused, blocks the item. A conflict with the default branch is serviced too. With `--auto-merge`, it merges a merge request whose head commit is green, gated against the current default branch and mergeable for GitLab (the project's settings choose the merge method and squash), and never sets one to merge by itself. A unit that fails twice leaves its merge request as a draft, and a later tick resumes it when the merge request has the label `agent:unblocked` or an `/unblock <guidance>` comment, newer than the block, from a member with Developer access or higher. Without `--auto-merge` a green merge request, and in any tick a closed one, leaves its item `in-review`. The `github:<label>` source stops the tick on gitlab.com. Self-managed GitLab hosts are not supported: the tick stops at start when `gh` says the host is not a known GitHub host (not checked with `remote.mode: rest`).
+- **GitLab (gitlab.com): partial and unreleased.** With the file source, a tick can open a merge request whose description carries the PR state block. It needs `python3` ≥ 3.8 and `glab` with a working login, and never runs `gh`; see [`references/backlog-gitlab.md`](references/backlog-gitlab.md). It also sees a human merge and advances the item, and rebuilds lost state from its merge requests. It reads the pipeline of the merge request's head commit: a project failure starts a fix pass with the failed job's log (except on merged-results pipelines, which stay pending), and an infrastructure failure is retried or, when the retry is refused, blocks the item. A conflict with the default branch is serviced too. With `--auto-merge`, it merges a merge request whose head commit is green, gated against the current default branch and mergeable for GitLab (the project's settings choose the merge method and squash), and never sets one to merge by itself. A unit that fails twice leaves its merge request as a draft, and a later tick resumes it when the merge request has the label `agent:unblocked` or an `/unblock <guidance>` comment, newer than the block, from a member with Developer access or higher. Without `--auto-merge` a green merge request, and in any tick a closed one, leaves its item `in-review`. The `github:<label>` source stops the tick on gitlab.com. Self-managed GitLab hosts are not supported: the tick stops at start when `gh` says the host is not a known GitHub host (not checked with `remote.mode: rest`). [workflow-status](#workflow-status-1) reports the loop's merge requests and their pipelines, and [backlog-archive](#backlog-archive) names a merge request in its hand-over.
 - **CI on pull requests** — it is the final gate and the condition for `--auto-merge`.
 - **The Agent tool in the loop's own session.** The loop invokes the delivery skills with the Skill tool in its own thread (never inside a subagent) and always launches `quality-gate-agent` itself. Without the Agent tool the tick ends `STOPPED` with stop reason `agent tool unavailable — the loop cannot launch quality-gate-agent`.
 - The [advisor](#requirements) configured, for low-confidence triage and before blocking a unit.
@@ -1288,6 +1288,8 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 **What it does:** Builds a read-only status dashboard of the project in the current directory, across every workflow of this plugin: backlog loop items (file or GitHub source), ODD outcome maps and their cards, SDD specs and plans, `agent/*` branches, and their PRs and CI.
 
+**On gitlab.com:** when the host of `origin` is `gitlab.com`, merge requests and pipelines are read through the forge helper (`python3` ≥ 3.8 and `glab` with a working login), and `gh` is never run; see [`references/workflow-status-gitlab.md`](references/workflow-status-gitlab.md). The list covers only merge requests opened by the current login, plus those an item's state names. The review decision is always "not checked". A merge request or pipeline that cannot be read is reported as "not checked" and the result is `PARTIAL`. The `github:<label>` source is not checked there.
+
 **When to use it:** Whenever you need to know where things stand — while `agentic-backlog` runs, before unblocking items, at the start of the day, or from an orchestrator that decides what to run next. It can be invoked by you or by agents.
 
 **Invocation:**
@@ -1312,9 +1314,9 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 **Responsibilities:**
 
-- Strictly read-only: never changes state, artifacts, branches, labels, issues or PRs, never fixes an inconsistency, never runs delivery skills. Uses only read-only `git`/`gh` commands and never fetches.
+- Strictly read-only: never changes state, artifacts, branches, labels, issues or PRs, never fixes an inconsistency, never runs delivery skills. Uses only read-only `git`/`gh` commands (on gitlab.com, read operations of the forge helper in place of `gh`) and never fetches.
 - Every claim cites its source; values it cannot read directly are labeled. Outside the loop, SDD implementation progress is not persisted on disk, so it is reported as *loop*, *git* (a PR or branch references the spec) or *inferred* (share of the plan's files present) — never as "done" by inference.
-- Without an authenticated `gh`, PR and CI fields are marked "not checked" and the result is `PARTIAL`.
+- On GitHub, without an authenticated `gh`, PR and CI fields are marked "not checked" and the result is `PARTIAL`.
 - Ends with a `## Workflow Status Result` block for orchestrators; its last field, `Plugin version`, is the version of the skill text that ran.
 
 ---
@@ -1377,6 +1379,7 @@ claude-sdd-tools/
 │   ├── defensive-programming.md  # Shared defensive programming baseline
 │   ├── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent and docs-agent
 │   ├── event-log.md           # Event-log schema (agentic-backlog writes, workflow-status reads)
+│   ├── workflow-status-gitlab.md # GitLab reads of workflow-status
 │   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
 ├── templates/
 │   ├── backlog.md             # Example backlog file

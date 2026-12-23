@@ -62,7 +62,7 @@ Steps 1–6 make the proposal. Stop at the first of them that prints a message f
     - `run | git add -- <backlog path> <archive path>`
     - `run | git commit -m "chore(backlog): archive <ids>"`
     - `run | git push -u origin <branch>`
-    - `open | a pull request from <branch> into <default> (gh pr create, the REST API or the web UI)`
+    - `open | a pull request from <branch> into <default> (gh pr create, the REST API or the web UI; on GitLab, a merge request in the web UI)`
     - `run | git switch <default>`
 
     Then the last line: after a dry run, `backlog-archive: dry run (Write/Edit unavailable); nothing was written.`; otherwise `backlog-archive: moved <n> item(s) to <archive path>; .agentic-backlog/state.json unchanged; nothing was committed.`
