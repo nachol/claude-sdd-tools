@@ -10,7 +10,8 @@ Exit 0 iff every case passes; 2 on wrong usage.
 Each case runs the helper as a subprocess (never imports it) inside a throwaway git
 repository. PATH holds only a temporary directory with a `git` link and fake `glab`
 and `gh` executables, so the real tools cannot be reached; both fakes log argv and
-stdin. Card: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md (AC-1 to AC-6).
+stdin. Cards: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md (AC-1 to AC-6) and
+O-02-gitlab-merge-detection-and-reconstruction.md (AC-1 to AC-5, `state-*` and `loop-*`).
 """
 from __future__ import annotations
 
@@ -645,6 +646,16 @@ def _branch_loop_only(tmp: Path, helper: Path) -> None:
     equal(sandbox.calls("gh"), [], "gh calls")
 
 
+def _without(*keys: str) -> Dict[str, Any]:
+    mr = gitlab_mr(5)
+    for key in keys:
+        del mr[key]
+    return mr
+
+
+MR_FIELDS = ("iid", "state", "draft", "web_url", "source_branch", "sha", "source_project_id",
+             "target_project_id", "author", "merged_at")
+
 def invalid_branch_case(name: str, second: Dict[str, Any], kind: str = "rejected") -> None:
     """Page 1 is full and holds a loop MR; the bad answer is page 2, so a partial list shows."""
     def run(tmp: Path, helper: Path) -> None:
@@ -657,17 +668,9 @@ def invalid_branch_case(name: str, second: Dict[str, Any], kind: str = "rejected
     case(name)(run)
 
 
-def _without(*keys: str) -> Dict[str, Any]:
-    mr = gitlab_mr(5)
-    for key in keys:
-        del mr[key]
-    return mr
-
-
 invalid_branch_case("branch-invalid-not-json", {"raw": "<html>" + TOKEN + "</html>"})
 invalid_branch_case("branch-invalid-not-a-list", {"body": {"message": "unexpected"}})
-for _field in ("iid", "state", "draft", "web_url", "source_branch", "sha", "source_project_id",
-               "target_project_id", "author", "merged_at"):
+for _field in MR_FIELDS:
     invalid_branch_case("branch-invalid-missing-" + _field.replace("_", "-"), {"body": [_without(_field)]})
 invalid_branch_case("branch-invalid-unknown-state", {"body": [gitlab_mr(5, state="reopened")]})
 invalid_branch_case("branch-invalid-field-type", {"body": [dict(gitlab_mr(5), iid="5")]})
@@ -694,6 +697,172 @@ def _branch_too_many_pages(tmp: Path, helper: Path) -> None:
     pages = [fork_page(2000 - 100 * n, 100) for n in range(11)]
     sandbox = Sandbox(tmp, helper, routes=[user_route(), listed(*pages)])
     failure(for_branch(sandbox), "forge: pr-for-branch: rejected")
+
+
+# --- O-02: pr-state ----------------------------------------------------------
+
+def read_only(sandbox: Sandbox) -> None:
+    """The checks that every O-02 case makes."""
+    equal(sandbox.writes(), [], "writes")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+def read_paths(sandbox: Sandbox) -> List[Tuple[str, str]]:
+    return [(c["method"] or "GET", c["path"].lstrip("/")) for c in sandbox.glab_calls()]
+
+
+def pr_state(sandbox: Sandbox, timeout: int = 10) -> Result:
+    return sandbox.run("pr-state", "--number", "7", timeout=timeout)
+
+
+def state_case(name: str, state: str, expected: str, draft: bool = False) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        mr = gitlab_mr(7, state=state, draft=draft)
+        sandbox = Sandbox(tmp, helper, routes=[route("GET", MR_ONE, {"body": mr})])
+        result = pr_state(sandbox)
+        equal(success(result), normalized(7, expected, draft), "result")
+        # The merge watch of the reference greps the raw output for this text.
+        equal('"state": "OPEN"' in result.out, expected == "OPEN", "raw output says open")
+        equal(read_paths(sandbox), [("GET", MR_ONE)], "glab calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+state_case("state-open", "opened", "OPEN")
+state_case("state-draft", "opened", "OPEN", draft=True)
+state_case("state-locked", "locked", "OPEN")
+state_case("state-merged", "merged", "MERGED")
+state_case("state-closed", "closed", "CLOSED")
+
+
+def failed_state_case(name: str, reply: Dict[str, Any], kind: str = "rejected", timeout: int = 10) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, routes=[route("GET", MR_ONE, reply)])
+        result = pr_state(sandbox, timeout=timeout)
+        failure(result, "forge: pr-state: " + kind)
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        paths = read_paths(sandbox)
+        check(1 <= len(paths) <= (2 if kind == "transient" else 1) and set(paths) == {("GET", MR_ONE)},
+              "glab calls: " + short(paths))
+        read_only(sandbox)
+    case(name)(run)
+
+
+failed_state_case("state-401", _error(401), "auth")
+failed_state_case("state-404", _error(404), "not-found")
+failed_state_case("state-500", _error(500), "transient")
+failed_state_case("state-hang", {"hang": True}, "transient", timeout=1)
+for _field in MR_FIELDS:
+    failed_state_case("state-invalid-missing-" + _field.replace("_", "-"), {"body": _without(_field)})
+failed_state_case("state-invalid-unknown-state", {"body": gitlab_mr(7, state="reopened")})
+
+
+def usage_state_case(name: str, *args: str) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, routes=[route("GET", MR_ONE, {"body": gitlab_mr(7)})])
+        usage(sandbox.run("pr-state", *args), "pr-state")
+        equal(sandbox.calls("glab"), [], "glab calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+usage_state_case("state-invalid-number-missing")
+usage_state_case("state-invalid-number-zero", "--number", "0")
+usage_state_case("state-invalid-number-text", "--number", "seven")
+
+
+# --- O-02: loop-prs ----------------------------------------------------------
+
+PLUS_LOGIN = "example-loop+user"      # an unquoted "+" would reach the server as a blank
+
+
+def loop_prs(sandbox: Sandbox) -> Result:
+    return sandbox.run("loop-prs")
+
+
+def list_queries(sandbox: Sandbox, login: str) -> List[Optional[str]]:
+    """Check every list call and return the pages requested."""
+    paths = [path for _, path in read_paths(sandbox) if path != "user"]
+    pages = []
+    for path in paths:
+        split = urllib.parse.urlsplit(path)
+        equal(split.path, MR_LIST, "list path")
+        query = dict(urllib.parse.parse_qsl(split.query))
+        equal((query.get("state"), query.get("author_username"), query.get("per_page")),
+              ("all", login, "100"), "list query")
+        check("author_username=" + urllib.parse.quote(login, safe="") in split.query,
+              "login is not quoted in the query: " + short(split.query))
+        pages.append(query.get("page"))
+    return pages
+
+
+@case("loop-two-pages")
+def _loop_two_pages(tmp: Path, helper: Path) -> None:
+    states = (("opened", "OPEN"), ("locked", "OPEN"), ("merged", "MERGED"), ("closed", "CLOSED"))
+
+    def branch(iid: int) -> str:
+        return "agent/P{}-item".format(iid)
+
+    def raw(iid: int) -> Dict[str, Any]:
+        return dict(gitlab_mr(iid, state=states[iid % 4][0], author=PLUS_LOGIN), source_branch=branch(iid))
+
+    # Ascending in the answers, so the order of the output is the helper's own.
+    sandbox = Sandbox(tmp, helper, routes=[
+        user_route({"body": {"username": PLUS_LOGIN, "id": 5}}),
+        listed([raw(n) for n in range(1, 101)], [raw(n) for n in range(101, 104)])])
+    value = success(loop_prs(sandbox))
+    check(isinstance(value, list), "result is not a list: " + short(value))
+    equal([mr.get("number") for mr in value], list(range(103, 0, -1)), "numbers")
+    for mr in value:
+        iid = mr["number"]
+        equal(mr, dict(normalized(iid, states[iid % 4][1]), headRefName=branch(iid),
+                       author={"login": PLUS_LOGIN}), "MR {}".format(iid))
+    equal(list_queries(sandbox, PLUS_LOGIN), ["1", "2"], "pages requested")
+    read_only(sandbox)
+
+
+@case("loop-empty")
+def _loop_empty(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed([])])
+    equal(success(loop_prs(sandbox)), [], "result")
+    equal(list_queries(sandbox, ME), ["1"], "pages requested")
+    read_only(sandbox)
+
+
+@case("loop-only")
+def _loop_only(tmp: Path, helper: Path) -> None:
+    page = [gitlab_mr(9, source=2),
+            dict(gitlab_mr(8), source_project_id=None),
+            gitlab_mr(7, author="example-other-user"),
+            dict(gitlab_mr(6), source_branch="feature/agent/x"),
+            gitlab_mr(3)]          # the one loop MR
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed(page)])
+    equal(success(loop_prs(sandbox)), [normalized(3)], "loop MRs")
+    read_only(sandbox)
+
+
+def failed_loop_case(name: str, pages: List[Dict[str, Any]], kind: str = "rejected") -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        listing = {"method": "GET", "path": MR_LIST, "pages": pages}
+        sandbox = Sandbox(tmp, helper, routes=[user_route(), listing])
+        failure(loop_prs(sandbox), "forge: loop-prs: " + kind)
+        read_only(sandbox)
+    case(name)(run)
+
+
+# Page 1 is full and holds a loop MR, so a partial list would show.
+_FIRST = {"body": [gitlab_mr(500)] + [gitlab_mr(499 - n, source=2) for n in range(99)]}
+
+failed_loop_case("loop-invalid-page-2-500", [_FIRST, _error(500)], "transient")
+failed_loop_case("loop-invalid-not-json", [_FIRST, {"raw": "<html>" + TOKEN + "</html>"}])
+failed_loop_case("loop-invalid-not-a-list", [_FIRST, {"body": {"message": "unexpected"}}])
+for _field in MR_FIELDS:
+    failed_loop_case("loop-invalid-missing-" + _field.replace("_", "-"), [_FIRST, {"body": [_without(_field)]}])
+failed_loop_case("loop-invalid-unknown-state", [_FIRST, {"body": [gitlab_mr(5, state="reopened")]}])
+failed_loop_case("loop-invalid-field-type", [_FIRST, {"body": [dict(gitlab_mr(5), iid="5")]}])
+failed_loop_case("loop-invalid-too-many-pages",
+                 [_FIRST] + [{"body": [gitlab_mr(2000 - 100 * p - n, source=2) for n in range(100)]}
+                             for p in range(10)])
 
 
 # --- Runner ------------------------------------------------------------------
