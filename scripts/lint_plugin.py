@@ -4539,7 +4539,7 @@ AC_KEY_FILES: Tuple[str, ...] = (AC_SKILL, AC_TEMPLATE, AC_README, AC_GATE)
 AC_ROW = "| `commands.affected_cases` |"                  # line prefix in AC_SKILL and AC_README
 AC_TEMPLATE_LINES: Tuple[str, ...] = (                     # whole lines, trailing whitespace ignored
     "#     affected_cases:",
-    '#       command: "claude plugin eval . --case {case} --runs 1 --trust-plugin --no-publish"',
+    '#       command: "claude plugin eval . --case {case} --ablation none --runs 1 --trust-plugin --no-publish --scaffold"',
 )
 AC_GATE_STRINGS: Tuple[str, ...] = (                       # raw substrings of AC_GATE, report order
     "When `commands.affected_cases` is unset, skip this block: nothing in it applies.",

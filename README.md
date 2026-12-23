@@ -35,6 +35,13 @@ The toolkit is **polyglot**: skills and agents adapt to the project's language a
                                                  └────────────┘
 ```
 
+## What's new in 1.6.0
+
+These are the changes since 1.5.1. The release is tagged `v1.6.0` on `main`.
+
+- **Only the affected eval cases at the gate.** Opt-in `commands.affected_cases` makes gate step 2 run only the cases whose declared files a unit changes; any doubt, a config change or a release runs the full suite. A case declares its files in a `covers.txt`. See [agentic-backlog](#agentic-backlog).
+- **Loop rules enforced by a hook.** The plugin now ships a `PreToolUse` hook, active in every session where the plugin is enabled. It rejects a home-directory path in a command, a written file or a commit, and a commit with `scripts/__pycache__` staged. The other two planned rules are not enforced yet. See [Hook](#hook), which also says how to turn it off.
+
 ## What's new in 1.5.1
 
 - **Explicit Sonnet defaults.** `triage-agent` now defaults to Sonnet instead of Opus; `docs-agent` explicitly defaults to Sonnet instead of inheriting the coordinator's model. Other agent models and routing behavior are unchanged. This configuration change does not establish quality equivalence between models.
@@ -973,7 +980,7 @@ A precondition it cannot check (a git command that fails, or whose result it obt
 
 ### Hook
 
-The plugin ships a `PreToolUse` hook (`hooks/hooks.json`) that runs the read-only guard `scripts/loop_guard.py` before every `Bash`, `Write` and `Edit` call. Its four planned rule families are: force-pushing, rewriting pushed history, or pushing to the default branch; a home-directory path in a commit's command, diff or an evidence file; a commit with `scripts/__pycache__` staged; and writing the human-authored backlog file or the loop project config while a tick runs. The home-directory (live since O-02) and `scripts/__pycache__` (pycache, live since O-03) rules are **live**; rule families 1 (force-push/rewrite/push-to-default) and 4 (guarded file writes) are added by later outcomes. The staged reads inspect the repository at the PreToolUse payload's `cwd` — a command-level `git -C` or shell `cd` to a different repository is argv-only and best-effort — and the hook is best-effort overall, bounded by the coverable Claude Code tool surface, so an uninspectable repo never false-blocks. To install it in a project, reference `hooks/hooks.json` from that project's `.claude/settings.json`; to **disable** it, remove that `PreToolUse` reference from `.claude/settings.json`.
+The plugin ships a `PreToolUse` hook (`hooks/hooks.json`) that runs the read-only guard `scripts/loop_guard.py` before every `Bash`, `Write` and `Edit` call. Its four planned rule families are: force-pushing, rewriting pushed history, or pushing to the default branch; a home-directory path in a commit's command, diff or an evidence file; a commit with `scripts/__pycache__` staged; and writing the human-authored backlog file or the loop project config while a tick runs. The home-directory (live since O-02) and `scripts/__pycache__` (pycache, live since O-03) rules are **live**; rule families 1 (force-push/rewrite/push-to-default) and 4 (guarded file writes) are added by later outcomes. The staged reads inspect the repository at the PreToolUse payload's `cwd` — a command-level `git -C` or shell `cd` to a different repository is argv-only and best-effort — and the hook is best-effort overall, bounded by the coverable Claude Code tool surface, so an uninspectable repo never false-blocks. It is active in every session where the plugin is enabled, not only while the backlog loop runs, so any `Bash`, `Write` or `Edit` call with a literal home-directory path in its command or content is rejected. To **disable** it, set `"disableAllHooks": true` in a settings file (this turns off every hook, not only this one) or disable the plugin.
 
 ---
 
