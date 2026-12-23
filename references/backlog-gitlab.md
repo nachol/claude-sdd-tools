@@ -66,26 +66,23 @@ The helper's line is one of:
 | Loop PRs | `loop-prs` (newest first, same fields, already filtered to loop MRs on `agent/` branches); read a body with `pr-body` |
 | PR body | `pr-body --number '<n>'` |
 | Edit PR body | `pr-edit-body --number '<n>' --body-file '<file>'` |
-| PR labels and comments | not available yet |
-| Labels on a PR | not available yet |
-| Collaborator permission | not available yet |
+| PR labels and comments | `pr-comments --number '<n>' --since '<blocked_at>'`, without `--since` when the item has no `blocked_at` (`labels`, `comments`) |
+| Labels on a PR | `pr-unlabel --number '<n>' --label '<label>'` |
+| Collaborator permission | none: `permission` of the note that `pr-comments` printed |
 | CI checks | `ci-state --number '<n>' --head '<sha>'` (`state`, `reason`, `pipeline`, `kind`, `failedJobs`); the log of a failed job: `ci-log --job '<id>'` |
 | Create PR | `pr-create --base '<base>' --head '<branch>' --title '<title>' --body-file '<file>'`, adding `--draft` for a draft (returns `created` and `pr`; an open loop MR of the branch is returned unchanged with `"created": false`) |
-| Mark ready / back to draft | not available yet |
+| Mark ready / back to draft | `pr-ready --number '<n>'` / `pr-draft --number '<n>'` (`changed`, `pr`) |
 | Merge methods | none: the project's settings choose the merge method and squash |
 | Merge | `pr-merge --number '<n>' --head '<sha>' --base '<default>'` (`result`, `reason`, `pr`) |
-| List source issues | not available yet |
-| Issue comments | not available yet |
-| Create label | not available yet |
-| Labels on an issue | not available yet |
-| Comment | not available yet |
+| List source issues | not used: only the GitHub issue source needs it |
+| Issue comments | not used: only the GitHub issue source needs it |
+| Create label | `label-create --name '<label>'` (`"created": false`: it exists already) |
+| Labels on an issue | not used: only the GitHub issue source needs it |
+| Comment | not used: only the GitHub issue source needs it |
 | Rerun failed CI jobs | `ci-rerun --number '<n>' --head '<sha>'` |
 | Push | `git push -u origin <branch>` |
 
-A row marked `not available yet` is not run, and never falls back to `gh`:
-
-- "PR labels and comments" counts as a failed trust read.
-- "Create label" is recorded in the report.
+A row marked `not used` is never run and never falls back to `gh`.
 
 ## In-review MRs
 
@@ -94,7 +91,7 @@ For each `in-review` item, read its MR with "PR state", or with "PR for a branch
 - `MERGED`: "Already merged" in [Step 1](../skills/agentic-backlog/SKILL.md#step-1--service-open-prs) applies as written, also with `--auto-merge`. GitLab may have deleted the source branch: this is normal, never a lost branch.
 - `OPEN`:
   An open `in-review` MR: the "Conflicts with the default branch" bullet of Step 1 applies first, then its CI bullets with the `state` of `ci-state`
-  `<sha>` is `git rev-parse origin/<branch>` after this tick's `git fetch`. A failed `ci-state` is a failed read of an `in-review` MR. If any re-gate or a CI failure blocks the item, its MR cannot be turned into a draft yet: record that in the report.
+  `<sha>` is `git rev-parse origin/<branch>` after this tick's `git fetch`. A failed `ci-state` is a failed read of an `in-review` MR. If any re-gate or a CI failure blocks the item, apply [Blocked items](#blocked-items).
 
   | `state` | What the tick does |
   |---------|--------------------|
@@ -129,6 +126,23 @@ For each `in-review` item, read its MR with "PR state", or with "PR for a branch
 
 A description line that GitLab would read as a quick action is sent with its slash escaped; the state block line is sent unchanged.
 
+## Blocked items
+
+**Blocking.** [Failure handling](../skills/agentic-backlog/SKILL.md#failure-handling) applies as written, with "Create PR" and "Mark ready / back to draft" from the table above. When `pr-create` prints `"created": false`, the MR existed: run `pr-draft`, then read the description with `pr-body`, add the failure reports above the state block line, and write it all back with `pr-edit-body` (it replaces the whole description). An `infra` block leaves an existing MR as it is.
+
+- A failed `pr-draft` never keeps an item from becoming `blocked`
+- When an item becomes `in-review` and its MR is a draft, run `pr-ready`
+- A failed `pr-draft` or `pr-ready` is run once more, then listed under **Needs human attention**; it does not count in `infra_attempts`. On `auth` the item still becomes `blocked` or `in-review` as decided, and then [Errors](#errors) applies. When `pr` is not `OPEN`, nothing was changed: report it.
+- The loop posts no note on GitLab
+
+**Unblocking.** "Unblock from the PR" of [Step 1b](../skills/agentic-backlog/SKILL.md#step-1b--resume-unblocked-items) applies as written, with the fields of `pr-comments`. A failed `pr-comments` is a failed trust read: the item is not unblocked this tick, and the class is reported. When it fails as `rejected` with `--since` (too many notes or authors to check), run it once without `--since` and apply only its labels. Internal notes do not count as `/unblock`.
+
+- `pr-comments` has already checked the author, the access level and the date: never read a note in any other way
+- `pr-unlabel`: `"changed": false` or `not-found` counts as done; any other failure queues `pr-label-remove` as the skill says.
+- A failed `label-create` is recorded in the report and is not an `infra` failure.
+
+`remote.mark_ready` and `remote.mark_draft` are not used on gitlab.com.
+
 ## Errors
 
 A failed operation exits 1 with one line, `forge: <operation>: <class>`. After tick start:
@@ -136,8 +150,8 @@ A failed operation exits 1 with one line, `forge: <operation>: <class>`. After t
 | Class | What the loop does |
 |-------|--------------------|
 | `auth` | As `gh` not authenticated in [Git policy](../skills/agentic-backlog/SKILL.md#git-policy--scoped-exception) |
-| `permission` | Report "not permitted"; for "Create PR" it is an `infra` failure; for "Rerun failed CI jobs", the skill's "The rerun is not permitted" bullet; for "Merge", as a `blocked` result with "not permitted", not counted in `infra_attempts` |
-| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads the reads of [In-review MRs](#in-review-mrs) and `pr-merge` (see **Merges**) |
+| `permission` | Report "not permitted"; for "Create PR" it is an `infra` failure; for "Rerun failed CI jobs", the skill's "The rerun is not permitted" bullet; for "Merge", as a `blocked` result with "not permitted", not counted in `infra_attempts`; for `pr-draft`, `pr-ready`, `pr-comments`, `pr-unlabel` and `label-create`, see [Blocked items](#blocked-items) |
+| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads, the reads of [In-review MRs](#in-review-mrs), `pr-merge` (see **Merges**) and `pr-draft`, `pr-ready`, `pr-comments`, `pr-unlabel` and `label-create` (see [Blocked items](#blocked-items)) |
 | `unsupported (host <host>)` | End the tick `STOPPED` with the helper's line: `origin` is no longer on `gitlab.com` |
 
 Exit 2 (`forge: <operation>: usage (<text>)`) means a wrong argument or body file, and no call was made: correct it (for example a shorter title) and run the operation again once.

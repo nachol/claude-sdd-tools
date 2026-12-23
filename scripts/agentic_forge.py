@@ -24,6 +24,14 @@ Usage (the working directory is the repository):
   pr-merge --number <n> --head <sha> --base <branch>
                                    {"result": "merged"|"waiting"|"blocked",
                                     "reason": <str|null>, "pr": <MR>}
+  pr-draft --number <n>            {"changed": <bool>, "pr": <MR>}
+  pr-ready --number <n>            {"changed": <bool>, "pr": <MR>}
+  pr-comments --number <n> [--since <YYYY-MM-DDTHH:MM:SSZ>]
+                                   {"labels": [{"name": <str>}, ...], "comments": [<note>]}
+                                   at most one note
+  pr-unlabel --number <n> --label <l>
+                                   {"changed": <bool>}
+  label-create --name <l>          {"created": <bool>}
   commands                         one operation name per line
 
   <MR> = {"number", "state", "isDraft", "url", "headRefName", "headRefOid",
@@ -31,6 +39,8 @@ Usage (the working directory is the repository):
   <CI> = {"state": "green"|"pending"|"red"|"none", "reason", "headRefOid",
           "pipeline": {"id", "url", "createdAt"}|null, "kind": "project"|"infra"|null,
           "failedJobs": [{"id", "name", "failureReason"}, ...]}
+  <note> = {"author": {"login"}, "authorAssociation": "MEMBER",
+            "permission": "write"|"maintain"|"admin", "body", "createdAt"}
 
 Exit 0: the output above. Exit 1: stdout is empty and stderr is one line,
 'forge: <operation>: <class>' (unavailable | auth | permission | not-found | transient |
@@ -52,12 +62,14 @@ import subprocess
 import sys
 import threading
 import time
-from typing import (IO, Callable, Dict, FrozenSet, List, NamedTuple, NoReturn, Optional, Sequence, Tuple,
-                    TypeVar)
+from datetime import datetime
+from typing import (IO, Callable, Dict, FrozenSet, Iterator, List, NamedTuple, NoReturn, Optional,
+                    Sequence, Set, Tuple, TypeVar)
 from urllib.parse import quote
 
 OPERATIONS: Tuple[str, ...] = ("detect", "login", "pr-state", "pr-for-branch", "loop-prs", "pr-create",
-                               "pr-body", "pr-edit-body", "ci-state", "ci-log", "ci-rerun", "pr-merge")
+                               "pr-body", "pr-edit-body", "ci-state", "ci-log", "ci-rerun", "pr-merge",
+                               "pr-draft", "pr-ready", "pr-comments", "pr-unlabel", "label-create")
 LOOP_BRANCH_PREFIX = "agent/"
 GITLAB_HOST = "gitlab.com"
 GITHUB_HOST = "github.com"
@@ -82,6 +94,10 @@ MERGE_WAITING: FrozenSet[str] = frozenset((
     "conflict", "need_rebase"))
 MAX_LOG_BYTES, MAX_LOG_CHARS = 262_144, 20_000
 MAX_JOB_NAME_CHARS = 255
+MIN_UNBLOCK_LEVEL = 30                  # Developer (R-5)
+MAX_UNBLOCK_AUTHORS = 20
+LABEL_COLOR = "#6699CC"
+LOOP_LABEL_PREFIX = "agent:"
 
 _COMMANDS_OPERATION = "commands"
 _GIT_TIMEOUT_S = 30                 # local reads; --timeout bounds the network calls
@@ -101,6 +117,10 @@ _GH_FOREIGN = b"known GitHub host"                                        # gh: 
 _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")                              # fullmatch
 _HTTP_STATUS = re.compile(r"\(HTTP (\d{3})\)")
 _QUICK_ACTION = re.compile(r"(?<![^\r\n])([ \t\r]*)/(?=\r*[A-Za-z])")       # at the start of a line
+_DRAFT_TITLE = re.compile(r"(?:\s*(?:\[draft\]|\(draft\)|draft:))+\s*", re.IGNORECASE)     # match at the start
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,62}")                                   # fullmatch
+_SINCE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)                              # fullmatch
+_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:?\d\d)", re.ASCII)      # fullmatch
 _STATUS_KINDS: Dict[int, str] = {401: "auth", 403: "permission", 404: "not-found", 429: "transient"}
 
 
@@ -409,6 +429,24 @@ def _mr_path(project: str, number: Optional[int] = None) -> str:
     return path if number is None else f"{path}/{number}"
 
 
+def _pages(path: str, timeout: int) -> Iterator[List[object]]:
+    """The pages of the list at `path`, which ends with "page=", up to the first short one.
+
+    Validates:  each page -> a list
+    Fails with: the classes of api; a page that is no list, or more than MAX_PAGES pages ->
+                rejected
+    Invariants: a caller that reads to the end has all pages or an error; sends no write
+    """
+    for page in range(1, MAX_PAGES + 1):
+        batch = api("GET", f"{path}{page}", None, timeout)
+        if not isinstance(batch, list):
+            raise ForgeError("rejected")
+        yield batch
+        if len(batch) < PER_PAGE:
+            return
+    raise ForgeError("rejected")
+
+
 def pr_state(project: str, number: int, timeout: int) -> Dict[str, object]:
     """MR `number`, in any state.
 
@@ -431,19 +469,14 @@ def _loop_mrs(project: str, query: str, login: str, timeout: int) -> List[Dict[s
     """
     path = f"{_mr_path(project)}?{query}&per_page={PER_PAGE}&page="
     found: List[Dict[str, object]] = []
-    for page in range(1, MAX_PAGES + 1):
-        batch = api("GET", f"{path}{page}", None, timeout)
-        if not isinstance(batch, list):
-            raise ForgeError("rejected")
+    for batch in _pages(path, timeout):
         # GitLab nulls the source of an MR whose fork was deleted: never a loop MR.
         found.extend(normalize(item) for item in batch
                      if not (isinstance(item, dict) and "source_project_id" in item
                              and item["source_project_id"] is None))
-        if len(batch) < PER_PAGE:
-            loop = [mr for mr in found
-                    if not mr["isCrossRepository"] and mr["author"] == {"login": login}]
-            return sorted(loop, key=lambda mr: mr["number"], reverse=True)
-    raise ForgeError("rejected")
+    loop = [mr for mr in found
+            if not mr["isCrossRepository"] and mr["author"] == {"login": login}]
+    return sorted(loop, key=lambda mr: mr["number"], reverse=True)
 
 
 def pr_for_branch(project: str, branch: str, timeout: int) -> List[Dict[str, object]]:
@@ -580,14 +613,9 @@ def _failed_jobs(project: str, pipeline: object, timeout: int) -> List[Dict[str,
     """
     path = f"{_project_path(project)}/pipelines/{pipeline}/jobs?per_page={PER_PAGE}&page="
     found: List[Dict[str, object]] = []
-    for page in range(1, MAX_PAGES + 1):
-        batch = api("GET", f"{path}{page}", None, timeout)
-        if not isinstance(batch, list):
-            raise ForgeError("rejected")
+    for batch in _pages(path, timeout):
         found.extend(entry for entry in map(_failed_job, batch) if entry is not None)
-        if len(batch) < PER_PAGE:
-            return found
-    raise ForgeError("rejected")
+    return found
 
 
 def ci_state(project: str, number: int, head: str, timeout: int) -> Dict[str, object]:
@@ -841,6 +869,221 @@ def pr_merge(project: str, number: int, head: str, base: str, timeout: int) -> D
     return {"result": result, "reason": reason, "pr": normalize(mr)}
 
 
+def _loop_mr(project: str, number: int, timeout: int) -> Tuple[Dict[str, object], Dict[str, object]]:
+    """(the raw MR, its <MR>); raises ForgeError("rejected") unless it is a loop MR.
+
+    Validates:  the MR -> as normalize; source project = target project; author = the login
+    Fails with: the classes of api; a bad answer, or not a loop MR -> rejected
+    Invariants: two reads (`GET user`, the MR); sends no write
+    """
+    login = _login(timeout)
+    mr = api("GET", _mr_path(project, number), None, timeout)
+    found = normalize(mr)
+    if not isinstance(mr, dict) or found["isCrossRepository"] or found["author"] != {"login": login}:
+        raise ForgeError("rejected")
+    return mr, found
+
+
+def _label_names(mr: object) -> List[str]:
+    """The MR's `labels`, which must be a list of text.
+
+    Validates:  mr -> an object whose `labels` is a list of text
+    Fails with: ForgeError("rejected")
+    Invariants: pure; returns a copy
+    """
+    names = _field(mr, "labels", list)
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ForgeError("rejected")
+    return list(names)
+
+
+def set_draft(project: str, number: int, draft: bool, timeout: int) -> Dict[str, object]:
+    """Make loop MR `number` a draft, or ready, through its title.
+
+    Validates:  the MR -> as _loop_mr, plus `title` text
+    Fails with: the classes of api; not a loop MR, a bad answer, a title that is blank without
+                its draft prefixes, or an answer whose `draft` is not the wanted one -> rejected
+    Invariants: at most one write, never repeated; its body holds only `title`, of at most
+                MAX_TITLE_CHARS; no write when the MR is not open or already in the wanted state
+    """
+    mr, found = _loop_mr(project, number, timeout)
+    title = str(_field(mr, "title", str))
+    if found["state"] != "OPEN" or found["isDraft"] == draft:
+        return {"changed": False, "pr": found}
+    prefixes = _DRAFT_TITLE.match(title)
+    rest = title[prefixes.end():] if prefixes else title
+    if not rest.strip():
+        raise ForgeError("rejected")
+    wanted = (_full_title(rest, True) if draft else rest)[:MAX_TITLE_CHARS]
+    changed = normalize(api("PUT", _mr_path(project, number), {"title": wanted}, timeout))
+    if changed["isDraft"] != draft:
+        raise ForgeError("rejected")
+    return {"changed": True, "pr": changed}
+
+
+def _time(text: str) -> datetime:
+    """An ISO 8601 time with `Z` or a numeric offset and optional fraction; else ForgeError("rejected").
+
+    Validates:  text -> that form, and a date and time that exist
+    Fails with: ForgeError("rejected")
+    Invariants: pure; the result has a time zone; digits after the sixth of a fraction are cut
+    """
+    found = _TIME.fullmatch(text)
+    if not found:
+        raise ForgeError("rejected")
+    # fromisoformat of Python 3.8 takes neither "Z" nor every fraction length.
+    moment, fraction, zone = found.groups()
+    offset = "+00:00" if zone == "Z" else f"{zone[:3]}:{zone[-2:]}"
+    try:
+        return datetime.fromisoformat(f"{moment}.{(fraction or '')[:6]:0<6}{offset}")
+    except ValueError as error:
+        raise ForgeError("rejected") from error
+
+
+def _is_unblock(body: str) -> bool:
+    """True when the first line, split on \\r?\\n and trimmed, is /unblock or /unblock plus a blank.
+
+    Validates:  none — any text
+    Fails with: never fails
+    Invariants: pure
+    """
+    first = re.split(r"\r?\n", body, maxsplit=1)[0].strip()
+    return re.match(r"/unblock(?:\s|\Z)", first) is not None
+
+
+def _access_level(project: str, user: int, timeout: int) -> int:
+    """The member's access level, inherited included; 0 when GitLab answers 404.
+
+    Validates:  the answer -> `id` equal to `user`, `access_level` integer
+    Fails with: the classes of api other than 404; a bad answer -> rejected
+    Invariants: one read
+    """
+    try:
+        member = api("GET", f"{_project_path(project)}/members/all/{user}", None, timeout)
+    except ForgeError as error:
+        if error.status != 404:
+            raise
+        return 0
+    if _field(member, "id", int) != user:
+        raise ForgeError("rejected")
+    return int(str(_field(member, "access_level", int)))
+
+
+class _Note(NamedTuple):
+    """The checked fields of one MR note."""
+    time: datetime
+    iid: int
+    system: bool
+    body: str
+    created_at: str
+    author: int
+    username: str
+
+
+def _note(record: object) -> _Note:
+    """One note of the notes list.
+
+    Validates:  `id`, `author.id` integer; `system` boolean; `body`, `created_at`,
+                `author.username` text; `created_at` -> see _time
+    Fails with: ForgeError("rejected")
+    Invariants: pure
+    """
+    author = _field(record, "author", dict)
+    created = str(_field(record, "created_at", str))
+    # An internal note is visible to members only; its text would become public in the MR body.
+    hidden = any(isinstance(record, dict) and record.get(key) not in (None, False)
+                 for key in ("internal", "confidential"))
+    return _Note(_time(created), int(str(_field(record, "id", int))),
+                 bool(_field(record, "system", bool)) or hidden, str(_field(record, "body", str)), created,
+                 int(str(_field(author, "id", int))), str(_field(author, "username", str)))
+
+
+def _unblock_note(project: str, number: int, since: datetime, timeout: int) -> List[Dict[str, object]]:
+    """The newest trusted /unblock note of MR `number` after `since`, as a list of at most one <note>.
+
+    Validates:  each note -> see _note; a member -> see _access_level
+    Fails with: the classes of api; a bad answer, more than MAX_PAGES note pages or more than
+                MAX_UNBLOCK_AUTHORS authors to look up -> rejected
+    Invariants: all pages or an error; one member read per distinct author of a candidate,
+                newest first, up to the first trusted one; sends no write
+    """
+    path = (f"{_mr_path(project, number)}/notes?activity_filter=only_comments&order_by=created_at"
+            f"&sort=desc&per_page={PER_PAGE}&page=")
+    notes = [_note(record) for batch in _pages(path, timeout) for record in batch]
+    # The server filter only shortens the list: `system` (system or internal) is checked here.
+    candidates = sorted((note for note in notes
+                         if not note.system and note.time > since and _is_unblock(note.body)),
+                        key=lambda note: (note.time, note.iid), reverse=True)
+    looked_up: Set[int] = set()
+    for note in candidates:
+        if note.author in looked_up:
+            continue
+        if len(looked_up) == MAX_UNBLOCK_AUTHORS:
+            raise ForgeError("rejected")
+        looked_up.add(note.author)
+        level = _access_level(project, note.author, timeout)
+        if level >= MIN_UNBLOCK_LEVEL:
+            permission = "admin" if level >= 50 else "maintain" if level >= 40 else "write"
+            return [{"author": {"login": note.username}, "authorAssociation": "MEMBER",
+                     "permission": permission, "body": note.body, "createdAt": note.created_at}]
+    return []
+
+
+def pr_comments(project: str, number: int, since: Optional[datetime], timeout: int) -> Dict[str, object]:
+    """The `agent:` labels of loop MR `number` and its newest trusted /unblock note after `since`.
+
+    Validates:  the MR -> as _loop_mr, plus `labels` list of text; the notes -> see _unblock_note
+    Fails with: the classes of api; not a loop MR or a bad answer -> rejected; see _unblock_note
+    Invariants: sends no write; prints no text of a note that fails a check; without `since`
+                no note is read; an MR that is not open gives empty lists
+    """
+    mr, found = _loop_mr(project, number, timeout)
+    names = _label_names(mr)
+    if found["state"] != "OPEN":
+        return {"labels": [], "comments": []}
+    labels = [{"name": name} for name in names
+              if name.startswith(LOOP_LABEL_PREFIX) and _LABEL.fullmatch(name)]
+    comments = [] if since is None else _unblock_note(project, number, since, timeout)
+    return {"labels": labels, "comments": comments}
+
+
+def pr_unlabel(project: str, number: int, label: str, timeout: int) -> Dict[str, object]:
+    """Remove `label` from loop MR `number`.
+
+    Validates:  the MR -> as _loop_mr, plus `labels` list of text; `label` is checked by the CLI
+    Fails with: the classes of api; not a loop MR, a bad answer, or a label that is still there
+                after the write -> rejected
+    Invariants: at most one write, never repeated; it sends only `remove_labels`; no write when
+                the label is absent
+    """
+    mr, _ = _loop_mr(project, number, timeout)
+    if label not in _label_names(mr):
+        return {"changed": False}
+    changed = api("PUT", _mr_path(project, number), {"remove_labels": label}, timeout)
+    if label in _label_names(changed):
+        raise ForgeError("rejected")
+    return {"changed": True}
+
+
+def label_create(project: str, name: str, timeout: int) -> Dict[str, object]:
+    """Create the project label `name`, unless it exists.
+
+    Validates:  `name` is checked by the CLI; the created label's `name` -> the one asked for
+    Fails with: the classes of api; a bad answer -> rejected
+    Invariants: one write, never repeated; 409 (the label exists) -> "created": false
+    """
+    try:
+        created = api("POST", f"{_project_path(project)}/labels",
+                      {"name": name, "color": LABEL_COLOR}, timeout)
+    except ForgeError as error:
+        if error.status != 409:
+            raise
+        return {"created": False}
+    if _field(created, "name", str) != name:
+        raise ForgeError("rejected")
+    return {"created": True}
+
+
 # --- CLI ---------------------------------------------------------------------
 
 def _full_title(title: str, draft: bool) -> str:
@@ -894,6 +1137,38 @@ def _commit(option: str):
         if not _COMMIT.fullmatch(text):
             raise UsageError(f"{option} must be a full lower-case commit id")
         return text
+    return convert
+
+
+def _label(option: str):
+    """An argparse type for a label name.
+
+    Validates:  the argument -> [A-Za-z0-9][A-Za-z0-9:_.-]{0,62}
+    Fails with: UsageError(<fixed text>)
+    Invariants: pure
+    """
+    def convert(text: str) -> str:
+        if not _LABEL.fullmatch(text):
+            raise UsageError(f"{option} is not a valid label name")
+        return text
+    return convert
+
+
+def _since(option: str):
+    """An argparse type for a UTC time as YYYY-MM-DDTHH:MM:SSZ.
+
+    Validates:  the argument -> that exact form, and a date and time that exist
+    Fails with: UsageError(<fixed text>)
+    Invariants: pure
+    """
+    def convert(text: str) -> datetime:
+        message = f"{option} must be a UTC time as YYYY-MM-DDTHH:MM:SSZ"
+        if not _SINCE.fullmatch(text):
+            raise UsageError(message)
+        try:
+            return _time(text)
+        except ForgeError as error:
+            raise UsageError(message) from error
     return convert
 
 
@@ -972,7 +1247,11 @@ def _parser() -> _Parser:
     for name in ("ci-state", "ci-rerun", "pr-merge"):
         commands[name].add_argument("--head", type=_commit("--head"), required=True)
     commands["ci-log"].add_argument("--job", type=_integer("--job", _MAX_JOB_ID), required=True)
-    for name in ("pr-state", "pr-body", "pr-edit-body", "ci-state", "ci-rerun", "pr-merge"):
+    commands["pr-comments"].add_argument("--since", type=_since("--since"))
+    commands["pr-unlabel"].add_argument("--label", type=_label("--label"), required=True)
+    commands["label-create"].add_argument("--name", type=_label("--name"), required=True)
+    for name in ("pr-state", "pr-body", "pr-edit-body", "ci-state", "ci-rerun", "pr-merge",
+                 "pr-draft", "pr-ready", "pr-comments", "pr-unlabel"):
         commands[name].add_argument("--number", type=_integer("--number", _MAX_NUMBER), required=True)
     for name in ("pr-create", "pr-edit-body"):
         commands[name].add_argument("--body-file", required=True)
@@ -1013,6 +1292,14 @@ def _run(args: argparse.Namespace) -> object:
         return ci_rerun(project, args.number, args.head, args.timeout)
     if operation == "pr-merge":
         return pr_merge(project, args.number, args.head, args.base, args.timeout)
+    if operation in ("pr-draft", "pr-ready"):
+        return set_draft(project, args.number, operation == "pr-draft", args.timeout)
+    if operation == "pr-comments":
+        return pr_comments(project, args.number, args.since, args.timeout)
+    if operation == "pr-unlabel":
+        return pr_unlabel(project, args.number, args.label, args.timeout)
+    if operation == "label-create":
+        return label_create(project, args.name, args.timeout)
     return pr_edit_body(project, args.number, body, args.timeout)
 
 

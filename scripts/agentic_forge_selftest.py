@@ -13,7 +13,8 @@ and `gh` executables, so the real tools cannot be reached; both fakes log argv a
 stdin. Cards: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md (AC-1 to AC-6) and
 O-02-gitlab-merge-detection-and-reconstruction.md (AC-1 to AC-5, `state-*` and `loop-*`) and
 O-03-gitlab-pipeline-results.md (AC-1 to AC-6, `ci-*`, `log-*` and `rerun-*`) and
-O-04-gitlab-auto-merge.md (AC-1 to AC-6, `merge-*`). Only a `merge-*` sandbox may call the
+O-04-gitlab-auto-merge.md (AC-1 to AC-6, `merge-*`) and
+O-05-gitlab-block-and-unblock.md (AC-1 to AC-6, `draft-*`, `comments-*` and `label-*`). Only a `merge-*` sandbox may call the
 merge endpoint, and only as `PUT` on MR 7.
 """
 from __future__ import annotations
@@ -1461,6 +1462,434 @@ merge_gate_case("merge-gate-other-target", dict(merge_mr(), target_branch="relea
                 "other-target")
 
 
+# --- O-05: pr-draft and pr-ready ---------------------------------------------
+
+def titled_mr(title: str = "P1 item", draft: bool = False, labels: Tuple[str, ...] = (),
+              **kwargs: Any) -> Dict[str, Any]:
+    return dict(gitlab_mr(7, draft=draft, **kwargs), title=title, labels=list(labels))
+
+
+def block_sandbox(tmp: Path, helper: Path, reply: Dict[str, Any], *routes: Dict[str, Any]) -> Sandbox:
+    """`reply` answers the read of MR 7."""
+    return Sandbox(tmp, helper, routes=[user_route(), route("GET", MR_ONE, reply), *routes])
+
+
+_READS = [("GET", "user"), ("GET", MR_ONE)]
+
+
+def one_write(sandbox: Sandbox, method: str, path: str) -> Dict[str, Any]:
+    """The JSON body of the only write."""
+    writes = sandbox.writes()
+    equal([(c["method"], c["path"].lstrip("/")) for c in writes], [(method, path)], "writes")
+    equal(sandbox.calls("gh"), [], "gh calls")
+    return json.loads(writes[0]["stdin"])
+
+
+def toggle_case(name: str, operation: str, before: str, after: str) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        draft = operation == "pr-draft"
+        sandbox = block_sandbox(tmp, helper, {"body": titled_mr(before, draft=not draft)},
+                                route("PUT", MR_ONE, {"body": titled_mr(after, draft=draft)}))
+        result = sandbox.run(operation, "--number", "7")
+        equal(success(result), {"changed": True, "pr": normalized(7, draft=draft)}, "result")
+        equal(one_write(sandbox, "PUT", MR_ONE), {"title": after}, "PUT body")
+        equal(read_paths(sandbox), _READS + [("PUT", MR_ONE)], "glab calls")
+    case(name)(run)
+
+
+toggle_case("draft-on", "pr-draft", "P1 item", "Draft: P1 item")
+toggle_case("draft-off", "pr-ready", "Draft: P1 item", "P1 item")
+toggle_case("draft-off-all-prefixes", "pr-ready", "[DRAFT] (Draft) draft:  P1 draft: item",
+            "P1 draft: item")
+toggle_case("draft-on-long-title", "pr-draft", "t" * 255, "Draft: " + "t" * 248)
+
+
+def toggle_kept_case(name: str, operation: str, state: str, draft: bool) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        mr = titled_mr("Draft: P1 item" if draft else "P1 item", draft=draft, state=state)
+        sandbox = block_sandbox(tmp, helper, {"body": mr})
+        value = success(sandbox.run(operation, "--number", "7"))
+        shown = {"opened": "OPEN", "merged": "MERGED", "closed": "CLOSED"}[state]
+        equal(value, {"changed": False, "pr": normalized(7, shown, draft)}, "result")
+        equal(read_paths(sandbox), _READS, "glab calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+toggle_kept_case("draft-already-draft", "pr-draft", "opened", True)
+toggle_kept_case("draft-already-ready", "pr-ready", "opened", False)
+toggle_kept_case("draft-not-open-closed", "pr-draft", "closed", False)
+toggle_kept_case("draft-not-open-merged", "pr-ready", "merged", True)
+
+
+def foreign_mr_case(name: str, args: Tuple[str, ...], mr: Dict[str, Any]) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = block_sandbox(tmp, helper, {"body": mr})
+        failure(sandbox.run(args[0], "--number", "7", *args[1:]), "forge: {}: rejected".format(args[0]))
+        equal(read_paths(sandbox), _READS, "glab calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+SINCE = "2026-03-01T10:00:00Z"
+UNBLOCKED = "agent:unblocked"
+for _kind, _mr in (("fork", titled_mr(labels=(UNBLOCKED,), source=2)),
+                   ("author", titled_mr(labels=(UNBLOCKED,), author="example-other-user"))):
+    foreign_mr_case("draft-foreign-{}-draft".format(_kind), ("pr-draft",), _mr)
+    foreign_mr_case("draft-foreign-{}-ready".format(_kind), ("pr-ready",), dict(_mr, draft=True))
+    foreign_mr_case("comments-foreign-" + _kind, ("pr-comments", "--since", SINCE), _mr)
+    foreign_mr_case("label-foreign-" + _kind, ("pr-unlabel", "--label", UNBLOCKED), _mr)
+
+
+def block_failure_case(name: str, args: Tuple[str, ...], reply: Dict[str, Any], kind: str,
+                       put: Optional[Dict[str, Any]] = None) -> None:
+    """A bad MR read (no write), or with `put` a bad write that is sent once."""
+    def run(tmp: Path, helper: Path) -> None:
+        routes = [] if put is None else [route("PUT", MR_ONE, put)]
+        sandbox = block_sandbox(tmp, helper, reply, *routes)
+        failure(sandbox.run(args[0], "--number", "7", *args[1:]),
+                "forge: {}: {}".format(args[0], kind))
+        check(("GET", MR_ONE) in read_paths(sandbox), "the MR was not read")
+        equal(len(sandbox.writes()), 0 if put is None else 1, "write count")
+        equal(sandbox.calls("gh"), [], "gh calls")
+    case(name)(run)
+
+
+def _lacking(mr: Dict[str, Any], key: str) -> Dict[str, Any]:
+    return {k: v for k, v in mr.items() if k != key}
+
+
+for _name, _reply, _kind in (
+        ("read-401", _error(401), "auth"), ("read-404", _error(404), "not-found"),
+        ("read-500", _error(500), "transient"),
+        ("mr-missing-iid", {"body": _lacking(titled_mr(), "iid")}, "rejected"),
+        ("title-missing", {"body": _lacking(titled_mr(), "title")}, "rejected"),
+        ("title-type", {"body": dict(titled_mr(), title=5)}, "rejected")):
+    block_failure_case("draft-invalid-" + _name, ("pr-draft",), _reply, _kind)
+block_failure_case("draft-invalid-blank-title", ("pr-ready",),
+                   {"body": titled_mr("Draft:  ", draft=True)}, "rejected")
+for _name, _put, _kind in (
+        ("write-403", _error(403), "permission"), ("write-500", _error(500), "transient"),
+        ("write-no-effect", {"body": titled_mr()}, "rejected"),
+        ("write-answer", {"body": {"message": "unexpected"}}, "rejected")):
+    block_failure_case("draft-invalid-" + _name, ("pr-draft",), {"body": titled_mr()}, _kind, put=_put)
+
+
+def block_usage_case(name: str, operation: str, *args: str) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = block_sandbox(tmp, helper, {"body": titled_mr()})
+        usage(sandbox.run(operation, *args), operation)
+        equal(sandbox.calls("glab"), [], "glab calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+_BAD_NUMBERS = (("missing", ()), ("zero", ("--number", "0")), ("text", ("--number", "seven")),
+                ("too-large", ("--number", "2147483648")))
+for _name, _args in _BAD_NUMBERS:
+    block_usage_case("draft-invalid-number-" + _name, "pr-draft", *_args)
+    block_usage_case("draft-invalid-ready-number-" + _name, "pr-ready", *_args)
+    block_usage_case("comments-invalid-number-" + _name, "pr-comments", *_args)
+    block_usage_case("label-invalid-number-" + _name, "pr-unlabel", *_args, "--label", UNBLOCKED)
+for _name, _since in (("date-only", "2026-03-01"), ("no-zone", "2026-03-01T10:00:00"),
+                      ("offset", "2026-03-01T10:00:00+00:00"), ("fraction", "2026-03-01T10:00:00.5Z"),
+                      ("impossible", "2026-02-30T10:00:00Z"), ("text", "yesterday"), ("empty", "")):
+    block_usage_case("comments-invalid-since-" + _name, "pr-comments", "--number", "7", "--since", _since)
+
+
+# --- O-05: pr-comments -------------------------------------------------------
+
+NOTES = MR_ONE + "/notes"
+MEMBERS = "projects/" + ENCODED + "/members/all/"
+MARKER = "FAKE-IGNORED-NOTE-TEXT"
+LATER = "2026-03-01T10:05:00Z"
+GUIDANCE = "/unblock use the other example"
+
+
+def note(iid: int, body: str = GUIDANCE, user: int = 21, created: str = LATER,
+         system: bool = False) -> Dict[str, Any]:
+    return {"id": iid, "body": body, "system": system, "created_at": created, "updated_at": created,
+            "author": {"id": user, "username": "example-user-{}".format(user)}}
+
+
+def member(user: int, level: int) -> Dict[str, Any]:
+    return route("GET", MEMBERS + str(user), {"body": {"id": user, "access_level": level}})
+
+
+def comment_sandbox(tmp: Path, helper: Path, pages: List[List[Dict[str, Any]]],
+                    members: Dict[int, int], mr: Optional[Dict[str, Any]] = None) -> Sandbox:
+    """`members`: user id to access level; any other user gets the fake's 404."""
+    return block_sandbox(tmp, helper, {"body": mr or titled_mr()},
+                         {"method": "GET", "path": NOTES, "pages": [{"body": page} for page in pages]},
+                         *(member(user, level) for user, level in members.items()))
+
+
+def pr_comments(sandbox: Sandbox, since: Optional[str] = SINCE, timeout: int = 10) -> Result:
+    args = () if since is None else ("--since", since)
+    return sandbox.run("pr-comments", "--number", "7", *args, timeout=timeout)
+
+
+def looked_up(sandbox: Sandbox) -> List[int]:
+    return [int(path[len(MEMBERS):]) for _, path in read_paths(sandbox) if path.startswith(MEMBERS)]
+
+
+def note_pages(sandbox: Sandbox) -> List[Optional[str]]:
+    pages = []
+    for _, path in read_paths(sandbox):
+        split = urllib.parse.urlsplit(path)
+        if split.path == NOTES:
+            query = dict(urllib.parse.parse_qsl(split.query))
+            equal({k: v for k, v in query.items() if k != "page"},
+                  {"activity_filter": "only_comments", "order_by": "created_at", "sort": "desc",
+                   "per_page": "100"}, "notes query")
+            pages.append(query.get("page"))
+    return pages
+
+
+def printed(found: Dict[str, Any], permission: str = "write") -> Dict[str, Any]:
+    return {"author": {"login": found["author"]["username"]}, "authorAssociation": "MEMBER",
+            "permission": permission, "body": found["body"], "createdAt": found["created_at"]}
+
+
+def level_case(level: int, permission: str) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        found = note(1)
+        mr = titled_mr(labels=("bug", UNBLOCKED, "Agent:other", "team::agent:x"))
+        sandbox = comment_sandbox(tmp, helper, [[found]], {21: level}, mr=mr)
+        value = success(pr_comments(sandbox))
+        equal(value, {"labels": [{"name": UNBLOCKED}], "comments": [printed(found, permission)]}, "result")
+        equal(note_pages(sandbox), ["1"], "note pages")
+        equal(looked_up(sandbox), [21], "member calls")
+        read_only(sandbox)
+    case("comments-trusted-level-{}".format(level))(run)
+
+
+for _level, _permission in ((30, "write"), (40, "maintain"), (50, "admin")):
+    level_case(_level, _permission)
+
+
+def found_case(name: str, pages: List[List[Dict[str, Any]]], members: Dict[int, int],
+               expected: Dict[str, Any], lookups: List[int], exact_time: bool = True) -> None:
+    """The one note printed is `expected`; no text with MARKER is on either stream."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = comment_sandbox(tmp, helper, pages, members)
+        result = pr_comments(sandbox)
+        comments = success(result)["comments"]
+        wanted = [printed(expected)]
+        if not exact_time:          # the card does not fix the form of a fraction or an offset
+            comments = [_lacking(c, "createdAt") for c in comments]
+            wanted = [_lacking(c, "createdAt") for c in wanted]
+        equal(comments, wanted, "comments")
+        check(MARKER not in result.out + result.err, "ignored text in the output")
+        equal(note_pages(sandbox), [str(n) for n in range(1, len(pages) + 1)], "note pages")
+        equal(looked_up(sandbox), lookups, "member calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+_NEW = note(2, created="2026-03-01T10:09:00Z", user=22)
+_OLD = note(1, "/unblock " + MARKER)
+found_case("comments-trusted-newest", [[_OLD, _NEW]], {21: 30, 22: 30}, _NEW, [22])
+_TIE = note(9, "/unblock later id", user=22)
+found_case("comments-trusted-same-time", [[note(8, "/unblock " + MARKER), _TIE]], {21: 30, 22: 30},
+           _TIE, [22])
+_FIRST_LINE = note(1, "  /unblock \r\nsecond line")
+found_case("comments-trusted-first-line", [[_FIRST_LINE]], {21: 30}, _FIRST_LINE, [21])
+_FRACTION = note(1, created="2026-03-01T10:00:00.5Z")
+found_case("comments-trusted-fraction", [[_FRACTION]], {21: 30}, _FRACTION, [21], exact_time=False)
+_OFFSET = note(1, created="2026-03-01T09:30:00.123456789-01:00")
+found_case("comments-trusted-offset", [[_OFFSET]], {21: 30}, _OFFSET, [21], exact_time=False)
+_CHATTER = [note(1000 - n, "note " + MARKER, user=23) for n in range(100)]
+found_case("comments-trusted-second-page", [_CHATTER, [note(1)]], {21: 30}, note(1), [21])
+_STRANGERS = [note(100 - n, "/unblock " + MARKER, user=100 + n,
+                   created="2026-03-01T11:00:00Z") for n in range(19)]
+found_case("comments-trusted-twentieth-author", [_STRANGERS + [note(1)]], {21: 30}, note(1),
+           list(range(100, 119)) + [21])
+
+
+def ignored_case(name: str, notes: List[Dict[str, Any]], members: Dict[int, int],
+                 lookups: List[int]) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = comment_sandbox(tmp, helper, [notes], members)
+        result = pr_comments(sandbox)
+        equal(success(result), {"labels": [], "comments": []}, "result")
+        check(MARKER not in result.out + result.err, "ignored text in the output")
+        equal(note_pages(sandbox), ["1"], "note pages")
+        equal(looked_up(sandbox), lookups, "member calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+_MARKED = "/unblock " + MARKER
+ignored_case("comments-ignored-non-member", [note(1, _MARKED)], {}, [21])
+for _level in (5, 20, 25, 29):
+    ignored_case("comments-ignored-level-{}".format(_level), [note(1, _MARKED)], {21: _level}, [21])
+ignored_case("comments-ignored-once-per-author", [note(2, _MARKED), note(1, _MARKED)], {}, [21])
+for _name, _note in (
+        ("system", note(1, _MARKED, system=True)),
+        ("at-since", note(1, _MARKED, created=SINCE)),
+        ("at-since-fraction", note(1, _MARKED, created="2026-03-01T10:00:00.000Z")),
+        ("before-since", note(1, _MARKED, created="2026-03-01T09:59:59Z")),
+        ("before-since-offset", note(1, _MARKED, created="2026-03-01T10:30:00+01:00")),
+        ("edited", dict(note(1, _MARKED, created="2026-02-01T10:00:00Z"), updated_at=LATER)),
+        ("plain-text", note(1, "please " + _MARKED)),
+        ("longer-word", note(1, "/unblocked " + MARKER)),
+        ("second-line", note(1, MARKER + "\n/unblock"))):
+    ignored_case("comments-ignored-" + _name, [_note], {21: 50}, [])
+found_case("comments-ignored-newer-untrusted",
+           [[note(3, _MARKED, user=22, created="2026-03-01T10:20:00Z"),
+             note(2, MARKER, created="2026-03-01T10:10:00Z"), note(1)]],
+           {21: 30, 22: 20}, note(1), [22, 21])
+
+
+@case("comments-ignored-no-since")
+def _comments_no_since(tmp: Path, helper: Path) -> None:
+    sandbox = comment_sandbox(tmp, helper, [[note(1, _MARKED)]], {21: 50},
+                              mr=titled_mr(labels=(UNBLOCKED,)))
+    result = pr_comments(sandbox, since=None)
+    equal(success(result), {"labels": [{"name": UNBLOCKED}], "comments": []}, "result")
+    check(MARKER not in result.out + result.err, "ignored text in the output")
+    equal(read_paths(sandbox), _READS, "glab calls")
+    read_only(sandbox)
+
+
+@case("comments-ignored-not-open")
+def _comments_not_open(tmp: Path, helper: Path) -> None:
+    sandbox = comment_sandbox(tmp, helper, [[note(1, _MARKED)]], {21: 50},
+                              mr=titled_mr(labels=(UNBLOCKED,), state="closed"))
+    result = pr_comments(sandbox)
+    equal(success(result), {"labels": [], "comments": []}, "result")
+    equal(read_paths(sandbox), _READS, "glab calls")
+    read_only(sandbox)
+
+
+def failed_comments_case(name: str, pages: List[Dict[str, Any]], kind: str = "rejected",
+                         reply: Optional[Dict[str, Any]] = None, timeout: int = 10) -> None:
+    """`pages`: the note replies; `reply`: the answer of the member call of user 21."""
+    def run(tmp: Path, helper: Path) -> None:
+        routes = [{"method": "GET", "path": NOTES, "pages": pages},
+                  route("GET", MEMBERS + "21", reply or {"body": {"id": 21, "access_level": 30}})]
+        sandbox = block_sandbox(tmp, helper, {"body": titled_mr()}, *routes)
+        result = pr_comments(sandbox, timeout=timeout)
+        failure(result, "forge: pr-comments: " + kind)
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        check(any(path.startswith(NOTES) for _, path in read_paths(sandbox)), "no note was read")
+        read_only(sandbox)
+    case(name)(run)
+
+
+for _name, _mr, _kind in (
+        ("read-500", _error(500), "transient"),
+        ("labels-missing", {"body": _lacking(titled_mr(), "labels")}, "rejected"),
+        ("labels-type", {"body": dict(titled_mr(), labels="bug")}, "rejected"),
+        ("label-type", {"body": dict(titled_mr(), labels=[5])}, "rejected")):
+    block_failure_case("comments-invalid-" + _name, ("pr-comments", "--since", SINCE), _mr, _kind)
+
+# Page 1 is full and holds a trusted candidate, so a partial result would show.
+_NOTE_PAGE = {"body": [note(1000, _MARKED)] + _CHATTER[1:]}
+failed_comments_case("comments-invalid-page-2-500", [_NOTE_PAGE, _error(500)], "transient")
+failed_comments_case("comments-invalid-not-json", [_NOTE_PAGE, {"raw": "<html>" + MARKER + "</html>"}])
+failed_comments_case("comments-invalid-not-a-list", [_NOTE_PAGE, {"body": {"message": MARKER}}])
+failed_comments_case("comments-invalid-too-many-pages", [{"body": _CHATTER}] * 11)
+failed_comments_case("comments-invalid-hang", [{"hang": True}], "transient", timeout=1)
+for _field in ("system", "body", "created_at", "author"):
+    failed_comments_case("comments-invalid-note-missing-" + _field.replace("_", "-"),
+                         [_NOTE_PAGE, {"body": [_lacking(note(1, MARKER), _field)]}])
+for _name, _bad in (("system", {"system": "false"}), ("body", {"body": None}),
+                    ("author-id", {"author": {"id": "21", "username": "example-user"}}),
+                    ("author-username", {"author": {"id": 21}}),
+                    ("time-no-offset", {"created_at": "2026-03-01T10:05:00"}),
+                    ("time-impossible", {"created_at": "2026-02-30T10:05:00Z"}),
+                    ("time-text", {"created_at": MARKER})):
+    failed_comments_case("comments-invalid-note-" + _name,
+                         [_NOTE_PAGE, {"body": [dict(note(1, MARKER), **_bad)]}])
+for _name, _reply, _kind in (
+        ("401", _error(401), "auth"), ("403", _error(403), "permission"),
+        ("500", _error(500), "transient"),
+        ("other-id", {"body": {"id": 22, "access_level": 30}}, "rejected"),
+        ("no-level", {"body": {"id": 21}}, "rejected"),
+        ("level-type", {"body": {"id": 21, "access_level": "30"}}, "rejected")):
+    failed_comments_case("comments-invalid-member-" + _name, [{"body": [note(1, _MARKED)]}], _kind,
+                         reply=_reply)
+
+
+@case("comments-invalid-too-many-authors")
+def _comments_too_many_authors(tmp: Path, helper: Path) -> None:
+    notes = [note(100 - n, _MARKED, user=100 + n) for n in range(21)]
+    sandbox = comment_sandbox(tmp, helper, [notes], {})
+    failure(pr_comments(sandbox), "forge: pr-comments: rejected")
+    equal(looked_up(sandbox), list(range(100, 120)), "member calls")
+    read_only(sandbox)
+
+
+# --- O-05: pr-unlabel and label-create ---------------------------------------
+
+LABELS = "projects/" + ENCODED + "/labels"
+_LABELLED = {"body": titled_mr(labels=("bug", UNBLOCKED))}
+
+
+def pr_unlabel(sandbox: Sandbox) -> Result:
+    return sandbox.run("pr-unlabel", "--number", "7", "--label", UNBLOCKED)
+
+
+@case("label-remove")
+def _label_remove(tmp: Path, helper: Path) -> None:
+    sandbox = block_sandbox(tmp, helper, _LABELLED,
+                            route("PUT", MR_ONE, {"body": titled_mr(labels=("bug",))}))
+    equal(success(pr_unlabel(sandbox)), {"changed": True}, "result")
+    sent = one_write(sandbox, "PUT", MR_ONE)
+    # GitLab takes `remove_labels` as text or as a list.
+    check(sent in ({"remove_labels": UNBLOCKED}, {"remove_labels": [UNBLOCKED]}), "PUT body: " + short(sent))
+
+
+@case("label-remove-absent")
+def _label_remove_absent(tmp: Path, helper: Path) -> None:
+    sandbox = block_sandbox(tmp, helper, {"body": titled_mr(labels=("bug",))})
+    equal(success(pr_unlabel(sandbox)), {"changed": False}, "result")
+    equal(read_paths(sandbox), _READS, "glab calls")
+    read_only(sandbox)
+
+
+_UNLABEL = ("pr-unlabel", "--label", UNBLOCKED)
+block_failure_case("label-invalid-read-404", _UNLABEL, _error(404), "not-found")
+block_failure_case("label-invalid-labels-missing", _UNLABEL,
+                   {"body": _lacking(titled_mr(), "labels")}, "rejected")
+for _name, _put, _kind in (
+        ("write-403", _error(403), "permission"), ("write-500", _error(500), "transient"),
+        ("write-no-effect", _LABELLED, "rejected"),
+        ("write-answer", {"body": {"message": "unexpected"}}, "rejected")):
+    block_failure_case("label-invalid-remove-" + _name, _UNLABEL, _LABELLED, _kind, put=_put)
+
+
+def create_label_case(name: str, reply: Dict[str, Any], created: Optional[bool], kind: str = "") -> None:
+    """Exactly one POST, whatever it answers."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, routes=[user_route(), route("POST", LABELS, reply)])
+        result = sandbox.run("label-create", "--name", UNBLOCKED)
+        if created is None:
+            failure(result, "forge: label-create: " + kind)
+        else:
+            equal(success(result), {"created": created}, "result")
+        equal(one_write(sandbox, "POST", LABELS), {"name": UNBLOCKED, "color": "#6699CC"}, "POST body")
+    case(name)(run)
+
+
+create_label_case("label-create-new", {"status": 201, "body": {"id": 3, "name": UNBLOCKED}}, True)
+create_label_case("label-create-exists", _error(409), False)
+for _name, _reply, _kind in (
+        ("401", _error(401), "auth"), ("403", _error(403), "permission"),
+        ("500", _error(500), "transient"),
+        ("other-name", {"status": 201, "body": {"id": 3, "name": "other"}}, "rejected"),
+        ("answer", {"status": 201, "body": []}, "rejected")):
+    create_label_case("label-invalid-create-" + _name, _reply, None, _kind)
+for _name, _label in (("empty", ""), ("blank", "agent unblocked"), ("comma", "a,b"), ("dash", "-x"),
+                      ("too-long", "a" * 64)):
+    block_usage_case("label-invalid-name-" + _name, "label-create", "--name=" + _label)
+    block_usage_case("label-invalid-label-" + _name, "pr-unlabel", "--number", "7", "--label=" + _label)
+block_usage_case("label-invalid-name-missing", "label-create")
+block_usage_case("label-invalid-label-missing", "pr-unlabel", "--number", "7")
+
+
 # --- Runner ------------------------------------------------------------------
 
 @case("log-newline-only-last")
@@ -1468,6 +1897,14 @@ def _log_newline_last(tmp: Path, helper: Path) -> None:
     module = runpy.run_path(str(helper))
     text, cut = module["clean_log"](b"x" * 100 + b"\n", True)
     check(cut and text.startswith("xxxx"), "log discarded: " + short(text))
+
+
+@case("comments-note-internal-hidden")
+def _comments_internal(tmp: Path, helper: Path) -> None:
+    module = runpy.run_path(str(helper))
+    for key in ("internal", "confidential"):
+        check(module["_note"](dict(note(1), **{key: True})).system, key + " note not hidden")
+    check(not module["_note"](dict(note(1), internal=False)).system, "public note hidden")
 
 
 def run_case(item: Tuple[str, Case], helper: Path) -> str:
