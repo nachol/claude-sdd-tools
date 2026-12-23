@@ -22,6 +22,8 @@ commands:
       - "scripts/lint_plugin.py"
       - "scripts/loop_guard.py"
       - "scripts/loop_guard_selftest.py"
+      - "scripts/agentic_forge.py"
+      - "scripts/agentic_forge_selftest.py"
       - "hooks/"
       - "specs/"
       - "odd/"
