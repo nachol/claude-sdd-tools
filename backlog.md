@@ -480,3 +480,40 @@ The GitLab path already guards both (`pr-merge --base`, and a `git fetch` right 
 2. The default branch is fetched right before the ancestor check; if the PR branch moved since CI was read, nothing is merged this tick.
 3. Without `--auto-merge`, behavior is unchanged.
 4. `skills/agentic-backlog/SKILL.md` does not grow past its lint ceiling.
+
+## The home-path hook rule blocks merge commits
+
+```yaml
+id: P190-hook-merge-commit
+title: Let a merge commit through when its home paths already come from the other branch
+links:
+  - scripts/loop_guard.py
+  - odd/P160-hooks/map.md
+status: ready
+```
+
+Seen on 2026-12-23 while merging `main` into an old branch: rule `home-path` rejected the `git commit` that closed the merge. The rule reads the whole staged diff, and the merge staged the hook's own fixtures and documents from `main`, which hold example home paths. None was a real path, and each of those files was identical to `main`. A person can run the commit outside the hook; an unattended loop that resolves a conflict cannot.
+
+**Success criteria.**
+1. A merge commit whose matching lines are all already in a parent of the merge passes.
+2. A merge commit that adds a matching line found in no parent (for example, typed while resolving a conflict) is rejected.
+3. A commit that is not a merge behaves as before.
+4. The hook stays within its latency limit, and each new case has a fixture that lint runs.
+
+## The hook latency check fails on a loaded machine
+
+```yaml
+id: P190-hook-latency-gate
+title: Keep the hook latency check from failing the lint because of machine load
+links:
+  - scripts/lint_plugin.py
+  - scripts/loop_guard_selftest.py
+status: ready
+```
+
+Lint check 18 requires each allowed hook call to run in under 50 ms. On a loaded machine, or with several lints running at once, it fails with timings of 51 to 116 ms on an unchanged hook. On 2026-12-23 this made the lint fail during the load of other work, and made baseline rows of the outcome verifiers fail until they ran one at a time. A gate that runs the lint can block a unit that has no defect.
+
+**Success criteria.**
+1. With the CPUs saturated, lint on an unchanged tree reports no latency problem.
+2. A hook that is really slow (for example, an added delay of 100 ms) still fails the lint.
+3. The limit that the check enforces, and how it discounts load, are stated in one place.
