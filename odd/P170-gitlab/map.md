@@ -99,7 +99,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 | O-02 | A later tick sees a human merge and advances the item; lost local state is rebuilt from the loop's MRs | item advances; a fork MR or another author's MR is ignored | O-01 | delivered | medium |
 | O-03 | Pipeline results drive the item: green, pending, project failure, `infra` retry | stale pipeline is not green; a refused retry blocks as `infra` | O-01 | delivered | high |
 | O-04 | With `--auto-merge` a green MR is merged; without it nothing is merged | moved head refuses the merge; no merge-when-pipeline-succeeds ever | O-03 | delivered | high |
-| O-05 | A failed unit leaves a draft MR that an authorized person resumes by label or `/unblock` | notes below Developer, system notes and old notes are ignored | O-02 | pending | medium |
+| O-05 | A failed unit leaves a draft MR that an authorized person resumes by label or `/unblock` | notes below Developer, system notes and old notes are ignored | O-02 | delivered | medium |
 | O-06 | `workflow-status` and `backlog-archive` work on a GitLab repository | MR states are reported; an unreadable MR is reported, not guessed | O-02 | pending | low |
 
 ### 4.1 Requirements Traceability
@@ -126,6 +126,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 | 2026-12-23 | O-02 | A merged MR keeps its branch name and commit after branch deletion; the MR list is the only record of a delivered item then, so no new item may start without it | none |
 | 2026-12-23 | O-03 | A retry keeps the pipeline id and creation time and adds new jobs; GitLab masks its own tokens in traces | none |
 | 2026-12-23 | O-04 | Right after a push the pipeline may not exist yet; the GitHub merge rule checks neither the PR target branch nor refetches after a watch | candidate backlog item for GitHub |
+| 2026-12-23 | O-05 | Internal notes are visible to members only, so quoting one in the public MR description would leak it | none |
 
 ## 6. Decision Log
 
@@ -154,6 +155,7 @@ The advisor was unavailable: every consultation below is `self-decided`.
 | D-19 | deliver/O-03 | Review: a log that never downloads blocks the fix pass | After a second try with a longer timeout, the fix pass runs without the log | self-decided | A real failure must still get fixed or block |
 | D-20 | deliver/O-04 | Gate 1: approve the card (7 criteria, 3 steps) | Approved | self-decided | Four failure paths; no pending decision |
 | D-21 | deliver/O-04 | Review: a retargeted MR would merge into another branch | `pr-merge` requires `--base` and blocks on another target | self-decided | A merge cannot be undone |
+| D-22 | deliver/O-05 | Gate 1: approve the card (7 criteria, 4 steps); no operation posts a note | Approved | self-decided | The file source writes reports to the MR description only; fewer write paths |
 
 ## 7. Open Questions for the Requester
 
