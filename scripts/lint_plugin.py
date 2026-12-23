@@ -4809,6 +4809,10 @@ def _ac_repo(tmp: Path, case: AcCase) -> Path:
         elif operation == "link":
             (repo / path).unlink(missing_ok=True)
             (repo / path).symlink_to(rest[0])
+        elif operation == "submodule":
+            # The empty folder keeps the entry when the row's change is staged below.
+            (repo / path).mkdir()
+            _cg_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},{path}")
         else:
             (repo / rest[0]).parent.mkdir(parents=True, exist_ok=True)
             _cg_git(repo, "mv", path, rest[0])
@@ -4953,6 +4957,21 @@ def _ac_cases() -> List[AcCase]:
              "unsupported case layout: evals/c-agent/covers.txt"),
         full("L-link-cases", (("link", "linked", "evals"),),
              "unsupported case layout: linked", args(cases_dir="linked")),
+        full("L-link-prompt", (("link", "evals/c-skill/prompt.md", "../c-agent/prompt.md"),),
+             "unsupported case layout: evals/c-skill/prompt.md"),
+        full("L-link-yaml", (("link", "evals/c-agent/case.yaml", "../c-skill/case.yaml"),),
+             "unsupported case layout: evals/c-agent/case.yaml"),
+        full("L-submodule", (("submodule", "evals/c-sub"),),
+             "unsupported case layout: evals/c-sub"),
+        full("L-tags-twice",
+             (write("evals/c-none/prompt.md", "---\ntags: [smoke]\ntags: [smoke]\n---\nx\n"),),
+             "unsupported case layout: evals/c-none/prompt.md"),
+        full("L-unterminated", (write("evals/c-none/prompt.md", "---\ntags: [smoke]\nx\n"),),
+             "unsupported case layout: evals/c-none/prompt.md"),
+        # Unreadable only at the base: whether the case left the suite cannot be known.
+        full("L-base", (write("evals/c-agent/prompt.md", prompt("[manual]")), write("agents/a.md")),
+             "unsupported case layout: evals/c-agent/prompt.md",
+             extra={"evals/c-agent/prompt.md": prompt("smoke")}),
         ok("X-status", agent_a, declared_a, "c-skill", 1, command=status_command),
         config("C-empty", "empty command", command="\n"),
         config("C-lines", "command has more than one line", command="a {case}\nb\n"),

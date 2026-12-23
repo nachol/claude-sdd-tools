@@ -88,6 +88,7 @@ templates/agentic-backlog.yaml           commented example
 README.md, CLAUDE.md                     documentation
 evals/<smoke case>/covers.txt            declarations for the existing smoke cases
 evals/gate-affected-cases/               one new smoke case, with its own covers.txt
+backlog.md                               the item's corrected criteria (Appendix A)
 ```
 
 ### 3.2 Types and Enums

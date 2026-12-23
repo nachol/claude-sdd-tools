@@ -63,6 +63,8 @@ One run of `gate-affected-cases` on `claude-sonnet-5-6`, before the gate text ch
 
 16 broken copies, each made the lint exit 1 and name the expected row: M1 to M9 of the plan, plus M10 (links followed), M11 (own case folder not selected), M12 (declarations of non-suite cases count), M13 (undeclared cases skipped), M14 (a unit can claim an existing folder as a case), M15 (an empty suite is a subset) and M16 (entries that name nothing are accepted).
 
+After the first independent verification, six more rows and six more broken copies, each caught by its row: `L-base` (layout checked at `HEAD` only), `L-link-prompt`, `L-link-yaml`, `L-submodule`, `L-tags-twice` and `L-unterminated`. The helper did not change.
+
 ### NFR
 
 - NFR-1: one selection on this repository takes 0.4 s with 29 suite cases.

@@ -263,11 +263,11 @@ commands.affected_cases
 
 **Implementation Notes:**
 
-- Byte count: 83943 now. The rows go from 576 bytes to 584 with their newlines, so the file has 83951 bytes; the ceiling is 83952.
+- Byte count: 83943 now. The rows go from 576 bytes to 584 with their newlines, so the file has 83951 bytes; the ceiling is 83952. (After the review the row and the mask check changed again: the delivered file has 83943 bytes.)
 - Lint pins that touch these rows, all kept: `commands.preflight` and `commands.reuse_suite` as text, both row prefixes after the `commands.test_summary` row, and ``Only the literal `true` turns it on``. The anchor `a pre-flight run that ended on an API error` is in Infra failures, which does not change.
 - The mask and narrowing rule of the pre-flight stays in the two places that A-8 names. Do not edit them.
 
-**Done-when:** `wc -c < skills/agentic-backlog/SKILL.md` prints 83951; `grep -c 'names one case by design' skills/agentic-backlog/SKILL.md` prints 1; the lint prints exactly 7 problems (2 key mentions, 2 template lines, 1 README row, 2 README sentences).
+**Done-when:** `wc -c < skills/agentic-backlog/SKILL.md` prints 83951 at this step (83943 as delivered); `grep -c 'names one case by design' skills/agentic-backlog/SKILL.md` prints 1; the lint prints exactly 7 problems (2 key mentions, 2 template lines, 1 README row, 2 README sentences).
 
 ---
 
@@ -375,7 +375,8 @@ One entry per line, no comment, one final newline. This table replaces the one o
 | `backlog-archive-moves-done-items`, `-no-state`, `-proposes-done-items`, `-refuses-ignored-archive`, `-refuses-inflight` | `skills/backlog-archive/SKILL.md` |
 | `backlog-endpoint-keys`, `backlog-remote-mode-routing` | `skills/agentic-backlog/SKILL.md`, `references/backlog-rest-fallbacks.md` |
 | `backlog-reconstructs-from-pr-block` | `skills/agentic-backlog/SKILL.md`, **`references/backlog-rest-fallbacks.md`** |
-| `backlog-services-conflicted-pr`, `gate-cheaper-regates`, `gate-reads-test-summary`, `gate-step1-lint-segment` | `skills/agentic-backlog/SKILL.md`, `references/backlog-quality-gate.md` |
+| `backlog-services-conflicted-pr` | `skills/agentic-backlog/SKILL.md`, `references/backlog-quality-gate.md`, `references/backlog-rest-fallbacks.md` |
+| `gate-cheaper-regates`, `gate-reads-test-summary`, `gate-step1-lint-segment` | `skills/agentic-backlog/SKILL.md`, `references/backlog-quality-gate.md` |
 | `gate-fix-pass-handoff` | `skills/agentic-backlog/SKILL.md`, `references/backlog-quality-gate.md`, **`agents/implement-agent.md`** |
 | `docs-agent-reports-contract-drift` | `agents/docs-agent.md`, `references/contract-sweep.md` |
 | `qga-artifact-notes-fail`, `qga-artifact-notes-pass`, `qga-catches-weakened-test`, `qga-lists-every-contract-claim` | `agents/quality-gate-agent.md`, `references/defensive-programming.md`, `references/contract-sweep.md` |
