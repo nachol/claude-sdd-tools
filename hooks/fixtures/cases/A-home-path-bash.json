@@ -1,0 +1,10 @@
+{
+  "id": "A-home-path-bash",
+  "rule": "home-path",
+  "expected": "allow",
+  "note": "Rule 2 covers commits only: a command that commits nothing may name a home directory.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd \/home\/alice/repo && git status"
+  }
+}

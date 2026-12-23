@@ -1,0 +1,10 @@
+{
+  "id": "A-home-path-cd-commit",
+  "rule": "home-path",
+  "expected": "allow",
+  "note": "Rule 2 reads the command from the word commit on: the folder a commit runs in does not enter the commit.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd \/home\/alice/repo && git -C \/home\/alice/repo commit -m \"deliver\""
+  }
+}

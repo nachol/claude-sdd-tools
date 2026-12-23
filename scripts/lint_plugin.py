@@ -52,7 +52,7 @@ Checks, with the standard library only:
       (a ratchet that outcomes only lower), never above the 1.5.0 size; self-tested on every run.
   18. Hook contract: hooks/hooks.json has a PreToolUse group whose exact-name-alternation matcher
       covers Bash, Write and Edit (J-1); the handler command resolves to scripts/loop_guard.py;
-      both scripts, the four seed allow fixtures, the three rule-2 block fixtures and the rule-3
+      both scripts, the four seed allow fixtures, the six rule-2 fixtures and the rule-3
       fixtures (one block, two allow) exist; the loop skill names the hook and the home-directory and scripts/__pycache__ rules
       in its Forbidden section (same line); the README has a '### Hook' section that documents
       the disable path; the self-test Harness passes the semantic gate (SC-1) from a temporary
@@ -4312,7 +4312,8 @@ HOOK_DISABLE = "disable"                         # normalized README disable-pat
 HOOK_FIXTURES = "hooks/fixtures/cases"
 HOOK_FORBIDDEN = "Forbidden, always:"
 HOOK_SEED_IDS = {"A-bash-branch", "A-bash-lint", "A-commit-py", "A-write-report"}
-HOOK_RULE2_IDS = {"B-home-path-argv", "B-home-path-diff", "B-home-path-write"}
+HOOK_RULE2_IDS = {"B-home-path-argv", "B-home-path-diff", "A-home-path-write", "A-home-path-edit",
+                  "A-home-path-bash", "A-home-path-cd-commit"}
 HOOK_SKILL_RULE2 = "home-directory"          # normalized rule-2 token in the Forbidden section
 WIRED_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                                 "wired_hook_homepath.py")
@@ -4341,7 +4342,7 @@ def _hook_matches(tools: Set[str], matcher: str) -> bool:
 def check_hook_contract(root: Path) -> None:
     """Check 18 — hook contract (O-01 + O-02 + O-03): the PreToolUse hook covers Bash/Write/Edit
     with an exact-name alternation, its handler command resolves to scripts/loop_guard.py,
-    both scripts, the three rule-2 block fixtures and the rule-3 fixtures (one block, two allow)
+    both scripts, the rule-2 fixtures (two block, four allow) and the rule-3 fixtures (one block, two allow)
     exist, the loop skill names
     the hook and the home-directory and scripts/__pycache__ rules (same line) in its Forbidden
     section, the README has the '### Hook' section and a disable path, the self-test Harness

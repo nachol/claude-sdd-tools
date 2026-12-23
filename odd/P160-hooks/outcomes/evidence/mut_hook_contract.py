@@ -75,7 +75,7 @@ B_HOME_ARGV = "B-home-path-argv.json"
 B_PYCACHE = "B-pycache-staged.json"
 ALLOW_FIXTURES = (
     "A-bash-branch.json", "A-bash-lint.json", "A-commit-py.json", "A-write-report.json",
-    "B-home-path-argv.json", "B-home-path-diff.json", "B-home-path-write.json",
+    "B-home-path-argv.json", "B-home-path-diff.json", "A-home-path-write.json",
     "B-pycache-staged.json", "A-pycache-clean.json", "A-pycache-near.json",
 )
 HOOK_PREFIX = "hook contract: "
