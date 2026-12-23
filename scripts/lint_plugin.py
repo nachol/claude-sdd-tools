@@ -69,6 +69,9 @@ Checks, with the standard library only:
       (detect, login, create, body, branch); tick-start step 1 of the agentic-backlog skill
       routes to the Provider section; references/backlog-gitlab.md names every operation that
       `commands` prints; neither it nor the helper names a porcelain glab MR or CI command.
+      The workflow-status skill routes gitlab.com to references/workflow-status-gitlab.md,
+      which holds its pinned rules, names exactly the read operations it needs (no other
+      helper operation) and no porcelain glab MR or CI command.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -5285,6 +5288,23 @@ FG_RETIRED: Tuple[str, ...] = ("MR state is not available on GitLab yet", "its C
                                "not available yet", "cannot be turned into a draft yet")
 FG_FORBIDDEN: Tuple[str, ...] = ("glab mr", "glab ci")                  # R-2: `glab api` only
 
+# The GitLab part of workflow-status (card: odd/P170-gitlab/outcomes/O-06-gitlab-status-and-archive.md).
+FG_STATUS_SKILL = "skills/workflow-status/SKILL.md"
+FG_STATUS_REF = "references/workflow-status-gitlab.md"
+FG_STATUS_ROUTE = (
+    "**GitLab.** Run `git remote get-url origin | sed -E "
+    "'s#^[A-Za-z+]+://##; s#^[^/]*@##; s#[:/].*##'` first: it prints only the host of `origin`, "
+    "because the URL can hold a credential. Only when that host is `gitlab.com`, read "
+    "`${CLAUDE_PLUGIN_ROOT}/references/workflow-status-gitlab.md` before the list below: it replaces "
+    "every `gh` command of this skill, and `gh` is never run.")
+FG_STATUS_RULES: Tuple[str, ...] = (                # pinned in the status reference, each on one line
+    "Run no other operation of the helper: the others can write or are not needed here",
+    "MR not checked: <item> — <the helper's line>",
+    "Never guess the state or the CI of an MR that was not read",
+    'an item with no state entry is "not checked", never "ready"',
+)
+FG_STATUS_OPERATIONS: Tuple[str, ...] = ("login", "loop-prs", "pr-state", "pr-body", "ci-state")
+
 
 def _forge_findings(skill: str, reference: str, operations: Tuple[str, ...]) -> List[Tuple[str, str]]:
     """Pure core of check 20: (file, message) pairs, [] when clean. An operation is named
@@ -5306,6 +5326,62 @@ def _forge_findings(skill: str, reference: str, operations: Tuple[str, ...]) -> 
     found += [(FG_REF, f"lacks the rule '{rule}'") for rule in FG_RULES if rule not in reference]
     found += [(FG_REF, f"has the retired text '{text}'") for text in FG_RETIRED if text in reference]
     return found
+
+
+def _forge_status_findings(skill: str, reference: str, operations: Tuple[str, ...]) -> List[Tuple[str, str]]:
+    """(file, message) pairs for the GitLab part of workflow-status, [] when clean.
+
+    Validates:  none — internal, texts read by check_forge_contract (unreadable text arrives as "")
+    Fails with: never raises; every violation -> one (file, message) pair
+    Invariants: pure
+    """
+    found: List[Tuple[str, str]] = []
+    if FG_STATUS_ROUTE not in skill:
+        found.append((FG_STATUS_SKILL, "lacks the GitLab route"))
+    found += [(FG_STATUS_REF, f"lacks the rule '{rule}'") for rule in FG_STATUS_RULES if rule not in reference]
+    for name in FG_STATUS_OPERATIONS:
+        if not re.search("`" + re.escape(name) + "(?=[ `])", reference):
+            found.append((FG_STATUS_REF, f"operation '{name}' is not named"))
+        if name not in operations:
+            found.append((FG_STATUS_REF, f"operation '{name}' is not one of the helper's"))
+    for name in operations:
+        whole_word = r"(?<![\w-])" + re.escape(name) + r"(?![\w-])"
+        if name not in FG_STATUS_OPERATIONS and re.search(whole_word, reference):
+            found.append((FG_STATUS_REF, f"names the operation '{name}'"))
+    found += [(FG_STATUS_REF, f"names '{phrase}'") for phrase in FG_FORBIDDEN if phrase in reference]
+    return found
+
+
+def _selftest_forge_status() -> List[str]:
+    """In-memory mutants of a clean status fixture: each must give its finding.
+
+    Validates:  none — internal, called by _selftest_forge only
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected";
+                findings on the fixture -> "self-test: status fixture not clean"
+    Invariants: reads and writes no file
+    """
+    skill = FG_STATUS_ROUTE + "\n"
+    named = "".join(f"`{name}`\n" for name in FG_STATUS_OPERATIONS)
+    reference = named + "".join(rule + "\n" for rule in FG_STATUS_RULES)
+    operations = FG_STATUS_OPERATIONS + ("pr-merge",)
+    cases: List[Tuple[str, str, str, Tuple[str, ...], str]] = [
+        ("status-route", "", reference, operations, "lacks the GitLab route"),
+        ("status-unnamed", skill, reference.replace("`login`", "login"), operations,
+         "operation 'login' is not named"),
+        ("status-unknown", skill, reference, operations[1:],
+         f"operation '{operations[0]}' is not one of the helper's"),
+        ("status-other", skill, reference + "run pr-merge here\n", operations,
+         "names the operation 'pr-merge'"),
+    ]
+    cases += [(f"status-phrase-{index}", skill, reference + phrase + "\n", operations, f"names '{phrase}'")
+              for index, phrase in enumerate(FG_FORBIDDEN)]
+    cases += [(f"status-rule-{index}", skill, reference.replace(rule, ""), operations,
+               f"lacks the rule '{rule}'") for index, rule in enumerate(FG_STATUS_RULES)]
+    failures = [f"self-test: {label} not detected" for label, mutant, text, names, expected in cases
+                if expected not in [message for _, message in _forge_status_findings(mutant, text, names)]]
+    if _forge_status_findings(skill, reference, operations):
+        failures.append("self-test: status fixture not clean")
+    return failures
 
 
 def _selftest_forge() -> List[str]:
@@ -5335,11 +5411,11 @@ def _selftest_forge() -> List[str]:
                 if expected not in [message for _, message in _forge_findings(mutant, text, operations)]]
     if _forge_findings(skill, reference, operations):
         failures.append("self-test: fixture not clean")
-    return failures
+    return failures + _selftest_forge_status()
 
 
 def check_forge_contract(root: Path) -> None:
-    """Check 20: self-test green, step 1 routed, reference complete.
+    """Check 20: self-test green, step 1 routed, reference complete, workflow-status GitLab part.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; each violation -> one report line with FG_PREFIX
@@ -5369,6 +5445,9 @@ def check_forge_contract(root: Path) -> None:
             if code != 0 or not operations:
                 fail(FG_HELPER, f"`commands` failed (exit {code})")
     for rel, message in _forge_findings(_cg_read(root, OD_CORE), _cg_read(root, FG_REF), operations):
+        fail(rel, message)
+    for rel, message in _forge_status_findings(_cg_read(root, FG_STATUS_SKILL), _cg_read(root, FG_STATUS_REF),
+                                               operations):
         fail(rel, message)
     for phrase in FG_FORBIDDEN:
         if phrase in _cg_read(root, FG_HELPER):
