@@ -21,6 +21,9 @@ Usage (the working directory is the repository):
   ci-log --job <id>                {"job": <int>, "truncated": <bool>, "log": <str>}
   ci-rerun --number <n> --head <sha>
                                    {"started": <bool>, "state": <str>}
+  pr-merge --number <n> --head <sha> --base <branch>
+                                   {"result": "merged"|"waiting"|"blocked",
+                                    "reason": <str|null>, "pr": <MR>}
   commands                         one operation name per line
 
   <MR> = {"number", "state", "isDraft", "url", "headRefName", "headRefOid",
@@ -35,7 +38,8 @@ rejected) or 'forge: <operation>: unsupported (host <host>)'. Exit 2: usage or i
 'forge: <operation>: usage (<fixed text>)', no call made.
 
 Text from `glab`, `gh` or `git` and the origin URL are never printed. Writes no file, changes
-no ref, sends no call that merges an MR. Standard library only; Python >= 3.8.
+no ref. Only pr-merge sends a call that merges an MR; no call sets auto-merge. Standard
+library only; Python >= 3.8.
 """
 from __future__ import annotations
 
@@ -53,7 +57,7 @@ from typing import (IO, Callable, Dict, FrozenSet, List, NamedTuple, NoReturn, O
 from urllib.parse import quote
 
 OPERATIONS: Tuple[str, ...] = ("detect", "login", "pr-state", "pr-for-branch", "loop-prs", "pr-create",
-                               "pr-body", "pr-edit-body", "ci-state", "ci-log", "ci-rerun")
+                               "pr-body", "pr-edit-body", "ci-state", "ci-log", "ci-rerun", "pr-merge")
 LOOP_BRANCH_PREFIX = "agent/"
 GITLAB_HOST = "gitlab.com"
 GITHUB_HOST = "github.com"
@@ -73,6 +77,9 @@ INFRA_REASONS: FrozenSet[str] = frozenset((
     "stuck_pending_with_matching_runners", "stuck_pending_no_matching_runners",
     "no_updates_running", "no_updates_canceling", "runner_external_dependency_failure",
     "runner_interrupted", "runtime_environment_unavailable", "job_router_failure"))
+MERGE_WAITING: FrozenSet[str] = frozenset((
+    "unchecked", "checking", "preparing", "approvals_syncing", "ci_still_running",
+    "conflict", "need_rebase"))
 MAX_LOG_BYTES, MAX_LOG_CHARS = 262_144, 20_000
 MAX_JOB_NAME_CHARS = 255
 
@@ -596,6 +603,16 @@ def ci_state(project: str, number: int, head: str, timeout: int) -> Dict[str, ob
                 error; sends no write
     """
     mr = api("GET", _mr_path(project, number), None, timeout)
+    return _ci_result(project, number, mr, head, timeout)
+
+
+def _ci_result(project: str, number: int, mr: object, head: str, timeout: int) -> Dict[str, object]:
+    """<CI> for an MR answer that was already read; the body of ci_state after its first read.
+
+    Validates:  as ci_state
+    Fails with: as ci_state
+    Invariants: as ci_state
+    """
     sha = str(_field(mr, "sha", str))
     if not isinstance(mr, dict):
         raise ForgeError("rejected")
@@ -746,6 +763,84 @@ def ci_rerun(project: str, number: int, head: str, timeout: int) -> Dict[str, ob
     return {"started": True, "state": found["state"]}
 
 
+def _merge_gate(project: str, number: int, mr: object, head: str, base: str,
+                timeout: int) -> Optional[Dict[str, object]]:
+    """The output of pr-merge by the gate table, or None when nothing prevents the merge.
+
+    Validates:  the MR -> as normalize and, while it is open, as ci_state;
+                `detailed_merge_status` -> text, read only when no earlier row matched
+    Fails with: the classes of ci_state
+    Invariants: sends no write; the first matching row decides
+    """
+    found = normalize(mr)
+
+    def stop(result: str, reason: object = None) -> Dict[str, object]:
+        return {"result": result, "reason": reason, "pr": found}
+
+    # normalize maps `locked` to OPEN, so the raw state is read here.
+    state = _field(mr, "state", str)
+    if state == "merged":
+        return stop("merged")
+    if state == "locked":
+        return stop("waiting", "merging")
+    if state == "closed":
+        return stop("blocked", "not_open")
+    # The loop gated the branch against `base`; a retargeted MR must not be merged.
+    if _field(mr, "target_branch", str) != base:
+        return stop("blocked", "other-target")
+    ci = _ci_result(project, number, mr, head, timeout)
+    if ci["state"] != "green":
+        return stop("waiting" if ci["state"] == "pending" else "blocked", ci["reason"])
+    if found["isDraft"]:
+        return stop("blocked", "draft_status")
+    status = str(_field(mr, "detailed_merge_status", str))
+    if status == "mergeable":
+        return None
+    if status in MERGE_WAITING:
+        return stop("waiting", status)
+    return stop("blocked", status if _REASON.fullmatch(status) else "unknown")
+
+
+def pr_merge(project: str, number: int, head: str, base: str, timeout: int) -> Dict[str, object]:
+    """Merge MR `number` at commit `head`, once, when its CI is green and GitLab says it is mergeable.
+
+    Validates:  as _merge_gate
+    Fails with: the classes of ci_state; merge call 401 or 403 -> permission; 400 -> rejected;
+                404 -> not-found; no answer, 429 or 5xx, with the MR still open and no obstacle
+                -> transient; a failed read after the merge call -> the class of that read
+    Invariants: at most one write, the merge call, never repeated; no write unless the gate
+                passes; the body is exactly {"sha": head}; "merged" only when an MR read says so
+    """
+    path = _mr_path(project, number)
+    stopped = _merge_gate(project, number, api("GET", path, None, timeout), head, base, timeout)
+    if stopped is not None:
+        return stopped
+    failure: Optional[ForgeError] = None
+    try:
+        api("PUT", f"{path}/merge", {"sha": head}, timeout)
+    except ForgeError as error:
+        # The read before succeeded with this login: 401 means the user may not accept the MR.
+        if error.status == 401:
+            raise ForgeError("permission") from error
+        if error.status in (400, 403, 404) or error.kind == "unavailable":
+            raise
+        failure = error
+    # Neither a success body nor a lost answer is trusted: a second read decides.
+    mr = api("GET", path, None, timeout)
+    stopped = _merge_gate(project, number, mr, head, base, timeout)
+    if stopped is not None:
+        return stopped
+    if failure is not None and failure.kind == "transient":
+        raise failure
+    if failure is None or failure.status is None:       # accepted, or an answer that is not JSON
+        result, reason = "waiting", "merging"
+    elif failure.status == 409:                         # the MR `sha` may lag
+        result, reason = "waiting", "head-moved"
+    else:
+        result, reason = "blocked", "refused"
+    return {"result": result, "reason": reason, "pr": normalize(mr)}
+
+
 # --- CLI ---------------------------------------------------------------------
 
 def _full_title(title: str, draft: bool) -> str:
@@ -873,10 +968,11 @@ def _parser() -> _Parser:
     create.add_argument("--head", type=_ref("--head"), required=True)
     create.add_argument("--title", required=True)
     create.add_argument("--draft", action="store_true")
-    for name in ("ci-state", "ci-rerun"):
+    commands["pr-merge"].add_argument("--base", type=_ref("--base"), required=True)
+    for name in ("ci-state", "ci-rerun", "pr-merge"):
         commands[name].add_argument("--head", type=_commit("--head"), required=True)
     commands["ci-log"].add_argument("--job", type=_integer("--job", _MAX_JOB_ID), required=True)
-    for name in ("pr-state", "pr-body", "pr-edit-body", "ci-state", "ci-rerun"):
+    for name in ("pr-state", "pr-body", "pr-edit-body", "ci-state", "ci-rerun", "pr-merge"):
         commands[name].add_argument("--number", type=_integer("--number", _MAX_NUMBER), required=True)
     for name in ("pr-create", "pr-edit-body"):
         commands[name].add_argument("--body-file", required=True)
@@ -915,6 +1011,8 @@ def _run(args: argparse.Namespace) -> object:
         return ci_log(project, args.job, args.timeout)
     if operation == "ci-rerun":
         return ci_rerun(project, args.number, args.head, args.timeout)
+    if operation == "pr-merge":
+        return pr_merge(project, args.number, args.head, args.base, args.timeout)
     return pr_edit_body(project, args.number, body, args.timeout)
 
 

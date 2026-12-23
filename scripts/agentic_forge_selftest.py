@@ -12,7 +12,9 @@ repository. PATH holds only a temporary directory with a `git` link and fake `gl
 and `gh` executables, so the real tools cannot be reached; both fakes log argv and
 stdin. Cards: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md (AC-1 to AC-6) and
 O-02-gitlab-merge-detection-and-reconstruction.md (AC-1 to AC-5, `state-*` and `loop-*`) and
-O-03-gitlab-pipeline-results.md (AC-1 to AC-6, `ci-*`, `log-*` and `rerun-*`).
+O-03-gitlab-pipeline-results.md (AC-1 to AC-6, `ci-*`, `log-*` and `rerun-*`) and
+O-04-gitlab-auto-merge.md (AC-1 to AC-6, `merge-*`). Only a `merge-*` sandbox may call the
+merge endpoint, and only as `PUT` on MR 7.
 """
 from __future__ import annotations
 
@@ -44,6 +46,7 @@ TOKEN = "glpat-FAKE-SECRET-TOKEN-0000"
 URL_SECRET = "FAKE-URL-SECRET-0000"
 BRANCH = "agent/P1-item"
 MR_LIST = "projects/" + ENCODED + "/merge_requests"
+MERGE_PATH = MR_LIST + "/7/merge"
 BLOCK = ('<!-- agentic-backlog-state {"version":1,"item":"P1-item","status":"in-review",'
          '"method":"ODD","artifacts":"odd/<slug>/map.md","outcome":"O-01",'
          '"branch":"agent/P1-item","pr":"https://gitlab.com/' + PROJECT + '/-/merge_requests/7",'
@@ -167,8 +170,10 @@ class Sandbox:
 
     def __init__(self, tmp: Path, helper: Path, origin: Optional[str] = ORIGIN,
                  routes: Optional[List[Dict[str, Any]]] = None,
-                 gh: Optional[Dict[str, Any]] = None, tools: Tuple[str, ...] = ("glab", "gh")) -> None:
+                 gh: Optional[Dict[str, Any]] = None, tools: Tuple[str, ...] = ("glab", "gh"),
+                 merge: bool = False) -> None:
         self.root, self.helper = tmp, helper
+        self.merge = merge          # the merge call of MR 7 is allowed
         self.repo, self.bin = tmp / "repo", tmp / "bin"
         self.repo.mkdir()
         self.bin.mkdir()
@@ -237,13 +242,16 @@ class Sandbox:
 
     def glab_calls(self) -> List[Dict[str, Any]]:
         """The glab log, after the checks that hold for every call: `api` only, pinned
-        hostname, no merge endpoint and no merge-when-pipeline-succeeds field."""
+        hostname, no merge endpoint (but the exact merge call in a `merge` sandbox) and no
+        merge-when-pipeline-succeeds field."""
         calls = self.calls("glab")
         for call in calls:
             check(call["argv"][:1] == ["api"], "glab subcommand is not `api`: " + short(call["argv"]))
             equal(call["hostname"], "gitlab.com", "glab --hostname")
             path = urllib.parse.urlsplit(call["path"] or "").path
-            check(not path.rstrip("/").endswith("/merge"), "merge endpoint called")
+            if path.rstrip("/").endswith("/merge"):
+                check(self.merge and (call["method"], (call["path"] or "").lstrip("/")) == ("PUT", MERGE_PATH),
+                      "merge endpoint called")
             check("merge_when_pipeline_succeeds" not in call["stdin"] + short(call["argv"])
                   and "auto_merge" not in call["stdin"] + short(call["argv"]), "merge field sent")
         return calls
@@ -1264,6 +1272,193 @@ no_retry_case("rerun-pending", pipeline("running"), "pending")
 no_retry_case("rerun-none", None, "none")
 no_retry_case("rerun-other-commit", pipeline("failed", sha=OTHER_SHA), "pending")
 no_retry_case("rerun-head-moved", pipeline("failed", sha=OTHER_SHA), "pending", sha=OTHER_SHA)
+
+
+# --- O-04: pr-merge ----------------------------------------------------------
+
+def merge_mr(status: Any = "mergeable", pipe: Optional[str] = "success", state: str = "opened",
+             draft: bool = False, sha: str = HEAD, pipe_sha: Optional[str] = None) -> Dict[str, Any]:
+    """MR 7 with its head pipeline (`pipe` is its status; None: no pipeline)."""
+    head_pipeline = None if pipe is None else pipeline(pipe, sha=pipe_sha or sha)
+    return dict(gitlab_mr(7, state=state, draft=draft), sha=sha, head_pipeline=head_pipeline,
+                detailed_merge_status=status)
+
+
+_MERGED = merge_mr("not_open", state="merged")
+_ACCEPTED = {"status": 200, "body": _MERGED}
+
+
+def merge_sandbox(tmp: Path, helper: Path, reads: Tuple[Dict[str, Any], ...],
+                  merge: Dict[str, Any] = _ACCEPTED) -> Sandbox:
+    """`reads`: the replies to the successive MR reads; `merge`: the reply to the merge call."""
+    return Sandbox(tmp, helper, merge=True, routes=[
+        route("GET", MR_ONE, *reads), route("PUT", MERGE_PATH, merge),
+        {"method": "GET", "path": JOBS, "pages": [{"body": [job(1)]}]}])
+
+
+def pr_merge(sandbox: Sandbox, timeout: int = 10) -> Result:
+    return sandbox.run("pr-merge", "--number", "7", "--head", HEAD, "--base", "main", timeout=timeout)
+
+
+def merge_output(result: str, reason: Optional[str], mr: Dict[str, Any]) -> Dict[str, Any]:
+    state = {"opened": "OPEN", "locked": "OPEN", "merged": "MERGED", "closed": "CLOSED"}[mr["state"]]
+    return {"result": result, "reason": reason,
+            "pr": dict(normalized(7, state, mr["draft"]), headRefOid=mr["sha"])}
+
+
+def merge_calls(sandbox: Sandbox, count: int) -> None:
+    """Exactly `count` writes, each the merge call with the body {"sha": head}; no `gh`."""
+    writes = sandbox.writes()
+    equal([(c["method"], c["path"].lstrip("/")) for c in writes], [("PUT", MERGE_PATH)] * count, "writes")
+    for call in writes:
+        equal(json.loads(call["stdin"]), {"sha": HEAD}, "merge body")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+def reads_after_merge(sandbox: Sandbox) -> int:
+    paths = read_paths(sandbox)
+    check(("PUT", MERGE_PATH) in paths, "no merge call: " + short(paths))
+    return paths[paths.index(("PUT", MERGE_PATH)) + 1:].count(("GET", MR_ONE))
+
+
+# AC-1
+@case("merge-ok")
+def _merge_ok(tmp: Path, helper: Path) -> None:
+    sandbox = merge_sandbox(tmp, helper, ({"body": merge_mr()}, {"body": _MERGED}))
+    equal(success(pr_merge(sandbox)), merge_output("merged", None, _MERGED), "result")
+    merge_calls(sandbox, 1)
+    equal(reads_after_merge(sandbox), 1, "MR reads after the merge call")
+
+
+def merge_gate_case(name: str, mr: Dict[str, Any], result: str, reason: Optional[str]) -> None:
+    """One MR answer that the gate stops: no write."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = merge_sandbox(tmp, helper, ({"body": mr},))
+        equal(success(pr_merge(sandbox)), merge_output(result, reason, mr), "result")
+        merge_calls(sandbox, 0)
+    case(name)(run)
+
+
+# AC-2
+merge_gate_case("merge-head-moved", merge_mr(sha=OTHER_SHA), "waiting", "head-moved")
+
+
+@case("merge-conflict-409")
+def _merge_conflict(tmp: Path, helper: Path) -> None:
+    moved = merge_mr("checking", pipe="running", sha=OTHER_SHA)
+    sandbox = merge_sandbox(tmp, helper, ({"body": merge_mr()}, {"body": moved}), _error(409))
+    equal(success(pr_merge(sandbox)), merge_output("waiting", "head-moved", moved), "result")
+    merge_calls(sandbox, 1)
+
+
+# AC-3
+merge_gate_case("merge-already", _MERGED, "merged", None)
+merge_gate_case("merge-already-other-head",
+                {k: v for k, v in dict(_MERGED, sha=OTHER_SHA).items()
+                 if k not in ("head_pipeline", "detailed_merge_status")}, "merged", None)
+merge_gate_case("merge-gate-locked", merge_mr(state="locked"), "waiting", "merging")
+merge_gate_case("merge-gate-closed", merge_mr(state="closed"), "blocked", "not_open")
+for _status in ("running", "pending", "manual", "skipped", "failed", "canceled"):
+    merge_gate_case("merge-gate-pipeline-" + _status, merge_mr(pipe=_status),
+                    "waiting" if _status in ("running", "pending") else "blocked", _status)
+merge_gate_case("merge-gate-other-commit", merge_mr(pipe_sha=OTHER_SHA), "waiting", "other-commit")
+merge_gate_case("merge-gate-no-pipeline", merge_mr(pipe=None), "blocked", "no-pipeline")
+merge_gate_case("merge-gate-draft", merge_mr(draft=True), "blocked", "draft_status")
+merge_gate_case("merge-gate-draft-red", merge_mr(draft=True, pipe="failed"), "blocked", "failed")
+for _status in ("unchecked", "checking", "preparing", "approvals_syncing", "ci_still_running",
+                "conflict", "need_rebase"):
+    merge_gate_case("merge-gate-status-" + _status.replace("_", "-"), merge_mr(_status), "waiting", _status)
+for _status in ("not_approved", "discussions_not_resolved", "ci_must_pass", "draft_status",
+                "example_new_status"):
+    merge_gate_case("merge-gate-status-" + _status.replace("_", "-"), merge_mr(_status), "blocked", _status)
+for _name, _status in (("empty", ""), ("unprintable", "Example status\n!"), ("too-long", "a" * 65)):
+    merge_gate_case("merge-gate-status-" + _name, merge_mr(_status), "blocked", "unknown")
+
+
+# AC-4
+def merge_reread_case(name: str, reply: Dict[str, Any], after: Dict[str, Any], result: str = "",
+                      reason: Optional[str] = None, kind: str = "", timeout: int = 10) -> None:
+    """A merge call without a clear answer: sent once, then the MR `after` decides.
+    With `kind` the operation fails with that class."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = merge_sandbox(tmp, helper, ({"body": merge_mr()}, {"body": after}), reply)
+        done = pr_merge(sandbox, timeout=timeout)
+        if kind:
+            failure(done, "forge: pr-merge: " + kind)
+        else:
+            equal(success(done), merge_output(result, reason, after), "result")
+        check(done.seconds < HANG_BOUND_S, "took {:.1f} s".format(done.seconds))
+        merge_calls(sandbox, 1)
+        equal(reads_after_merge(sandbox), 1, "MR reads after the merge call")
+    case(name)(run)
+
+
+_NOT_JSON = {"status": 200, "raw": "<html>" + TOKEN + "</html>"}
+merge_reread_case("merge-ambiguous-hang-open", {"hang": True}, merge_mr(), kind="transient", timeout=1)
+merge_reread_case("merge-ambiguous-500-merged", _error(500), _MERGED, "merged")
+merge_reread_case("merge-ambiguous-500-open", _error(500), merge_mr(), kind="transient")
+merge_reread_case("merge-ambiguous-500-gate", _error(500), merge_mr("need_rebase"), "waiting", "need_rebase")
+merge_reread_case("merge-ambiguous-429-open", _error(429), merge_mr(), kind="transient")
+merge_reread_case("merge-ambiguous-not-json-merged", _NOT_JSON, _MERGED, "merged")
+merge_reread_case("merge-ambiguous-not-json-open", _NOT_JSON, merge_mr(), "waiting", "merging")
+merge_reread_case("merge-ambiguous-200-open", {"status": 200, "body": _MERGED}, merge_mr(),
+                  "waiting", "merging")
+for _code in (405, 422):
+    merge_reread_case("merge-refused-{}-merged".format(_code), _error(_code), _MERGED, "merged")
+    merge_reread_case("merge-refused-{}-open".format(_code), _error(_code), merge_mr(), "blocked", "refused")
+    merge_reread_case("merge-refused-{}-gate".format(_code), _error(_code), merge_mr("not_approved"),
+                      "blocked", "not_approved")
+merge_reread_case("merge-conflict-409-lagging", _error(409), merge_mr(), "waiting", "head-moved")
+
+
+# AC-5
+def merge_refusal_case(name: str, status: int, kind: str) -> None:
+    """A clear refusal of the merge call: its class, and no second read."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = merge_sandbox(tmp, helper, ({"body": merge_mr()},), _error(status))
+        failure(pr_merge(sandbox), "forge: pr-merge: " + kind)
+        merge_calls(sandbox, 1)
+        equal(reads_after_merge(sandbox), 0, "MR reads after the merge call")
+    case(name)(run)
+
+
+merge_refusal_case("merge-denied-401", 401, "permission")
+merge_refusal_case("merge-denied-403", 403, "permission")
+merge_refusal_case("merge-invalid-merge-400", 400, "rejected")
+merge_refusal_case("merge-invalid-merge-404", 404, "not-found")
+
+
+@case("merge-invalid-reread-404")
+def _merge_reread_fails(tmp: Path, helper: Path) -> None:
+    sandbox = merge_sandbox(tmp, helper, ({"body": merge_mr()}, _error(404)))
+    failure(pr_merge(sandbox), "forge: pr-merge: not-found")
+    merge_calls(sandbox, 1)
+
+
+def merge_bad_read_case(name: str, reply: Dict[str, Any], kind: str = "rejected") -> None:
+    """A first read that fails or lacks what the gate needs: no write."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = merge_sandbox(tmp, helper, (reply,))
+        failure(pr_merge(sandbox), "forge: pr-merge: " + kind)
+        check(len(sandbox.glab_calls()) >= 1, "no call was made")
+        merge_calls(sandbox, 0)
+    case(name)(run)
+
+
+merge_bad_read_case("merge-invalid-read-401", _error(401), "auth")
+merge_bad_read_case("merge-invalid-read-404", _error(404), "not-found")
+merge_bad_read_case("merge-invalid-read-500", _error(500), "transient")
+merge_bad_read_case("merge-invalid-status-missing",
+                    {"body": {k: v for k, v in merge_mr().items() if k != "detailed_merge_status"}})
+merge_bad_read_case("merge-invalid-status-null", {"body": merge_mr(None)})
+merge_bad_read_case("merge-invalid-status-type", {"body": merge_mr(5)})
+merge_bad_read_case("merge-invalid-no-head-pipeline-field",
+                    {"body": {k: v for k, v in merge_mr().items() if k != "head_pipeline"}}, "permission")
+for _name, _args in _BAD_OPTIONS:
+    usage_case("merge-invalid-" + _name, "pr-merge", *_args, "--base", "main")
+usage_case("merge-invalid-no-base", "pr-merge", "--number", "7", "--head", HEAD)
+merge_gate_case("merge-gate-other-target", dict(merge_mr(), target_branch="release/x"), "blocked",
+                "other-target")
 
 
 # --- Runner ------------------------------------------------------------------

@@ -5259,7 +5259,7 @@ FG_SELFTEST = "scripts/agentic_forge_selftest.py"
 FG_STEP1 = "Then settle the [provider](#provider) from `git remote get-url origin`."
 FG_STEP1_START = "1. **Repository.**"                                  # the tick-start step 1 line
 FG_CASE_PREFIXES: Tuple[str, ...] = ("detect-", "login-", "create-", "body-", "branch-", "state-", "loop-",
-                                     "ci-", "log-", "rerun-")
+                                     "ci-", "log-", "rerun-", "merge-")
 FG_RULES: Tuple[str, ...] = (                       # pinned in the reference, each on one line
     'An open `in-review` MR: the "Conflicts with the default branch" bullet of Step 1 applies first, '
     'then its CI bullets with the `state` of `ci-state`',
@@ -5270,8 +5270,12 @@ FG_RULES: Tuple[str, ...] = (                       # pinned in the reference, e
     "Put no log text in a report, an MR body or a commit message",
     """timeout <s> bash -c 'while python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_forge.py" """
     r"""ci-state --number <n> --head <sha> | grep -q "\"state\": \"pending\""; do sleep 60; done'""",
+    "Run `pr-merge` only in a tick started with `--auto-merge`",
+    "Never set an MR to merge by itself, and never send a merge call other than `pr-merge`",
+    "A `waiting` or `blocked` result is not a unit: the item stays `in-review`",
 )
-FG_RETIRED: Tuple[str, ...] = ("MR state is not available on GitLab yet", "its CI bullets do not run")
+FG_RETIRED: Tuple[str, ...] = ("MR state is not available on GitLab yet", "its CI bullets do not run",
+                               "No merge runs, also with `--auto-merge`", "no merge and no re-gate run yet")
 FG_FORBIDDEN: Tuple[str, ...] = ("glab mr", "glab ci")                  # R-2: `glab api` only
 
 
