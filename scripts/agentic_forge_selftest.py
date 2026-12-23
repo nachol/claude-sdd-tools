@@ -11,12 +11,14 @@ Each case runs the helper as a subprocess (never imports it) inside a throwaway 
 repository. PATH holds only a temporary directory with a `git` link and fake `glab`
 and `gh` executables, so the real tools cannot be reached; both fakes log argv and
 stdin. Cards: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md (AC-1 to AC-6) and
-O-02-gitlab-merge-detection-and-reconstruction.md (AC-1 to AC-5, `state-*` and `loop-*`).
+O-02-gitlab-merge-detection-and-reconstruction.md (AC-1 to AC-5, `state-*` and `loop-*`) and
+O-03-gitlab-pipeline-results.md (AC-1 to AC-6, `ci-*`, `log-*` and `rerun-*`).
 """
 from __future__ import annotations
 
 import json
 import os
+import runpy
 import shutil
 import signal
 import subprocess
@@ -75,7 +77,7 @@ with open(os.path.join(root, "scenario.json"), encoding="utf-8") as handle:
 log = os.path.join(root, name + ".log")
 with open(log, "a", encoding="utf-8") as handle:
     handle.write(json.dumps({"argv": argv, "stdin": stdin, "method": method,
-                             "hostname": hostname, "path": path}) + "\n")
+                             "hostname": hostname, "path": path, "pid": os.getpid()}) + "\n")
 if name == "gh":
     spec = scenario["gh"]
     if spec.get("hang"):
@@ -115,7 +117,16 @@ if reply.get("stateful"):
         with open(store, encoding="utf-8") as handle:
             body = dict(body, description=handle.read())
 status = reply.get("status", 200)
-sys.stdout.write(reply["raw"] if "raw" in reply else json.dumps(body))
+if "file" in reply:
+    sys.stderr.write("n" * reply.get("noise", 0))
+    sys.stderr.flush()
+    with open(reply["file"], "rb") as handle:
+        sys.stdout.buffer.write(handle.read())
+    sys.stdout.flush()
+    if reply.get("then_hang"):
+        time.sleep(%d)
+else:
+    sys.stdout.write(reply["raw"] if "raw" in reply else json.dumps(body))
 sys.stderr.write("debug: PRIVATE-TOKEN: %s\n")
 if status is None:
     sys.stderr.write("glab: Get \"https://gitlab.com/api/v4/\": dial tcp: connection refused %s\n")
@@ -123,7 +134,7 @@ if status is None:
 if status >= 300:
     sys.stderr.write("glab: %%d Failure %s (HTTP %%d)\n" %% (status, status))
     sys.exit(1)
-''' % (FAKE_HANG_S, TOKEN, TOKEN, FAKE_HANG_S, TOKEN, TOKEN, TOKEN)
+''' % (FAKE_HANG_S, TOKEN, TOKEN, FAKE_HANG_S, FAKE_HANG_S, TOKEN, TOKEN, TOKEN)
 
 
 class Failed(Exception):
@@ -865,7 +876,404 @@ failed_loop_case("loop-invalid-too-many-pages",
                              for p in range(10)])
 
 
+# --- O-03: ci-state ----------------------------------------------------------
+
+HEAD = "{:040x}".format(7)               # the `sha` of gitlab_mr(7)
+OTHER_SHA = "f" * 40
+PIPELINE_ID = 11
+PIPELINES = "projects/" + ENCODED + "/pipelines/11"
+JOBS = PIPELINES + "/jobs"
+RETRY = PIPELINES + "/retry"
+CREATED_AT = "2026-01-02T03:04:05.000Z"
+PIPELINE_URL = "https://gitlab.com/" + PROJECT + "/-/pipelines/11"
+INFRA = ("api_failure", "stuck_or_timeout_failure", "runner_system_failure", "runner_unsupported",
+         "scheduler_failure", "data_integrity_failure", "ci_quota_exceeded", "no_matching_runner",
+         "stuck_pending_with_matching_runners", "stuck_pending_no_matching_runners",
+         "no_updates_running", "no_updates_canceling", "runner_external_dependency_failure",
+         "runner_interrupted", "runtime_environment_unavailable", "job_router_failure")
+PENDING = ("created", "waiting_for_resource", "preparing", "waiting_for_callback", "pending",
+           "running", "canceling", "scheduled")
+
+
+def pipeline(status: str, sha: str = HEAD) -> Dict[str, Any]:
+    return {"id": PIPELINE_ID, "sha": sha, "status": status, "web_url": PIPELINE_URL,
+            "created_at": CREATED_AT}
+
+
+def job(iid: int, reason: Optional[str] = "script_failure", status: str = "failed",
+        allow: bool = False, name: str = "example-job") -> Dict[str, Any]:
+    return {"id": iid, "name": name, "status": status, "allow_failure": allow, "failure_reason": reason}
+
+
+def failed_job(iid: int, reason: Optional[str] = "script_failure") -> Dict[str, Any]:
+    return {"id": iid, "name": "example-job", "failureReason": reason}
+
+
+def ci_value(state: str, reason: str, shown: bool = True, kind: Optional[str] = None,
+             failed: Tuple[Dict[str, Any], ...] = (), sha: str = HEAD) -> Dict[str, Any]:
+    found = {"id": PIPELINE_ID, "url": PIPELINE_URL, "createdAt": CREATED_AT} if shown else None
+    return {"state": state, "reason": reason, "headRefOid": sha, "pipeline": found, "kind": kind,
+            "failedJobs": list(failed)}
+
+
+def ci_routes(head_pipeline: Optional[Dict[str, Any]], *pages: List[Dict[str, Any]],
+              sha: str = HEAD) -> List[Dict[str, Any]]:
+    """The MR with its head pipeline, and the job pages of that pipeline."""
+    mr = dict(gitlab_mr(7), sha=sha, head_pipeline=head_pipeline)
+    return [route("GET", MR_ONE, {"body": mr}),
+            {"method": "GET", "path": JOBS, "pages": [{"body": page} for page in pages or ([job(1)],)]}]
+
+
+def ci_state(sandbox: Sandbox, timeout: int = 10, head: str = HEAD) -> Result:
+    return sandbox.run("ci-state", "--number", "7", "--head", head, timeout=timeout)
+
+
+def job_pages(sandbox: Sandbox) -> List[Optional[str]]:
+    """The pages of the job list that were requested, after checking each query."""
+    pages = []
+    for _, path in read_paths(sandbox):
+        split = urllib.parse.urlsplit(path)
+        if split.path == JOBS:
+            query = dict(urllib.parse.parse_qsl(split.query))
+            equal(query.get("per_page"), "100", "per_page")
+            pages.append(query.get("page"))
+        else:
+            equal(path, MR_ONE, "read path")
+    return pages
+
+
+def state_of(name: str, head_pipeline: Optional[Dict[str, Any]], expected: Dict[str, Any],
+             jobs: Optional[List[Dict[str, Any]]] = None, sha: str = HEAD) -> None:
+    """One `ci-state` answer; jobs are read exactly when the expected state is red."""
+    def run(tmp: Path, helper: Path) -> None:
+        pages = () if jobs is None else (jobs,)
+        sandbox = Sandbox(tmp, helper, routes=ci_routes(head_pipeline, *pages, sha=sha))
+        result = ci_state(sandbox)
+        value = success(result)
+        equal(value, expected, "result")
+        # The CI watch of the reference greps the raw output for this text.
+        equal('"state": "pending"' in result.out, expected["state"] == "pending", "raw output says pending")
+        equal(job_pages(sandbox), ["1"] if expected["state"] == "red" else [], "job pages read")
+        read_only(sandbox)
+    case(name)(run)
+
+
+_ALLOWED = [job(1, allow=True)]
+state_of("ci-green", pipeline("success"), ci_value("green", "success"), jobs=_ALLOWED)
+state_of("ci-green-no-created-at",
+         {k: v for k, v in pipeline("success").items() if k != "created_at"},
+         dict(ci_value("green", "success"),
+              pipeline={"id": PIPELINE_ID, "url": PIPELINE_URL, "createdAt": None}))
+for _status in PENDING:
+    state_of("ci-pending-" + _status.replace("_", "-"), pipeline(_status), ci_value("pending", _status))
+for _status in ("skipped", "manual"):
+    state_of("ci-none-" + _status, pipeline(_status), ci_value("none", _status))
+state_of("ci-none-no-pipeline", None, ci_value("none", "no-pipeline", shown=False))
+for _status in ("failed", "canceled"):
+    state_of("ci-red-" + _status, pipeline(_status),
+             ci_value("red", _status, kind="project", failed=(failed_job(1),)))
+
+
+# AC-2
+for _name, _status in (("ci-stale-green", "success"), ("ci-stale-red", "failed")):
+    state_of(_name, pipeline(_status, sha=OTHER_SHA), ci_value("pending", "other-commit"))
+state_of("ci-head-moved", pipeline("failed", sha=OTHER_SHA),
+         ci_value("pending", "head-moved", shown=False, sha=OTHER_SHA), sha=OTHER_SHA)
+
+
+# AC-3
+@case("ci-jobs-two-pages")
+def _ci_jobs_two_pages(tmp: Path, helper: Path) -> None:
+    first = [job(1, "runner_system_failure"), job(2, allow=True), job(3, None, status="success")]
+    first += [job(n, None, status="success") for n in range(4, 101)]
+    second = [job(101, "api_failure"), job(102, allow=True)]
+    sandbox = Sandbox(tmp, helper, routes=ci_routes(pipeline("failed"), first, second))
+    equal(success(ci_state(sandbox)),
+          ci_value("red", "failed", kind="infra",
+                   failed=(failed_job(1, "runner_system_failure"), failed_job(101, "api_failure"))),
+          "result")
+    equal(job_pages(sandbox), ["1", "2"], "job pages read")
+    read_only(sandbox)
+
+
+def kind_case(name: str, jobs: List[Dict[str, Any]], kind: str,
+              failed: Tuple[Dict[str, Any], ...], status: str = "failed") -> None:
+    state_of(name, pipeline(status), ci_value("red", status, kind=kind, failed=failed), jobs=jobs)
+
+
+kind_case("ci-kind-infra", [job(n, r) for n, r in enumerate(INFRA, 1)], "infra",
+          tuple(failed_job(n, r) for n, r in enumerate(INFRA, 1)))
+for _name, _reason in (("script-failure", "script_failure"), ("job-timeout", "job_execution_timeout"),
+                       ("server-timeout", "job_execution_server_timeout"),
+                       ("runner-configuration", "runner_configuration_error"),
+                       ("unknown-reason", "example_new_reason"), ("null-reason", None)):
+    kind_case("ci-kind-" + _name, [job(1, _reason)], "project", (failed_job(1, _reason),))
+kind_case("ci-kind-missing-reason", [{k: v for k, v in job(1).items() if k != "failure_reason"}],
+          "project", (failed_job(1, None),))
+kind_case("ci-kind-unprintable-reason", [job(1, "Example reason\n!")], "project", (failed_job(1, None),))
+kind_case("ci-kind-mix", [job(1, "api_failure"), job(2)], "project",
+          (failed_job(1, "api_failure"), failed_job(2)))
+kind_case("ci-kind-failed-no-job", [job(1, allow=True)], "project", ())
+kind_case("ci-kind-canceled-no-job", [job(1, None, status="canceled")], "infra", (), status="canceled")
+
+
+@case("ci-kind-job-name")
+def _ci_job_name(tmp: Path, helper: Path) -> None:
+    raw = "example\njob\x1b[31m\r" + "x" * 400
+    sandbox = Sandbox(tmp, helper, routes=ci_routes(pipeline("failed"), [job(1, name=raw)]))
+    name = success(ci_state(sandbox))["failedJobs"][0]["name"]
+    check(name.startswith("example") and name.isprintable() and len(name) <= 255,
+          "name is not one printable line of at most 255 characters: " + short(name))
+    read_only(sandbox)
+
+
+# AC-6
+def failed_ci_case(name: str, routes: List[Dict[str, Any]], kind: str = "rejected", timeout: int = 10) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, routes=routes)
+        result = ci_state(sandbox, timeout=timeout)
+        failure(result, "forge: ci-state: " + kind)
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        check(len(sandbox.glab_calls()) >= 1, "no call was made")
+        read_only(sandbox)
+    case(name)(run)
+
+
+def _mr_reply(reply: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [route("GET", MR_ONE, reply)]
+
+
+failed_ci_case("ci-invalid-401", _mr_reply(_error(401)), "auth")
+failed_ci_case("ci-invalid-404", _mr_reply(_error(404)), "not-found")
+failed_ci_case("ci-invalid-500", _mr_reply(_error(500)), "transient")
+failed_ci_case("ci-invalid-hang", _mr_reply({"hang": True}), "transient", timeout=1)
+failed_ci_case("ci-invalid-no-head-pipeline-field", _mr_reply({"body": gitlab_mr(7)}), "permission")
+failed_ci_case("ci-invalid-unknown-status", ci_routes(pipeline("example_status")))
+failed_ci_case("ci-invalid-mr-sha", _mr_reply({"body": dict(gitlab_mr(7), sha=None, head_pipeline=None)}))
+failed_ci_case("ci-invalid-pipeline-not-object", _mr_reply({"body": dict(gitlab_mr(7), head_pipeline=[])}))
+for _field in ("id", "sha", "status", "web_url"):
+    failed_ci_case("ci-invalid-pipeline-missing-" + _field.replace("_", "-"),
+                   ci_routes({k: v for k, v in pipeline("failed").items() if k != _field}))
+for _field, _bad in (("id", "11"), ("created_at", 5)):
+    failed_ci_case("ci-invalid-pipeline-type-" + _field.replace("_", "-"),
+                   ci_routes(dict(pipeline("failed"), **{_field: _bad})))
+for _field in ("id", "name", "status", "allow_failure"):
+    failed_ci_case("ci-invalid-job-missing-" + _field.replace("_", "-"),
+                   ci_routes(pipeline("failed"), [{k: v for k, v in job(1).items() if k != _field}]))
+for _field, _bad in (("id", True), ("allow_failure", "false"), ("failure_reason", 5)):
+    failed_ci_case("ci-invalid-job-type-" + _field.replace("_", "-"),
+                   ci_routes(pipeline("failed"), [dict(job(1), **{_field: _bad})]))
+failed_ci_case("ci-invalid-jobs-not-a-list",
+               _mr_reply({"body": dict(gitlab_mr(7), head_pipeline=pipeline("failed"))})
+               + [route("GET", JOBS, {"body": {"message": "unexpected"}})])
+# Page 1 is full and holds a failed job, so a partial list would show.
+_JOB_PAGE = [job(n) for n in range(1, 101)]
+failed_ci_case("ci-invalid-jobs-page-2-500",
+               _mr_reply({"body": dict(gitlab_mr(7), head_pipeline=pipeline("failed"))})
+               + [{"method": "GET", "path": JOBS, "pages": [{"body": _JOB_PAGE}, _error(500)]}],
+               "transient")
+failed_ci_case("ci-invalid-too-many-pages", ci_routes(pipeline("failed"), *([_JOB_PAGE] * 11)))
+
+
+def usage_case(name: str, operation: str, *args: str) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, routes=ci_routes(pipeline("failed")))
+        usage(sandbox.run(operation, *args), operation)
+        equal(sandbox.calls("glab"), [], "glab calls")
+        read_only(sandbox)
+    case(name)(run)
+
+
+_BAD_OPTIONS = (("number-missing", ("--head", HEAD)), ("number-zero", ("--number", "0", "--head", HEAD)),
+                ("number-text", ("--number", "seven", "--head", HEAD)),
+                ("number-too-large", ("--number", "2147483648", "--head", HEAD)),
+                ("head-missing", ("--number", "7")), ("head-short", ("--number", "7", "--head", "a" * 39)),
+                ("head-length", ("--number", "7", "--head", "a" * 41)),
+                ("head-uppercase", ("--number", "7", "--head", "A" * 40)),
+                ("head-not-hex", ("--number", "7", "--head", "g" * 40)))
+for _name, _args in _BAD_OPTIONS:
+    usage_case("ci-invalid-" + _name, "ci-state", *_args)
+    usage_case("rerun-invalid-" + _name, "ci-rerun", *_args)
+for _name, _args in (("job-missing", ()), ("job-zero", ("--job", "0")), ("job-text", ("--job", "seven")),
+                     ("job-negative", ("--job=-1",)), ("job-too-large", ("--job", str(2 ** 63)))):
+    usage_case("log-invalid-" + _name, "ci-log", *_args)
+
+
+# --- O-03: ci-log ------------------------------------------------------------
+
+def trace_path(iid: int = 5) -> str:
+    return "projects/{}/jobs/{}/trace".format(ENCODED, iid)
+
+
+def log_sandbox(tmp: Path, helper: Path, data: bytes, iid: int = 5, **reply: Any) -> Sandbox:
+    source = tmp / "trace.bin"
+    source.write_bytes(data)
+    return Sandbox(tmp, helper, routes=[route("GET", trace_path(iid), dict(reply, file=str(source)))])
+
+
+def ci_log(sandbox: Sandbox, iid: int = 5, timeout: int = 10) -> Result:
+    return sandbox.run("ci-log", "--job", str(iid), timeout=timeout)
+
+
+def log_value(sandbox: Sandbox, iid: int = 5) -> Dict[str, Any]:
+    """The answer of one good `ci-log`, after the checks that hold for every log."""
+    value = success(ci_log(sandbox, iid))
+    check(isinstance(value, dict) and set(value) == {"job", "truncated", "log"}, "keys: " + short(value))
+    equal(value["job"], iid, "job")
+    check(len(value["log"]) <= 20_000, "log has {} characters".format(len(value["log"])))
+    bad = sorted({c for c in value["log"] if c not in "\n\t" and (ord(c) < 32 or 127 <= ord(c) < 160)})
+    equal(bad, [], "control characters")
+    equal(read_paths(sandbox), [("GET", trace_path(iid))], "glab calls")
+    read_only(sandbox)
+    return value
+
+
+@case("log-large")
+def _log_large(tmp: Path, helper: Path) -> None:
+    tokens = (TOKEN, "glcbt-64_" + "a1B2" * 6, "glrt-" + "Z" * 24)
+    line = b"\x1b[32;1mexample output\x1b[0;m\r\n\x00\x07\x7f\xff\xfe\n"
+    tail = "\x1b[31mERROR\x1b[0m {}\n{} {}\nlast line\n".format(*tokens).encode("utf-8")
+    # The stderr noise is larger than a pipe buffer: it must be drained while the log is read.
+    value = log_value(log_sandbox(tmp, helper, line * 100_000 + tail, noise=300_000))
+    equal(value["truncated"], True, "truncated")
+    equal(len(value["log"]), 20_000, "log length")
+    check(value["log"].endswith("ERROR [redacted]\n[redacted] [redacted]\nlast line\n"),
+          "end of the log: " + short(value["log"][-120:]))
+    check("example output\n" in value["log"] and "[32" not in value["log"], "ANSI codes are left")
+
+
+@case("log-short")
+def _log_short(tmp: Path, helper: Path) -> None:
+    data = b"\x1b[0Ksection\x1b[31m red\x1b[0m\rdone\tok\x00\x08\nbad \xff byte\n"
+    value = log_value(log_sandbox(tmp, helper, data))
+    equal(value, {"job": 5, "truncated": False, "log": "section red\ndone\tok\nbad \ufffd byte\n"}, "result")
+
+
+@case("log-empty")
+def _log_empty(tmp: Path, helper: Path) -> None:
+    equal(log_value(log_sandbox(tmp, helper, b"")), {"job": 5, "truncated": False, "log": ""}, "result")
+
+
+@case("log-json-text")
+def _log_json_text(tmp: Path, helper: Path) -> None:
+    equal(log_value(log_sandbox(tmp, helper, b'{"a": 1}\n'))["log"], '{"a": 1}\n', "log")
+
+
+@case("log-large-job-id")
+def _log_large_job_id(tmp: Path, helper: Path) -> None:
+    iid = 2 ** 63 - 1
+    equal(log_value(log_sandbox(tmp, helper, b"ok\n", iid=iid), iid=iid)["log"], "ok\n", "log")
+
+
+@case("log-cut-partial-line")
+def _log_cut_line(tmp: Path, helper: Path) -> None:
+    value = log_value(log_sandbox(tmp, helper, b"x" * 400_000 + b"\nlast line\n"))
+    equal(value, {"job": 5, "truncated": True, "log": "last line\n"}, "result")
+
+
+@case("log-redact-before-cut")
+def _log_redact_cut(tmp: Path, helper: Path) -> None:
+    # A cut before the redaction would leave the token without its prefix.
+    rest = " " + "y" * 19_990
+    value = log_value(log_sandbox(tmp, helper, ("head\n" + TOKEN + rest).encode("utf-8")))
+    equal(value["truncated"], True, "truncated")
+    check(value["log"].endswith("]" + rest) and "SECRET" not in value["log"] and "0000" not in value["log"],
+          "token is not redacted before the cut: " + short(value["log"][:60]))
+
+
+def failed_log_case(name: str, reply: Dict[str, Any], kind: str, timeout: int = 10,
+                    partial: bool = False) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        answer = dict(reply)
+        if partial:
+            source = tmp / "trace.bin"
+            source.write_bytes(b"partial output\n")
+            answer["file"] = str(source)
+        sandbox = Sandbox(tmp, helper, routes=[route("GET", trace_path(), answer)])
+        result = ci_log(sandbox, timeout=timeout)
+        failure(result, "forge: ci-log: " + kind)
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        equal(read_paths(sandbox), [("GET", trace_path())] * (2 if kind == "transient" else 1), "glab calls")
+        for call in sandbox.glab_calls():
+            try:
+                os.kill(call["pid"], 0)
+            except ProcessLookupError:
+                continue
+            os.kill(call["pid"], signal.SIGKILL)
+            raise Failed("a glab process is left running")
+        read_only(sandbox)
+    case(name)(run)
+
+
+failed_log_case("log-missing", _error(404), "not-found")
+failed_log_case("log-401", _error(401), "auth")
+failed_log_case("log-403", _error(403), "permission")
+failed_log_case("log-500", _error(500), "transient")
+failed_log_case("log-hang", {"hang": True}, "transient", timeout=1)
+failed_log_case("log-hang-after-output", {"then_hang": True}, "transient", timeout=1, partial=True)
+
+
+# --- O-03: ci-rerun ----------------------------------------------------------
+
+def ci_rerun(sandbox: Sandbox, timeout: int = 10) -> Result:
+    return sandbox.run("ci-rerun", "--number", "7", "--head", HEAD, timeout=timeout)
+
+
+def one_retry(sandbox: Sandbox) -> None:
+    equal([(c["method"], c["path"].lstrip("/"), c["stdin"]) for c in sandbox.writes()],
+          [("POST", RETRY, "")], "writes")
+    equal(sandbox.calls("gh"), [], "gh calls")
+
+
+def rerun_case(name: str, status: str, reply: Dict[str, Any], started: Optional[bool], kind: str = "",
+               timeout: int = 10) -> None:
+    """A red pipeline: exactly one POST, whatever it answers."""
+    def run(tmp: Path, helper: Path) -> None:
+        sandbox = Sandbox(tmp, helper, routes=ci_routes(pipeline(status)) + [route("POST", RETRY, reply)])
+        result = ci_rerun(sandbox, timeout=timeout)
+        if started is None:
+            failure(result, "forge: ci-rerun: " + kind)
+        else:
+            equal(success(result), {"started": started, "state": "red"}, "result")
+        check(result.seconds < HANG_BOUND_S, "took {:.1f} s".format(result.seconds))
+        one_retry(sandbox)
+    case(name)(run)
+
+
+_RETRIED = {"status": 201, "body": pipeline("running")}
+rerun_case("rerun-failed", "failed", _RETRIED, True)
+rerun_case("rerun-canceled", "canceled", _RETRIED, True)
+rerun_case("rerun-403", "failed", _error(403), None, "permission")
+rerun_case("rerun-409", "failed", _error(409), False)
+rerun_case("rerun-500", "failed", _error(500), None, "transient")
+rerun_case("rerun-503", "failed", _error(503), None, "transient")
+rerun_case("rerun-hang", "failed", {"hang": True}, None, "transient", timeout=1)
+
+
+def no_retry_case(name: str, head_pipeline: Optional[Dict[str, Any]], state: str, sha: str = HEAD) -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        routes = ci_routes(head_pipeline, sha=sha) + [route("POST", RETRY, _RETRIED)]
+        sandbox = Sandbox(tmp, helper, routes=routes)
+        equal(success(ci_rerun(sandbox)), {"started": False, "state": state}, "result")
+        read_only(sandbox)
+    case(name)(run)
+
+
+no_retry_case("rerun-green", pipeline("success"), "green")
+no_retry_case("rerun-pending", pipeline("running"), "pending")
+no_retry_case("rerun-none", None, "none")
+no_retry_case("rerun-other-commit", pipeline("failed", sha=OTHER_SHA), "pending")
+no_retry_case("rerun-head-moved", pipeline("failed", sha=OTHER_SHA), "pending", sha=OTHER_SHA)
+
+
 # --- Runner ------------------------------------------------------------------
+
+@case("log-newline-only-last")
+def _log_newline_last(tmp: Path, helper: Path) -> None:
+    module = runpy.run_path(str(helper))
+    text, cut = module["clean_log"](b"x" * 100 + b"\n", True)
+    check(cut and text.startswith("xxxx"), "log discarded: " + short(text))
+
 
 def run_case(item: Tuple[str, Case], helper: Path) -> str:
     name, function = item

@@ -97,7 +97,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 | On gitlab.com a tick ends with an open MR carrying the state block; on an unsupported host it stops at start | MR with block and no `gh` call; foreign host leaves no branch or commit; missing `glab` auth stops with a reason | — | delivered | high |
 | O-02 | A later tick sees a human merge and advances the item; lost local state is rebuilt from the loop's MRs | item advances; a fork MR or another author's MR is ignored | O-01 | delivered | medium |
-| O-03 | Pipeline results drive the item: green, pending, project failure, `infra` retry | stale pipeline is not green; a refused retry blocks as `infra` | O-01 | pending | high |
+| O-03 | Pipeline results drive the item: green, pending, project failure, `infra` retry | stale pipeline is not green; a refused retry blocks as `infra` | O-01 | delivered | high |
 | O-04 | With `--auto-merge` a green MR is merged; without it nothing is merged | moved head refuses the merge; no merge-when-pipeline-succeeds ever | O-03 | pending | high |
 | O-05 | A failed unit leaves a draft MR that an authorized person resumes by label or `/unblock` | notes below Developer, system notes and old notes are ignored | O-02 | pending | medium |
 | O-06 | `workflow-status` and `backlog-archive` work on a GitLab repository | MR states are reported; an unreadable MR is reported, not guessed | O-02 | pending | low |
@@ -124,6 +124,7 @@ On a gitlab.com repository, the loop takes a file-source item through the same l
 |------|---------|----------|------------|
 | 2026-12-23 | O-01 | A tick following the skill used the helper and no `gh` on gitlab.com (third row of 3.1). The Claude Code CLI itself runs `gh pr view` after a push, so a `gh` stub must tell the two apart. Only a `gh` message naming an unknown host is safe evidence to stop. Note texts need the quick-action escaping | none (O-05 carries the escaping) |
 | 2026-12-23 | O-02 | A merged MR keeps its branch name and commit after branch deletion; the MR list is the only record of a delivered item then, so no new item may start without it | none |
+| 2026-12-23 | O-03 | A retry keeps the pipeline id and creation time and adds new jobs; GitLab masks its own tokens in traces | none |
 
 ## 6. Decision Log
 
@@ -147,6 +148,9 @@ The advisor was unavailable: every consultation below is `self-decided`.
 | D-14 | deliver/O-02 | What does the loop do with an `in-review` MR closed without merge? | Leave it `in-review`, list it under Needs human attention; under `/goal` stop when no in-review MR is open | self-decided | No new status; reopening just works; GitHub has the same gap |
 | D-15 | deliver/O-02 | Gate 1: approve the card (7 criteria, 3 steps) | Approved | self-decided | Failure paths present; loop skill untouched |
 | D-16 | deliver/O-02 | Review: failed reads could block a healthy item, or re-deliver a merged one when the list fails | A failed `in-review` read never blocks; no new item starts without the loop-MR list | self-decided | GitLab deletes source branches on merge, so the list is the only record |
+| D-17 | deliver/O-03 | Merged-results pipelines run on a temporary commit: how are they read? | NFR-2 stays literal: `pending` with reason `other-commit`, named in the report | self-decided | Premium, opt-in per project; accepting a parent match widens NFR-2 |
+| D-18 | deliver/O-03 | Gate 1: approve the card (7 criteria, 4 steps) | Approved | self-decided | Four failure paths; loop skill untouched |
+| D-19 | deliver/O-03 | Review: a log that never downloads blocks the fix pass | After a second try with a longer timeout, the fix pass runs without the log | self-decided | A real failure must still get fixed or block |
 
 ## 7. Open Questions for the Requester
 
