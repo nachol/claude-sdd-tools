@@ -16,10 +16,18 @@ Usage (the working directory is the repository):
   pr-body --number <n>             {"body": <str>}
   pr-edit-body --number <n> --body-file <f>
                                    {"number": <int>, "url": <str>}
+  ci-state --number <n> --head <sha>
+                                   <CI>
+  ci-log --job <id>                {"job": <int>, "truncated": <bool>, "log": <str>}
+  ci-rerun --number <n> --head <sha>
+                                   {"started": <bool>, "state": <str>}
   commands                         one operation name per line
 
   <MR> = {"number", "state", "isDraft", "url", "headRefName", "headRefOid",
           "isCrossRepository", "author": {"login"}, "mergedAt"}
+  <CI> = {"state": "green"|"pending"|"red"|"none", "reason", "headRefOid",
+          "pipeline": {"id", "url", "createdAt"}|null, "kind": "project"|"infra"|null,
+          "failedJobs": [{"id", "name", "failureReason"}, ...]}
 
 Exit 0: the output above. Exit 1: stdout is empty and stderr is one line,
 'forge: <operation>: <class>' (unavailable | auth | permission | not-found | transient |
@@ -38,11 +46,14 @@ import re
 import stat
 import subprocess
 import sys
-from typing import Dict, List, NamedTuple, NoReturn, Optional, Sequence, Tuple
+import threading
+import time
+from typing import (IO, Callable, Dict, FrozenSet, List, NamedTuple, NoReturn, Optional, Sequence, Tuple,
+                    TypeVar)
 from urllib.parse import quote
 
 OPERATIONS: Tuple[str, ...] = ("detect", "login", "pr-state", "pr-for-branch", "loop-prs", "pr-create",
-                               "pr-body", "pr-edit-body")
+                               "pr-body", "pr-edit-body", "ci-state", "ci-log", "ci-rerun")
 LOOP_BRANCH_PREFIX = "agent/"
 GITLAB_HOST = "gitlab.com"
 GITHUB_HOST = "github.com"
@@ -51,11 +62,31 @@ PER_PAGE, MAX_PAGES = 100, 10
 MAX_TITLE_CHARS, MAX_BODY_CHARS = 255, 1_000_000
 DRAFT_PREFIX = "Draft: "
 STATES: Dict[str, str] = {"opened": "OPEN", "locked": "OPEN", "merged": "MERGED", "closed": "CLOSED"}
+CI_STATES: Dict[str, str] = {
+    "success": "green", "failed": "red", "canceled": "red", "skipped": "none", "manual": "none",
+    "created": "pending", "waiting_for_resource": "pending", "preparing": "pending",
+    "waiting_for_callback": "pending", "pending": "pending", "running": "pending",
+    "canceling": "pending", "scheduled": "pending"}
+INFRA_REASONS: FrozenSet[str] = frozenset((
+    "api_failure", "stuck_or_timeout_failure", "runner_system_failure", "runner_unsupported",
+    "scheduler_failure", "data_integrity_failure", "ci_quota_exceeded", "no_matching_runner",
+    "stuck_pending_with_matching_runners", "stuck_pending_no_matching_runners",
+    "no_updates_running", "no_updates_canceling", "runner_external_dependency_failure",
+    "runner_interrupted", "runtime_environment_unavailable", "job_router_failure"))
+MAX_LOG_BYTES, MAX_LOG_CHARS = 262_144, 20_000
+MAX_JOB_NAME_CHARS = 255
 
 _COMMANDS_OPERATION = "commands"
 _GIT_TIMEOUT_S = 30                 # local reads; --timeout bounds the network calls
 _MAX_NUMBER = 2_147_483_647
 _MAX_REF_CHARS = 255
+_MAX_JOB_ID = 9_223_372_036_854_775_807
+_BLOCK_BYTES = 65_536                                   # one read of a log, and the stderr tail kept
+_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")                              # fullmatch
+_REASON = re.compile(r"[a-z0-9_]{1,64}")                                        # fullmatch
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)|[@-_])")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")                  # all but tab and newline
+_TOKEN = re.compile(r"gl[a-z]{1,16}-[A-Za-z0-9_.-]{20,}")
 _URL = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://(.*)", re.DOTALL)
 _UNSHOWN = re.compile(r"[^a-z0-9._:\[\]-]")                               # never echoed
 _LOOPBACK = re.compile(r"localhost|127(?:\.\d{1,3}){3}|\[::1\]")            # fullmatch: a proxy
@@ -64,6 +95,9 @@ _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")                              # fullmat
 _HTTP_STATUS = re.compile(r"\(HTTP (\d{3})\)")
 _QUICK_ACTION = re.compile(r"(?<![^\r\n])([ \t\r]*)/(?=\r*[A-Za-z])")       # at the start of a line
 _STATUS_KINDS: Dict[int, str] = {401: "auth", 403: "permission", 404: "not-found", 429: "transient"}
+
+
+_Result = TypeVar("_Result")
 
 
 class ForgeError(Exception):
@@ -202,6 +236,38 @@ def _gitlab_project(timeout: int) -> str:
     return project
 
 
+def _status_error(stderr: bytes) -> ForgeError:
+    """The failure of a `glab api` process that exited non-zero.
+
+    Validates:  none — any bytes; only the last HTTP status is read
+    Fails with: never fails; returns the error for the caller to raise
+    Invariants: pure; no stderr text enters the error
+    """
+    found = _HTTP_STATUS.findall(stderr.decode("utf-8", errors="replace"))
+    status = int(found[-1]) if found else None
+    if status is None or status >= 500:
+        failure = ForgeError("transient")
+    else:
+        failure = ForgeError(_STATUS_KINDS.get(status, "rejected"))
+    failure.status = status
+    return failure
+
+
+def _retried(read: Callable[[], _Result]) -> _Result:
+    """`read()`, repeated once when it fails as transient; for reads only.
+
+    Validates:  none — internal
+    Fails with: the errors of `read`
+    Invariants: at most two calls
+    """
+    try:
+        return read()
+    except ForgeError as error:
+        if error.kind != "transient":
+            raise
+    return read()
+
+
 def _call(argv: List[str], data: Optional[bytes], timeout: int) -> object:
     """Run one `glab api` process and classify its result.
 
@@ -216,18 +282,21 @@ def _call(argv: List[str], data: Optional[bytes], timeout: int) -> object:
     except OSError as error:
         raise ForgeError("unavailable") from error
     if done.returncode != 0:
-        found = _HTTP_STATUS.findall(done.stderr.decode("utf-8", errors="replace"))
-        status = int(found[-1]) if found else None
-        if status is None or status >= 500:
-            failure = ForgeError("transient")
-        else:
-            failure = ForgeError(_STATUS_KINDS.get(status, "rejected"))
-        failure.status = status
-        raise failure
+        raise _status_error(done.stderr)
     try:
         return json.loads(done.stdout.decode("utf-8"))
     except (ValueError, RecursionError) as error:
         raise ForgeError("rejected") from error
+
+
+def _api_argv(method: str, path: str) -> List[str]:
+    """The `glab api` argument list of one call to gitlab.com.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    return ["glab", "api", "--hostname", GITLAB_HOST, "--method", method, path]
 
 
 def api(method: str, path: str, payload: Optional[Dict[str, object]], timeout: int) -> object:
@@ -240,17 +309,13 @@ def api(method: str, path: str, payload: Optional[Dict[str, object]], timeout: i
     Invariants: argument list, no shell; --hostname gitlab.com; a GET is retried once when
                 transient, a write never
     """
-    argv = ["glab", "api", "--hostname", GITLAB_HOST, "--method", method, path]
+    argv = _api_argv(method, path)
     data = None
     if payload is not None:
         argv += ["-H", "Content-Type: application/json", "--input", "-"]
         data = json.dumps(payload).encode("utf-8")
     if method == "GET":
-        try:
-            return _call(argv, data, timeout)
-        except ForgeError as error:
-            if error.kind != "transient":
-                raise
+        return _retried(lambda: _call(argv, data, timeout))
     return _call(argv, data, timeout)
 
 
@@ -316,6 +381,16 @@ def escape_quick_actions(body: str) -> str:
     return _QUICK_ACTION.sub(r"\1\\/", body)
 
 
+def _project_path(project: str) -> str:
+    """The API path of the project.
+
+    Validates:  none — internal, project from detect()
+    Fails with: never fails
+    Invariants: pure; the project is one quoted segment
+    """
+    return f"projects/{quote(project, safe='')}"
+
+
 def _mr_path(project: str, number: Optional[int] = None) -> str:
     """The API path of the project's MR list, or of one MR.
 
@@ -323,7 +398,7 @@ def _mr_path(project: str, number: Optional[int] = None) -> str:
     Fails with: never fails
     Invariants: pure; the project is one quoted segment
     """
-    path = f"projects/{quote(project, safe='')}/merge_requests"
+    path = f"{_project_path(project)}/merge_requests"
     return path if number is None else f"{path}/{number}"
 
 
@@ -454,6 +529,223 @@ def pr_edit_body(project: str, number: int, body: str, timeout: int) -> Dict[str
     return {"number": _field(mr, "iid", int), "url": _field(mr, "web_url", str)}
 
 
+def _optional_text(record: Dict[str, object], name: str) -> Optional[str]:
+    """record[name], which must be text, null or absent.
+
+    Validates:  record[name] -> str or None
+    Fails with: ForgeError("rejected")
+    Invariants: pure
+    """
+    value = record.get(name)
+    if value is not None and not isinstance(value, str):
+        raise ForgeError("rejected")
+    return value
+
+
+def _failed_job(job: object) -> Optional[Dict[str, object]]:
+    """One job of a pipeline as an entry of "failedJobs"; None unless it failed the pipeline.
+
+    Validates:  job -> `id` integer, `name`, `status` text, `allow_failure` boolean,
+                `failure_reason` text, null or absent
+    Fails with: ForgeError("rejected")
+    Invariants: pure; the name is one printable line of at most MAX_JOB_NAME_CHARS; a reason
+                that does not look like one is None
+    """
+    iid = _field(job, "id", int)
+    name = str(_field(job, "name", str))
+    status = _field(job, "status", str)
+    allowed = _field(job, "allow_failure", bool)
+    reason = _optional_text(job, "failure_reason") if isinstance(job, dict) else None
+    if status != "failed" or allowed:
+        return None
+    line = "".join(char if char.isprintable() else " " for char in name[:MAX_JOB_NAME_CHARS])
+    if reason is not None and not _REASON.fullmatch(reason):
+        reason = None
+    return {"id": iid, "name": line, "failureReason": reason}
+
+
+def _failed_jobs(project: str, pipeline: object, timeout: int) -> List[Dict[str, object]]:
+    """The failed jobs of `pipeline`, without the `allow_failure` ones.
+
+    Validates:  see _failed_job; each page -> a list
+    Fails with: the classes of api; a bad page or job, or more than MAX_PAGES pages -> rejected
+    Invariants: all pages or an error, never a partial list; sends no write
+    """
+    path = f"{_project_path(project)}/pipelines/{pipeline}/jobs?per_page={PER_PAGE}&page="
+    found: List[Dict[str, object]] = []
+    for page in range(1, MAX_PAGES + 1):
+        batch = api("GET", f"{path}{page}", None, timeout)
+        if not isinstance(batch, list):
+            raise ForgeError("rejected")
+        found.extend(entry for entry in map(_failed_job, batch) if entry is not None)
+        if len(batch) < PER_PAGE:
+            return found
+    raise ForgeError("rejected")
+
+
+def ci_state(project: str, number: int, head: str, timeout: int) -> Dict[str, object]:
+    """The CI result of MR `number` for commit `head`, as <CI>.
+
+    Validates:  the MR -> `sha` text, `head_pipeline` present, null or an object; the pipeline ->
+                `id` integer, `sha`, `status`, `web_url` text, `created_at` text, null or absent;
+                status -> a key of CI_STATES; the jobs -> see _failed_job
+    Fails with: the classes of api; `head_pipeline` absent (GitLab hides it from a user who
+                cannot view pipelines) -> permission; any other bad answer, or more than
+                MAX_PAGES job pages -> rejected
+    Invariants: green or red only when `head` = MR sha = pipeline sha; all failed jobs or an
+                error; sends no write
+    """
+    mr = api("GET", _mr_path(project, number), None, timeout)
+    sha = str(_field(mr, "sha", str))
+    if not isinstance(mr, dict):
+        raise ForgeError("rejected")
+    if "head_pipeline" not in mr:
+        raise ForgeError("permission")
+    pipeline = mr["head_pipeline"]
+    if pipeline is not None and not isinstance(pipeline, dict):
+        raise ForgeError("rejected")
+    result: Dict[str, object] = {"state": "pending", "reason": "head-moved", "headRefOid": sha,
+                                 "pipeline": None, "kind": None, "failedJobs": []}
+    if sha != head:
+        return result
+    if pipeline is None:
+        result.update(state="none", reason="no-pipeline")
+        return result
+    iid = _field(pipeline, "id", int)
+    built = _field(pipeline, "sha", str)
+    status = str(_field(pipeline, "status", str))
+    result["pipeline"] = {"id": iid, "url": _field(pipeline, "web_url", str),
+                          "createdAt": _optional_text(pipeline, "created_at")}
+    if status not in CI_STATES:
+        raise ForgeError("rejected")
+    # J-11: a merged-results pipeline runs on a temporary commit, so it stays pending.
+    if built != sha:
+        result["reason"] = "other-commit"
+        return result
+    result.update(state=CI_STATES[status], reason=status)
+    if result["state"] == "red":
+        failed = _failed_jobs(project, iid, timeout)
+        if not failed:
+            # A retry between the two reads hides the failed jobs: read the MR again.
+            again = api("GET", _mr_path(project, number), None, timeout)
+            now = again.get("head_pipeline") if isinstance(again, dict) else None
+            if not isinstance(now, dict) or (now.get("id"), now.get("status")) != (iid, status):
+                result.update(state="pending", reason="head-moved")
+                return result
+        if failed:
+            infra = all(job["failureReason"] in INFRA_REASONS for job in failed)
+        else:
+            infra = status == "canceled"
+        result.update(kind="infra" if infra else "project", failedJobs=failed)
+    return result
+
+
+def _drain(stream: IO[bytes], keep: int, tail: bytearray, ends: List[bool]) -> None:
+    """Read `stream` to its end, holding its last `keep` bytes in `tail`.
+
+    Validates:  none — internal
+    Fails with: OSError ends the thread with nothing added to `ends`
+    Invariants: `tail` holds at most `keep` bytes plus one block; on the end of the stream,
+                appends to `ends` whether earlier bytes were dropped
+    """
+    cut = False
+    for block in iter(lambda: stream.read(_BLOCK_BYTES), b""):
+        tail.extend(block)
+        if len(tail) > keep:
+            del tail[:-keep]
+            cut = True
+    ends.append(cut)
+
+
+def _trace(argv: List[str], timeout: int) -> Tuple[bytes, bool]:
+    """Run one `glab api` log read: (the last MAX_LOG_BYTES of stdout, earlier bytes dropped).
+
+    Validates:  none — internal, built by ci_log()
+    Fails with: the classes of api, without the JSON rule
+    Invariants: no shell; both pipes are drained; the process is killed and reaped at the
+                timeout and on every other path
+    """
+    deadline = time.monotonic() + timeout
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, bufsize=0)
+    except OSError as error:
+        raise ForgeError("unavailable") from error
+    out, err = bytearray(), bytearray()
+    out_end: List[bool] = []
+    err_end: List[bool] = []
+    readers = [threading.Thread(target=_drain, args=args, daemon=True)
+               for args in ((process.stdout, MAX_LOG_BYTES, out, out_end),
+                            (process.stderr, _BLOCK_BYTES, err, err_end))]
+    try:
+        for reader in readers:
+            reader.start()
+        process.wait(timeout=timeout)
+        for reader in readers:
+            reader.join(max(0.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired as error:
+        raise ForgeError("transient") from error
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    if not out_end or not err_end:          # a pipe is still open, or could not be read
+        raise ForgeError("transient")
+    if process.returncode != 0:
+        raise _status_error(bytes(err))
+    return bytes(out), out_end[0]
+
+
+def clean_log(data: bytes, cut: bool) -> Tuple[str, bool]:
+    """(text, truncated) for the last bytes of a log; `cut`: earlier bytes were dropped.
+
+    Validates:  none — internal, any bytes
+    Fails with: never fails
+    Invariants: pure; redacts before it cuts to MAX_LOG_CHARS; no control character except
+                newline and tab
+    """
+    if cut:
+        first, newline, rest = data.partition(b"\n")
+        data = rest if rest else first
+    text = _ANSI.sub("", data.decode("utf-8", errors="replace")).replace("\r\n", "\n").replace("\r", "\n")
+    text = _TOKEN.sub("[redacted]", _CONTROL.sub("", text))
+    return text[-MAX_LOG_CHARS:], cut or len(text) > MAX_LOG_CHARS
+
+
+def ci_log(project: str, job: int, timeout: int) -> Dict[str, object]:
+    """The cleaned end of the log of `job`.
+
+    Validates:  the log -> any bytes
+    Fails with: the classes of api, without the JSON rule (no log -> not-found)
+    Invariants: holds at most MAX_LOG_BYTES of the log plus one read block; one GET, repeated
+                once when transient; writes no file
+    """
+    argv = _api_argv("GET", f"{_project_path(project)}/jobs/{job}/trace")
+    text, truncated = clean_log(*_retried(lambda: _trace(argv, timeout)))
+    return {"job": job, "truncated": truncated, "log": text}
+
+
+def ci_rerun(project: str, number: int, head: str, timeout: int) -> Dict[str, object]:
+    """Retry the failed and canceled jobs of the red head pipeline of MR `number`.
+
+    Validates:  as ci_state
+    Fails with: the classes of ci_state; a refused retry (403) -> permission
+    Invariants: at most one POST, never repeated; no POST unless the state is red; 409 (another
+                retry is running) -> "started": false
+    """
+    found = ci_state(project, number, head, timeout)
+    pipeline = found["pipeline"]
+    if found["state"] != "red" or not isinstance(pipeline, dict):
+        return {"started": False, "state": found["state"]}
+    try:
+        api("POST", f"{_project_path(project)}/pipelines/{pipeline['id']}/retry", None, timeout)
+    except ForgeError as error:
+        if error.status != 409:
+            raise
+        return {"started": False, "state": found["state"]}
+    return {"started": True, "state": found["state"]}
+
+
 # --- CLI ---------------------------------------------------------------------
 
 def _full_title(title: str, draft: bool) -> str:
@@ -474,7 +766,7 @@ def _integer(option: str, high: int):
     Invariants: pure
     """
     def convert(text: str) -> int:
-        if not re.fullmatch(r"[0-9]{1,10}", text) or not 1 <= int(text) <= high:
+        if not re.fullmatch(r"[0-9]{1,19}", text) or not 1 <= int(text) <= high:
             raise UsageError(f"{option} must be an integer from 1 to {high}")
         return int(text)
     return convert
@@ -492,6 +784,20 @@ def _ref(option: str):
         if (not 1 <= len(text) <= _MAX_REF_CHARS or not text.isprintable() or " " in text
                 or text.startswith("-")):
             raise UsageError(f"{option} is not a valid branch name")
+        return text
+    return convert
+
+
+def _commit(option: str):
+    """An argparse type for a full commit id.
+
+    Validates:  the argument -> 40 or 64 lower-case hex digits
+    Fails with: UsageError(<fixed text>)
+    Invariants: pure
+    """
+    def convert(text: str) -> str:
+        if not _COMMIT.fullmatch(text):
+            raise UsageError(f"{option} must be a full lower-case commit id")
         return text
     return convert
 
@@ -567,7 +873,10 @@ def _parser() -> _Parser:
     create.add_argument("--head", type=_ref("--head"), required=True)
     create.add_argument("--title", required=True)
     create.add_argument("--draft", action="store_true")
-    for name in ("pr-state", "pr-body", "pr-edit-body"):
+    for name in ("ci-state", "ci-rerun"):
+        commands[name].add_argument("--head", type=_commit("--head"), required=True)
+    commands["ci-log"].add_argument("--job", type=_integer("--job", _MAX_JOB_ID), required=True)
+    for name in ("pr-state", "pr-body", "pr-edit-body", "ci-state", "ci-rerun"):
         commands[name].add_argument("--number", type=_integer("--number", _MAX_NUMBER), required=True)
     for name in ("pr-create", "pr-edit-body"):
         commands[name].add_argument("--body-file", required=True)
@@ -600,6 +909,12 @@ def _run(args: argparse.Namespace) -> object:
         return pr_create(project, args.base, args.head, args.title, body, args.draft, args.timeout)
     if operation == "pr-body":
         return pr_body(project, args.number, args.timeout)
+    if operation == "ci-state":
+        return ci_state(project, args.number, args.head, args.timeout)
+    if operation == "ci-log":
+        return ci_log(project, args.job, args.timeout)
+    if operation == "ci-rerun":
+        return ci_rerun(project, args.number, args.head, args.timeout)
     return pr_edit_body(project, args.number, body, args.timeout)
 
 
