@@ -309,7 +309,7 @@ check_forge_contract
 
 ## 7. Delivery Record
 
-**Delivered:** not yet (2026-12-23: code complete, end-to-end tick pending)   **Baseline:** `9b45567`
+**Delivered:** 2026-12-23   **Baseline:** `9b45567`
 
 | Criterion | Test (`scripts/agentic_forge_selftest.py` › group) | Red evidence | Green evidence |
 |-----------|-----------------------------------------------------|--------------|----------------|
@@ -324,6 +324,8 @@ check_forge_contract
 **Files changed:** `scripts/agentic_forge.py` — forge helper; `scripts/agentic_forge_selftest.py` — its cases; `references/backlog-gitlab.md` — GitLab rules; `skills/agentic-backlog/SKILL.md` — routing; `scripts/lint_plugin.py` — check 20; `README.md`, `CLAUDE.md` — descriptions.
 **Tests:** 72 added — command: `python3 -I -B scripts/agentic_forge_selftest.py .` — result: 72 passed, 0 failed; lint: `python3 -I scripts/lint_plugin.py` — exit 0.
 **Sandbox check (helper only, sanitized):** against a private gitlab.com project: `detect`, `login`, `pr-create` twice (second returned `"created": false`), `pr-body` (block line identical), `pr-edit-body`; `/close` and `/label` lines did not run; a `gh` stub on `PATH` was never called.
+**End-to-end tick (SC-1, sanitized):** one `agentic-backlog` run (Sonnet) with this branch as the plugin, against a private gitlab.com project: SDD item to an open MR with the state block as its last line, not merged and not set to merge later; `detect`, `login` and `pr-create` went through the helper; no tool call of the loop or its agents ran `gh` (the two `gh pr view --json url` calls seen on a `PATH` stub come from the Claude Code CLI after a `git push`, reproduced with a push-only session).
+**Smoke evals:** `--tag smoke` on the committed code — 29 of 29 cases at 1.00.
 **Review findings:** 5 found, 5 fixed, 0 open — probe failure stopped working GitHub loops; MR of a deleted fork blocked a branch; odd host forms refused even with `--rest`; `/goal` spun on GitLab; carriage return bypassed the quick-action escape.
 **Docs updated:** `README.md`, `CLAUDE.md`
 **Deviations from card:** the four steps ran in one implementer pass; `_` added to host characters; detection stops only when `gh` says the host is unknown (D-13); review fixes applied by the orchestrator.
