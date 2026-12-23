@@ -21,3 +21,12 @@ python3 -I -B mut_registry_negative_pins.py <repo> <scratch>
 rows: 24; ok: 23; failed: 1
 B1 ceiling unchanged and equals core size: FAILED — CORE_CEILING_BYTES=78163, core=78163 bytes, expected 83952
 exit 1
+
+After merging main (2026-12-23, ff40d16). Five runners rerun with max_workers=1 (a temporary copy of each script, no other change).
+
+mut_failure_handling.py       rows: 31; ok: 31; failed: 0
+mut_quality_gate.py           rows: 90; ok: 89; failed: 1  (G8 handoff anchor 6 deleted from the core)
+mut_registry_negative_pins.py rows: 24; ok: 23; failed: 1  (B1 ceiling unchanged and equals core size)
+mut_github_emission.py        rows: 32; ok: 32; failed: 0
+mut_inflight_reconciliation.py rows: 15; ok: 15; failed: 0
+mut_rest_fallbacks.py (run with its own workers) rows: 93; ok: 93; failed: 0
