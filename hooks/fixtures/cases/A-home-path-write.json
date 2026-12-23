@@ -1,0 +1,11 @@
+{
+  "id": "A-home-path-write",
+  "rule": "home-path",
+  "expected": "allow",
+  "note": "Rule 2 covers commits only: Write always gets an absolute file_path, so a file under a home directory must stay writable, whatever it says.",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "\/home\/alice/repo/notes.md",
+    "content": "see \/home\/alice/x"
+  }
+}

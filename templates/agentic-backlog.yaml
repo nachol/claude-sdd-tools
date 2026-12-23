@@ -74,7 +74,8 @@ inflight:
 #   commands:
 #     affected_cases:
 #       # Runs one case; {case} is replaced by the case's folder name. One line, required.
-#       command: "claude plugin eval . --case {case} --runs 1 --trust-plugin --no-publish"
+#       # Use the same options as commands.test, so that a case runs the same way in both.
+#       command: "claude plugin eval . --case {case} --ablation none --runs 1 --trust-plugin --no-publish --scaffold"
 #       cases_dir: "evals"          # default: evals
 #       tag: "smoke"                # the cases commands.test runs; unset: every case
 #       # Changed paths that no case exercises. Never a path under skills/, agents/,
