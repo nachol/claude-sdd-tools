@@ -457,3 +457,26 @@ status: ready
 5. Without `--auto-merge`, no MR is merged or set to merge when the pipeline succeeds.
 6. On an unsupported host, the tick stops at start with a clear reason, before any branch or commit is created.
 7. GitHub behavior is unchanged.
+
+## `--auto-merge` checks the target branch and a fresh default branch (GitHub)
+
+```yaml
+id: P180-automerge-guard
+title: Guard the GitHub auto-merge against a retargeted PR and a stale default branch
+links:
+  - skills/agentic-backlog/SKILL.md
+status: ready
+```
+
+Found while reviewing the GitLab merge of `P170-gitlab` (from the skill text; neither case was reproduced on GitHub). The "CI green + `--auto-merge`" rule of Step 1 (1.6.0) has two gaps, and a merge cannot be undone:
+
+- **Target branch not checked.** The ancestor check compares with the default branch, but `gh pr merge <n>` merges into the PR's own base. If someone retargets a loop PR to another branch, the loop merges it there; an SDD item becomes `done` without reaching the default branch, and an ODD outcome can be delivered again.
+- **Stale default branch.** Under `/goal`, a CI watch of several minutes can run between the tick's `git fetch` and the ancestor check, so a PR that is behind the new default branch can pass the check and merge without its combination ever being gated.
+
+The GitLab path already guards both (`pr-merge --base`, and a `git fetch` right before the check).
+
+**Success criteria.**
+1. A green loop PR whose base is not the default branch is not merged and is listed under **Needs human attention**.
+2. The default branch is fetched right before the ancestor check; if the PR branch moved since CI was read, nothing is merged this tick.
+3. Without `--auto-merge`, behavior is unchanged.
+4. `skills/agentic-backlog/SKILL.md` does not grow past its lint ceiling.
