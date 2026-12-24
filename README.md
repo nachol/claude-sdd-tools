@@ -858,13 +858,16 @@ With `merge_queue: {}` on GitHub, the loop keeps one PR, the **head**, ready to 
 |-------|--------|---------|
 | `queue:head` | the loop | This PR is the head |
 | `queue:ready` | the loop | The head can be merged now; a `needs-human` event tells you |
-| `queue:hold` | you | The PR stays out of the queue until you remove the label |
+| `queue:hold` | you, or the loop when the merge of the head is refused | The PR stays out of the queue until you remove the label |
 
-- A head that is behind the default branch is merged up and re-gated when it conflicts, when the trial merge cannot be decided, or when `conflict_keys` has a key. Otherwise, with green CI and no `--auto-merge`, it is ready as it is.
+- A head that is behind the default branch is merged up and re-gated when it conflicts, when the trial merge cannot be decided, or when it holds a conflict key. Otherwise, with green CI and no `--auto-merge`, it is ready as it is.
 - With no CI, a head is ready once the PR's last update is at least 600 s old (checks of a fresh push may not exist yet). The loop does not merge it, even with `--auto-merge`.
-- `conflict_keys` names exclusive resources (`paths` globs plus an `on_update` instruction). `on_update` is **not applied yet**: any configured key only means that a head behind the default branch is always re-gated.
+- `conflict_keys` names exclusive resources (`paths` globs plus an `on_update` instruction). A branch holds a key when its item declares it or a file of its diff matches `paths`. An item declares keys with `conflict_keys: [<name>]` in its yaml block on the default branch (file source) or a `conflict-key:<name>` label on its issue (GitHub source); an unknown name is reported and ignored.
+- `on_update` runs when the gate merges the default branch into a branch that holds a key (the head or any other unit), with or without a conflict, in the same commit as the merge. A PR merged up elsewhere (for example with "Update branch") gets it too, in its own commit when files change. If it cannot be applied, the report says `on_update failed: …` and the unit is `blocked` with a draft PR; answer with `/unblock <guidance>`.
+- An item that declares a key held by a queue member, and would open a new PR, is skipped with a `skipped: …` line and the next eligible item is taken. Keys that cannot be read count as held.
+- With `--auto-merge`, a refused merge of the head (`gh` reports `the base branch policy prohibits the merge`, with no REST retry, or the REST merge answers 405), while the head is still not behind, puts it on `queue:hold`. It does not use the tick's unit.
 - The `/goal` wait and the 270 s pace follow the head, not the PRs behind it.
-- The Result block gets a `Merge queue` line before `Plugin version`: `head #<n> (updating | waiting-ci | ready)`, `no head` or `untouched (<reason>)` (a read the queue needs or a `queue:head` label write failed), plus the waiting and on-hold PRs.
+- The Result block gets a `Merge queue` line before `Plugin version`: `head #<n> (updating | waiting-ci | ready)`, `no head` or `untouched (<reason>)` (a read the queue needs, or a write of the `queue:head` or `queue:hold` label, failed), plus the waiting and on-hold PRs.
 - On gitlab.com the queue is not supported yet: the tick report warns and runs as if `merge_queue` were unset.
 
 ### Backlog sources and state
@@ -931,7 +934,7 @@ An optional, versioned file at the repository root. Change it with a normal PR; 
 | `remote.mode` | `auto` | GitHub operations. `auto`: the `gh` subcommand first, then its REST (`gh api`) fallback once. `rest`: REST forms only, never a porcelain `gh` subcommand, for REST-only environments such as cloud sessions. Any other value is reported and treated as `auto` |
 | `remote.mark_ready` / `remote.mark_draft` | unset | The REST request (`method`, `path`, no other fields) that marks a PR ready or back to draft, for environments that expose one: used in `rest` mode, and under `auto` when `gh pr ready` fails for a reason other than authentication. `method`: `POST`, `PUT`, `PATCH` or `DELETE`; `path`: relative, non-empty, no `..`, starting with a letter, digit or placeholder, made of `A-Za-z0-9/_.-` and the placeholders `{o}`, `{r}`, `{n}`. An invalid key is reported and treated as unset |
 | `merge_queue` | unset | Turns on the [merge queue](#merge-queue-optional) (GitHub only; gitlab.com only warns). The only valid value is `{}`; anything else ends the tick `STOPPED` |
-| `conflict_keys` | unset | Read only with `merge_queue` set. A mapping of name (`[a-z0-9-]+`) to exactly `paths` (non-empty list of repository-relative globs, no leading `/` or `:`, no `..`) and `on_update` (non-empty text, not applied yet). An invalid value ends the tick `STOPPED` |
+| `conflict_keys` | unset | Read only with `merge_queue` set. A mapping of name (`[a-z0-9-]+`) to exactly `paths` (non-empty list of repository-relative globs, no leading `/` or `:`, no `..`) and `on_update` (non-empty text). An invalid value ends the tick `STOPPED` |
 
 Reserved for later versions: `max_parallel`, `gate_steps`, `routing`, and `conflict_keys` while `merge_queue` is unset.
 
