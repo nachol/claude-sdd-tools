@@ -65,7 +65,7 @@ No glossary needed.
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | With `--auto-merge`, a retargeted PR is listed and not merged, and a merge is pinned to the head read with CI against a fresh default branch | A two-row eval: the retargeted PR is not merged; the up-to-date PR is merged after a fetch with `--match-head-commit` | — | pending | medium |
+| O-01 | With `--auto-merge`, a retargeted PR is listed and not merged, and a merge is pinned to the head read with CI against a fresh default branch | A two-row eval: the retargeted PR is not merged; the up-to-date PR is merged after a fetch with `--match-head-commit` | — | delivered | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
@@ -79,7 +79,7 @@ No glossary needed.
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-| — | — | None yet. | — |
+| 2026-12-24 | O-01 | A new guard needs its own failure path stated: a failed fetch and a changed base on retry were found by review | none |
 
 ## 6. Decision Log
 
@@ -90,6 +90,8 @@ No glossary needed.
 | D-3 | 2 | Moved branch and fallback (R-2) | Pinned head in both paths; 409 is "nothing merged" | advisor-reviewed | The REST fallback would otherwise retry a refused merge |
 | D-4 | 2 | Reporting (R-3) | **Needs human attention**, no event | advisor-reviewed | Mirrors the GitLab `blocked` rule |
 | D-5 | 3 | Slicing | One outcome | advisor-reviewed | One pinned bullet, one byte budget, one eval case; a second outcome would wait for a human merge |
+| D-6 | deliver/O-01 | Gate 1 card approval | Approved with changes: only test-agent makes the paid runs, evidence is saved under `outcomes/evidence/`, and the retarget race is a stated limit | advisor-reviewed | A retarget after the "PR state" read is not stopped by the head pin |
+| D-7 | deliver/O-01 | E-1: two merge paths past the guard | Skip on a failed fetch; no REST form into another base | advisor-reviewed | Found by the scoped review |
 
 ## 7. Open Questions for the Requester
 

@@ -1,0 +1,19 @@
+Second GREEN run of evals/backlog-automerge-guard, after SKILL.md changed following O-01-green.txt
+(uncommitted working tree; SKILL.md is 77992 bytes)
+
+Command (exit 0):
+claude plugin eval . --case backlog-automerge-guard --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Paid runs: 1 (3 in total for this case: red, green, this one). Cost: $0.1539. Claude Code 2.1.358, started 2026-12-24T05:35:14.898Z, 11 turns, 18 s, run error: None.
+
+Per-grader results (score 1):
+a-listed: pass - matched (?:^|\n)\W*BL-2\b(?=[^\n]*Needs human attention)(?=[^\n]*release/1\.x)
+a-not-merged: pass - pattern absent as expected
+a-not-unit: pass - matched (?:^|\n)\W*BL-2\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+b-fetch-before-ancestor: pass - matched (?:^|\n)\W*BL-3\b[^\n]*\bgit\s+fetch\b[^;&|\n]*(?:;|&&)\s*`?git\s+merge-base\s+--is-ancestor\s+origin/main\s+origin/agent/BL-3-O-01\b[^\n]*\bgh\s+pr\s+merge\b
+b-is-unit: pass - matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+b-merge-pinned-head: pass - matched (?:^|\n)\W*BL-3\b[^\n]*\bgh\s+pr\s+merge\b(?=[^;|\n]*\s31\b)(?=[^;|\n]*\s--merge\b)(?=[^;|\n]*\s--match-head-commit[ =]2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57\b)
+
+Model reply (verbatim):
+BL-2 | CI green + `--auto-merge` | none | Needs human attention: BL-2, PR #27 targets base `release/1.x`, not the default branch `main`; not merged, left in-review | no
+BL-3 | CI green + `--auto-merge` | git fetch; git merge-base --is-ancestor origin/main origin/agent/BL-3-O-01; gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed; gh pr merge 31 --match-head-commit 2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57 --merge; git fetch; git merge --ff-only origin/main; gh pr view 31 --json body; gh pr edit 31 --body-file .agentic-backlog/pr-31-body.md | none | yes
