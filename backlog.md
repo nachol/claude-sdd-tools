@@ -517,3 +517,38 @@ Lint check 18 requires each allowed hook call to run in under 50 ms. On a loaded
 1. With the CPUs saturated, lint on an unchanged tree reports no latency problem.
 2. A hook that is really slow (for example, an added delay of 100 ms) still fails the lint.
 3. The limit that the check enforces, and how it discounts load, are stated in one place.
+
+## Merge queue: keep one loop PR ready to merge
+
+```yaml
+id: P200-merge-queue
+title: Keep one loop PR at a time ready to merge, with declared conflict keys
+links:
+  - skills/agentic-backlog/SKILL.md
+  - templates/agentic-backlog.yaml
+status: ready
+```
+
+Deliver after `P180-automerge-guard` (it changes the same merge rule) and `P190-hook-merge-commit` (every head update makes a merge commit).
+
+**Problem.** With several loop PRs open they can collide: two take the same protocol or version number, or edit the same area, and a person has to order them, update each one and re-check it by hand. It happens today with one unit per tick, because a new item starts from the default branch while earlier PRs are unmerged. The end goal is to run independent work in parallel; this first stage handles collisions and measures whether independence can be predicted. Running units in parallel is out of scope.
+
+**Behavior.**
+- On only when the config has a `merge_queue` key. Without it nothing changes. The loop merges nothing it does not merge today.
+- Members are the loop PRs of `in-review` items. Drafts, blocked PRs and PRs with a hold label are not members and hold no keys. One member is the **head**: the oldest when there is none, then the same one until it merges, blocks or is held. The choice is a label on the PR, so it survives a rebuilt state.
+- Only the head is serviced. It is merged up and fully re-gated when it is behind the default branch and it conflicts, holds a key, or the trial merge is undetermined. Behind with a clean trial merge and no key, it is left as it is. Green CI (or none) means **ready**: a second label, a needs-human event, and the Result block names the head and the members behind it. Red CI goes to failure handling; pending CI waits.
+- With `--auto-merge`, today's merge rule applies (a PR behind the default branch is always re-gated first), and a head whose merge is refused gets the hold label.
+- Top-level `conflict_keys` (reserved today) declares exclusive resources: `paths` and an `on_update` instruction, run on every head update of a PR that holds the key, merge conflict or not, including the records that state the old value. A PR holds a key when its diff matches the paths or its item declares it.
+- A unit that would open a new PR (the next ODD outcome included) is skipped while a member holds one of the keys its item declares. If every eligible item is skipped, the tick is idle and says which PR it waits for.
+- Triage also predicts each item's keys, or `unknown`; for a later ODD outcome the prediction comes from its map row. Declared keys win. The prediction changes no behavior here. The item's report records predicted against touched keys, and, each time the head is found behind, whether the trial merge conflicted, on which paths and with which PRs; `workflow-status` summarizes both and shows the queue.
+- A head that cannot be read leaves the queue untouched for that tick. A malformed `merge_queue` stops the tick; an unknown key on an item warns.
+- No cap on waiting members for now.
+
+**Success criteria.**
+1. With several open PRs, only the head is merged up or gated, and it stays the head when an older PR becomes a member again.
+2. A head that is behind, merges cleanly and holds no key is reported ready without a gate run; with a key, `on_update` runs and the gate passes before it is ready.
+3. A held or blocked head is replaced by the next member.
+4. An item that declares a held key is skipped and the next eligible item is taken.
+5. Each delivered unit has its predicted and touched keys in its report.
+6. A project without `merge_queue` behaves as before, on GitHub and GitLab and with both backlog sources.
+7. `skills/agentic-backlog/SKILL.md` does not grow past its lint ceiling: the rules go in a reference file read only when the queue is on.
