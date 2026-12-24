@@ -143,6 +143,7 @@ MERGE_KEYS = MERGE_TREES + ("merge_head", "git_file", "config", "cwd")
 MERGE_CONFIG_KEY_RE = re.compile(r"diff\.[A-Za-z]+")    # the only settings a fixture may write
 MERGE_ENTRIES = ("theirs", "absent")        # one per line of MERGE_HEAD
 MERGE_HOME_TOKEN = "@HOME_DIR@"             # a home folder, joined only at build time
+MERGE_ROOT_TOKEN = "@ROOT_DIR@"             # the superuser's home, a bare token, joined the same way
 MERGE_REAL_GIT_DIR = ".git-real"            # where "git_file" moves the repository
 MERGE_MUTANT = """import os, subprocess, sys
 if os.path.exists(os.path.join(".git", "MERGE_HEAD")):
@@ -164,7 +165,7 @@ def _merge_declared(data: object) -> bool:
       "config" (optional)        -> {diff.<name>: non-empty text}, written to the repository's
                                     own configuration after the trees are built
       "cwd" (optional)           -> a folder of "result" that becomes the payload cwd
-    In a tree, the token @HOME_DIR@ stands for a home folder.
+    In a tree, the token @HOME_DIR@ stands for a home folder and @ROOT_DIR@ for the superuser's.
 
     Validates:  the keys above and no others in "merge"; paths without "..", ".git" or empty
                 parts
@@ -246,8 +247,9 @@ def _make_merge_sandbox(merge: dict) -> Optional[Path]:
             if not target.is_relative_to(sandbox.resolve()):
                 raise OSError("path leaves the sandbox")
             target.parent.mkdir(parents=True, exist_ok=True)
-            home = "/" + "home"
-            target.write_bytes(content.replace(MERGE_HOME_TOKEN, home).encode("utf-8"))
+            home, root = "/" + "home", "/" + "root"
+            text = content.replace(MERGE_HOME_TOKEN, home).replace(MERGE_ROOT_TOKEN, root)
+            target.write_bytes(text.encode("utf-8"))
         git("add", "-A", "-f")
 
     try:

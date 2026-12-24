@@ -188,7 +188,8 @@ def _added_lines(diff: bytes) -> List[Tuple[str, str]]:
 
     Validates:  none - internal, input is git output; undecodable bytes are replaced
     Fails with: never fails
-    Invariants: pure; the second items, joined with newlines, are the text that rule 2 scans
+    Invariants: pure; outside a merge, the second items, joined with newlines, are the text that
+                rule 2 scans
     """
     found: List[Tuple[str, str]] = []
     name = ""
@@ -275,9 +276,10 @@ def _staged_has_home_path(cwd: str, command: str) -> bool:
     Fails with: no parents, or the read against HEAD fails -> the first read and its verdict
                 (False when it is unavailable); a parent read that fails -> True
     Invariants: without parents, the read and the verdict are those of the first read; with
-                parents, True may also come from a line that the first read cannot see; parents
-                are read only after a match; at most MAX_MERGE_PARENTS + 1 git reads, or 2 when
-                the read against HEAD fails
+                parents, True may also come from a line that the first read cannot see, and each
+                line is matched on its own, so the order of the files does not move a verdict;
+                parents are read only after a match; at most MAX_MERGE_PARENTS + 1 git reads, or
+                2 when the read against HEAD fails
     """
     parents = _merge_parents(cwd, command)
     out = _read_staged(cwd, GIT_DIFF_ARGS, "HEAD") if parents else None
@@ -287,10 +289,10 @@ def _staged_has_home_path(cwd: str, command: str) -> bool:
         if out is None:
             return False
     lines = _added_lines(out)
-    if not _home_path_in("\n".join(line for _, line in lines)):
-        return False
     if not parents:
-        return True
+        return _home_path_in("\n".join(line for _, line in lines))
+    if not any(_home_path_in(line) for _, line in lines):
+        return False
     for parent in parents:                   # every entry is read, so a bad one is always seen
         against = _read_staged(cwd, GIT_DIFF_ARGS, parent)
         if against is None:
@@ -298,7 +300,7 @@ def _staged_has_home_path(cwd: str, command: str) -> bool:
         added = set(_added_lines(against))
         lines = [(name, "=" if line.startswith("+") and (name, line) not in added else line)
                  for name, line in lines]
-    return _home_path_in("\n".join(line for _, line in lines))
+    return any(_home_path_in(line) for _, line in lines)
 
 
 def _staged_has_pycache(cwd: str) -> bool:

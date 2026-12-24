@@ -62,7 +62,7 @@ Checks, with the standard library only:
       (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'. Rule 4: its four
       fixtures (two block, two allow) exist; the loop skill says 'files' on the line that names
       the guard; README '### Hook' names every rule; the files edge gate
-      (evidence/files_hook_contract.py) must print 'files: ok'. Merge: the twenty-five merge fixtures
+      (evidence/files_hook_contract.py) must print 'files: ok'. Merge: the twenty-six merge fixtures
       exist and the self-test Harness prints '--merge-mutant: ok'.
   19. Affected-cases contract: every evals/*/covers.txt has valid entries that exist and covers
       each plugin file its case names; commands.affected_cases is documented in the skill, the
@@ -4393,7 +4393,7 @@ HOOK_MERGE_IDS = {"A-merge-inherited", "A-merge-git-file", "A-merge-both-sides",
                   "B-merge-line-continuation", "B-merge-carriage-return", "B-merge-quoted-digit",
                   "B-merge-close-redirect", "B-merge-glob", "B-merge-redirect-merge-head",
                   "B-merge-later-shell", "B-merge-cd-outside", "B-merge-relative",
-                  "B-merge-copies"}
+                  "B-merge-copies", "B-merge-bare-token"}
 HOOK_RULE_NAMES = ("home-path", "pycache", "git-history", "guarded-files")   # each as `name` in README ### Hook
 FILES_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                                 "files_hook_contract.py")
@@ -4429,7 +4429,7 @@ def check_hook_contract(root: Path) -> None:
     Rule 4: its fixtures (two block, two allow) exist, the skill line that names the guard says
     'files', the README section names every rule, and the edge gate
     (evidence/files_hook_contract.py) must print 'files: ok'.
-    Merge: the twenty-five merge fixtures exist and the Harness prints '--merge-mutant: ok'.
+    Merge: the twenty-six merge fixtures exist and the Harness prints '--merge-mutant: ok'.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; each violation -> one report(...) line prefixed HOOK_PREFIX

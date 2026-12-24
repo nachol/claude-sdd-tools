@@ -67,7 +67,7 @@ The rule judges a merge commit only by what the merge itself introduces.
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | A merge commit passes when every matching line comes from a parent, and is rejected when the merge introduces one | Merge fixtures pass and block as declared; other commits unchanged | — | in-progress | medium |
+| O-01 | A merge commit passes when every matching line comes from a parent, and is rejected when the merge introduces one | Merge fixtures pass and block as declared; other commits unchanged | — | delivered | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |

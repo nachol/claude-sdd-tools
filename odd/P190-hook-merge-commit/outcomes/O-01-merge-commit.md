@@ -14,7 +14,7 @@ Harness: `python3 -I -B scripts/loop_guard_selftest.py .`, also run by the lint 
 |----|---------------------|--------------|
 | AC-1 | **Given** a merge whose matching lines are all inherited from the merged branch, in a repository whose `.git` is a folder or a pointer file **When** the commit runs as `git commit --no-edit`, `git commit --no-edit && git log -1` or `cd sub && git commit -q -m "a" -m "b"` (`sub` is a folder of the repository) **Then** exit 0, no output | Test: harness › `A-merge-inherited`, `A-merge-git-file`, `A-merge-then-log`, `A-merge-cd-messages` |
 | AC-2 | **Given** one file that both sides changed, whose result holds one matching line from each side, each in only one parent **When** the commit runs **Then** exit 0, no output | Test: harness › `A-merge-both-sides` |
-| AC-3 (failure path) | **Given** a merge that adds a matching line: in a file that also inherits one; in no parent at all; copied into another file; in a file that is binary in the merged parent; in a file that is binary in `HEAD`, beside another file with an inherited match; outside the payload `cwd` with `diff.relative` set; in a copy of a `HEAD` file with `diff.renames` set to `copies` **When** the commit runs **Then** exit 2, empty stdout, exactly the stderr line of section 1 | Test: harness › `B-merge-same-file`, `B-merge-new-line`, `B-merge-other-file`, `B-merge-binary-parent`, `B-merge-binary-head`, `B-merge-relative`, `B-merge-copies` |
+| AC-3 (failure path) | **Given** a merge that adds a matching line: in a file that also inherits one; in no parent at all; copied into another file; in a file that is binary in the merged parent; in a file that is binary in `HEAD`, beside another file with an inherited match; outside the payload `cwd` with `diff.relative` set; in a copy of a `HEAD` file with `diff.renames` set to `copies`; as a bare home token that ends its line but not the diff against `HEAD` **When** the commit runs **Then** exit 2, empty stdout, exactly the stderr line of section 1 | Test: harness › `B-merge-same-file`, `B-merge-new-line`, `B-merge-other-file`, `B-merge-binary-parent`, `B-merge-binary-head`, `B-merge-relative`, `B-merge-copies`, `B-merge-bare-token` |
 | AC-4 (failure path) | **Given** the merge of AC-1, but with a second parent that cannot be read, or with more than `MAX_MERGE_PARENTS` entries that can all be read, or with a command that has no accepted form (table below), or with a `cd` that leaves the repository **When** the commit runs **Then** the same rejection | Test: harness › `B-merge-absent-parent`, `B-merge-too-many`, `B-merge-cd-outside`, and the fixtures of the table below |
 | AC-5 | **Given** a commit that is not a merge **When** it runs **Then** the verdict and the git reads are the same as before | Test: harness › the 21 existing fixtures, unedited; `odd/P160-hooks/outcomes/evidence/pycache_hook_contract.py . <scratch> --full` › `home-precedence`, `read-commands`, unedited |
 | AC-6 (failure path) | **Given** a guard that allows every merge **When** the harness runs the blocking merge fixtures against it **Then** each one exits 0 (so each fixture would fail) and the harness prints `--merge-mutant: ok`; otherwise, or with no blocking merge fixture, it prints `--merge-mutant: FAILED <detail>` and exits 1. The lint reports a problem when a merge fixture or the ok line is missing | Test: harness › `--merge-mutant`; `scripts/lint_plugin.py` › check 18 |
@@ -34,13 +34,13 @@ Commands of AC-4 (JSON strings), each on the merge of AC-1:
 | `B-merge-redirect-merge-head` | `"git commit --no-edit >.git/MERGE_HEAD"` | the shell empties `MERGE_HEAD` first |
 | `B-merge-later-shell` | `"git commit --no-edit && git add -A && bash -c 'git commit --no-edit'"` | a second commit |
 
-**Red phase.** On the unchanged guard only the five `A-merge-*` fixtures fail. The twenty `B-merge-*` fixtures, `--merge-mutant` and AC-5 are **expected green before the implementation**: today's guard blocks every such merge. AC-6 is what proves that the `B-merge-*` fixtures can fail.
+**Red phase.** On the unchanged guard only the five `A-merge-*` fixtures fail. The twenty-one `B-merge-*` fixtures, `--merge-mutant` and AC-5 are **expected green before the implementation**: today's guard blocks every such merge. AC-6 is what proves that the `B-merge-*` fixtures can fail.
 
 **Change after the second review** (J-7, J-8). On the implementation with the word parser and the binary marker, exactly the ten fixtures that this change adds fail: `B-merge-cd-outside`, `B-merge-relative`, `B-merge-copies` and the last seven of the table. That is its red evidence. `A-merge-cd-messages` changes: its messages get double quotes, the folder is `sub`, and `notes.md` moves to `sub/notes.md` in `theirs` and `result`, so that the folder exists. It must pass before and after.
 
 ## 3. Scope
 
-**In:** `scripts/loop_guard.py`; the harness (merge sandbox, mutation check) and twenty-five fixtures; check 18; the `home-path` row of README `### Hook`; the check 18 text in the lint docstring and in `CLAUDE.md`.
+**In:** `scripts/loop_guard.py`; the harness (merge sandbox, mutation check) and twenty-six fixtures; check 18; the `home-path` row of README `### Hook`; the check 18 text in the lint docstring and in `CLAUDE.md`.
 
 **Out:**
 - `skills/`, `agentic-backlog.yaml`, the plugin version, everything under `odd/P160-hooks`.
@@ -58,7 +58,7 @@ Commands of AC-4 (JSON strings), each on the merge of AC-1:
 |----|------|----------|-----------|--------|
 | J-1 | Internal mapping | `MERGE_HEAD` is found and read as a file (nearest `.git` above the real path of `cwd`, following a pointer file), with no git call | A git call to locate it turned the `home-precedence` row of the P160 runner red, which allows exactly one read there. The pointer file is the linked-worktree case | decided |
 | J-2 | Internal mapping | A read against a named commit (`HEAD` or a parent) is the first read's arguments plus `--no-renames --text --no-relative <commit> --`. The first read does not change | Without any one of the three options, one block fixture passes (tried): a file that is binary on one side, `diff.renames` and `diff.relative` each hide an added line. P160's `read-commands` row pins the first read | decided |
-| J-3 | Behavioral contract | An added line is identified by its file header line and its text. Lines that are not added against every parent are blanked, and the pattern then runs once over the joined text, as today | The pattern has end-of-text alternatives, so matching line by line would change verdicts | decided |
+| J-3 | Behavioral contract | An added line is identified by its file header line and its text. Lines that are not added against every parent are blanked. With parents, the pattern runs on each line, before and after blanking; without parents it runs once over the joined text, as today | The pattern has end-of-text alternatives. Without parents, matching line by line would change verdicts. With parents, the joined text of the read against `HEAD` can end in another file, so a bare token that ends its line was missed | decided |
 | J-4 | Error model | Every entry is read, even when nothing is left to block. A command with no accepted form (J-7), a `cd` that leaves the repository, a missing, oversized or malformed `MERGE_HEAD` and a failed read against `HEAD` give the first read and its verdict. A failed parent read blocks | R-2 | decided |
 | J-5 | Edge cases | `MAX_MERGE_PARENTS = 4` | Real merges have one or two entries, and the bound limits the total of the read timeouts | decided |
 | J-6 | Behavioral contract | Cost, in git reads for the rule: 1 for a command with no accepted form or outside a merge, as before; 1 in a merge with an accepted command and no match (the read against `HEAD` replaces the first read); one more per `MERGE_HEAD` entry on a match; one more if the read against `HEAD` fails. A command with an accepted form also costs at most 2 small file reads, with or without a match | NFR-1 | decided |
@@ -155,7 +155,8 @@ _read_staged(cwd, args, parent)
 _added_lines(diff)
   Validates:  none - internal, input is git output; undecodable bytes are replaced
   Fails with: never fails
-  Invariants: pure; the second items, joined with newlines, are the text that today's rule scans
+  Invariants: pure; without parents, the second items, joined with newlines, are the text that
+              today's rule scans
 
 _working_tree(folder)
   Validates:  none - internal, folder checked by _merge_parents
@@ -218,7 +219,7 @@ _merge_mutant(guard, fixtures)
 **Types/Signatures:** the first code block of section 5.
 
 **Implementation Notes:**
-- `_staged_has_home_path`, in this order: get the parents (command check, then files); with parents, read against `HEAD`; without parents, or if that read fails, drop the parents and do the first read as today; scan the joined text and return `False` without a match; return `True` if there are no parents; for each parent, read and blank the added lines that are not in its `_added_lines` set; scan the joined text again.
+- `_staged_has_home_path`, in this order: get the parents (command check, then files); with parents, read against `HEAD`; without parents, or if that read fails, drop the parents and do the first read as today; without parents, scan the joined text as today and return; with parents, scan each line and return `False` without a match; for each parent, read and blank the added lines that are not in its `_added_lines` set; scan each line again.
 - Remove `_plain_commit`, `MERGE_OPAQUE_RE` and the test for the binary marker. `_segments` stays as it is, for rule 1.
 - `MERGE_COMMIT_RE`: only `fullmatch`, never `match` with `$`, which accepts a final newline. No `\s`, `\w`, `\d` or `.`: they accept non-ASCII characters.
 - The `cd` folder: join it to `cwd`, apply `os.path.normpath` (the shell resolves `..` in the same way), require a folder, and compare its `_working_tree` with that of `cwd`.
@@ -229,7 +230,7 @@ _merge_mutant(guard, fixtures)
 - Do not use `_git` or `_read` for a parent diff: they strip the output, and a changed last line would pass as inherited.
 - Correct the docstrings that become false: the external reads in the module docstring, the two fixed argument tuples in `_read_staged`, the caller in `_read_text`, the number of staged reads in `_blocking_rule`, and everything that mentions the plain command or the binary marker.
 
-**Done-when:** the harness exits 0 with 46 fixtures; the P160 runner of AC-5 prints `pycache: ok`; the added-lines scan below exits 0.
+**Done-when:** the harness exits 0 with 47 fixtures; the P160 runner of AC-5 prints `pycache: ok`; the added-lines scan below exits 0.
 
 ### Step 2 — Pins and text
 
@@ -248,7 +249,7 @@ HOOK_MERGE_IDS = {"A-merge-inherited", "A-merge-git-file", "A-merge-both-sides",
                   "B-merge-line-continuation", "B-merge-carriage-return", "B-merge-quoted-digit",
                   "B-merge-close-redirect", "B-merge-glob", "B-merge-redirect-merge-head",
                   "B-merge-later-shell", "B-merge-cd-outside", "B-merge-relative",
-                  "B-merge-copies"}
+                  "B-merge-copies", "B-merge-bare-token"}
 ```
 
 **Implementation Notes:**
@@ -268,13 +269,14 @@ sys.exit(any(line[:1] == "+" and match(line) for line in sys.stdin.read().split(
 
 ## 7. Delivery Record
 
-**Delivered:** partial, 2026-12-24   **Baseline:** `c1c44fe`
+**Delivered:** 2026-12-24   **Baseline:** `c1c44fe`
 
-All acceptance criteria pass on their fixtures (harness, 46 of 46). The outcome is PARTIAL because one review finding is open: in a merge, a new line with a bare home token is missed when the diff against HEAD ends differently from the first read (the pattern's end-of-text alternatives over the joined text, J-3).
+All acceptance criteria pass on their fixtures (harness, 47 of 47).
 
 **Red evidence:** `evidence/red.txt`. **Green evidence:** the harness and the lint.
 **Files changed:** `scripts/loop_guard.py`, `scripts/loop_guard_selftest.py`, `scripts/lint_plugin.py`, `README.md`, `CLAUDE.md`, the merge fixtures under `hooks/fixtures/cases/`, `map.md`, this card and `evidence/red.txt`.
-**Review findings:** three rounds; 1 open.
+**Review findings:** three rounds; 0 open.
 **Docs updated:** `README.md`
 **Deviations from card:** the card was changed twice after review (binary and diff options, strict command form).
 **Learnings:** parsing shell words cannot prove what bash will run; match the whole command strictly. A verdict over joined diff text depends on file order.
+**Fix pass:** the open finding is closed. In a merge, a new line with a bare home token was missed when the diff against `HEAD` ended differently from the first read. With parents the guard now matches each line on its own (J-3); without parents the joined scan is unchanged. `B-merge-bare-token` failed before the fix and passes after it. The harness builds its token from the new `@ROOT_DIR@` fixture token.
