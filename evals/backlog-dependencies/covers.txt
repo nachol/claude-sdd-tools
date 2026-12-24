@@ -1,0 +1,4 @@
+skills/agentic-backlog/SKILL.md
+references/backlog-event-emission.md
+scripts/agentic_backlog_deps.py
+references/backlog-dependencies.md
