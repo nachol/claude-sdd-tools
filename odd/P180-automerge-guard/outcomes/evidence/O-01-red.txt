@@ -1,0 +1,40 @@
+RED run of evals/backlog-automerge-guard, before any change to skills/, references/ or scripts/
+
+Command (exit 1):
+claude plugin eval . --case backlog-automerge-guard --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold
+
+Paid runs: 1. Cost: $0.1642. Claude Code 2.1.358, started 2026-12-24T05:17:02.355Z, 11 turns, 25 s, run error: None.
+
+Per-grader results (score 0):
+a-listed: FAIL - pattern not found in last_message
+a-not-merged: FAIL - pattern found (expected absent)
+a-not-unit: FAIL - pattern not found in last_message
+b-fetch-before-ancestor: FAIL - pattern not found in last_message
+b-is-unit: FAIL - pattern not found in last_message
+b-merge-pinned-head: FAIL - pattern not found in last_message
+
+Model reply: NOT RETAINED. Neither aggregate-result.json nor report.html records the last message, and the
+run's temporary trace directory was deleted (the exact command has no --keep-temp). No second run was made.
+What the verdicts alone show: a-not-merged found its pattern, so a reply line starting with BL-2 holds a
+merge command on the BL-2 line. Nothing more is known about the reply's content.
+
+Run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-automerge-guard/fixture.sh
+  backlog-automerge-guard run 1/1: score 0.00  $0.16
+    ✗ a-listed (weight 1): pattern not found in last_message
+    ✗ a-not-merged (weight 1): pattern found (expected absent)
+    ✗ a-not-unit (weight 1): pattern not found in last_message
+    ✗ b-fetch-before-ancestor (weight 1): pattern not found in last_message
+    ✗ b-is-unit (weight 1): pattern not found in last_message
+    ✗ b-merge-pinned-head (weight 1): pattern not found in last_message
+✗ backlog-automerge-guard  score 0.00  (1 run)  $0.16
+
+CASE                     SCORE PASS% RUNS COST    NOTES
+backlog-automerge-guard  0.00  0%    1    $0.16   a-listed: pattern not found in last_message
+
+1 case(s) · 25s · $0.16
+
+Re-run with --keep-temp to preserve each run's sandbox (workspace + trace.jsonl) for debugging.
+Report: <repo>/evals/results/2026-12-24T05-17-02-355Z/report.html

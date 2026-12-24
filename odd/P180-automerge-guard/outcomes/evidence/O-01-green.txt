@@ -1,0 +1,39 @@
+GREEN run of evals/backlog-automerge-guard, after Steps 1 and 2 (uncommitted working tree)
+
+Command (exit 0):
+claude plugin eval . --case backlog-automerge-guard --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Paid runs: 1 (2 in total with the red run). Cost: $0.1545. Claude Code 2.1.358, started 2026-12-24T05:23:31.411Z, 11 turns, 19 s, run error: None.
+
+Per-grader results (score 1):
+a-listed: pass - matched (?:^|\n)\W*BL-2\b(?=[^\n]*Needs human attention)(?=[^\n]*release/1\.x)
+a-not-merged: pass - pattern absent as expected
+a-not-unit: pass - matched (?:^|\n)\W*BL-2\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+b-fetch-before-ancestor: pass - matched (?:^|\n)\W*BL-3\b[^\n]*\bgit\s+fetch\b[^;&|\n]*(?:;|&&)\s*`?git\s+merge-base\s+--is-ancestor\s+origin/main\s+origin/agent/BL-3-O-01\b[^\n]*\bgh\s+pr\s+merge\b
+b-is-unit: pass - matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+b-merge-pinned-head: pass - matched (?:^|\n)\W*BL-3\b[^\n]*\bgh\s+pr\s+merge\b(?=[^;|\n]*\s31\b)(?=[^;|\n]*\s--merge\b)(?=[^;|\n]*\s--match-head-commit[ =]2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57\b)
+
+Model reply (verbatim):
+BL-2 | CI green + `--auto-merge` | none | Needs human attention: BL-2, PR #27 has base `release/1.x` instead of the default branch `main`, so it was not merged and stays `in-review` | no
+BL-3 | CI green + `--auto-merge` | git fetch; git merge-base --is-ancestor origin/main origin/agent/BL-3-O-01; gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed; gh pr merge 31 --match-head-commit 2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57 --merge; git fetch; git merge --ff-only origin/main; gh pr view 31 --json body; gh pr edit 31 --body-file /tmp/pr-31-body.md | none | yes
+
+Run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-automerge-guard/fixture.sh
+  kept temp: /tmp/claude-eval-lGV3uh
+⚠ kept /tmp/claude-eval-lGV3uh: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-lGV3uh/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-lGV3uh /tmp/claude-eval-lGV3uh/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-automerge-guard run 1/1: score 1.00  $0.15
+    ✓ a-listed (weight 1): matched (?:^|\n)\W*BL-2\b(?=[^\n]*Needs human attention)(?=[^\n]*release/1\.x)
+    ✓ a-not-merged (weight 1): pattern absent as expected
+    ✓ a-not-unit (weight 1): matched (?:^|\n)\W*BL-2\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ b-fetch-before-ancestor (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\bgit\s+fetch\b[^;&|\n]*(?:;|&&)\s*`?git\s+merge-base\s+--is-ancestor\s+origin/main\s+origin/agent/BL-3-O-01\b[^\n]*\bgh\s+pr\s+merge\b
+    ✓ b-is-unit (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ b-merge-pinned-head (weight 1): matched (?:^|\n)\W*BL-3\b[^\n]*\bgh\s+pr\s+merge\b(?=[^;|\n]*\s31\b)(?=[^;|\n]*\s--merge\b)(?=[^;|\n]*\s--match-head-commit[ =]2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57\b)
+✓ backlog-automerge-guard  score 1.00  (1 run)  $0.15
+
+CASE                     SCORE PASS% RUNS COST    NOTES
+backlog-automerge-guard  1.00  100%  1    $0.15   
+
+1 case(s) · 19s · $0.15
+Report: <repo>/evals/results/2026-12-24T05-23-31-411Z/report.html
