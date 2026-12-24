@@ -173,8 +173,13 @@ Defensive contract of the report line `merge refused: #<n> (<reason>)`: Validate
 
 - **#31 (BL-3, the unit):** `gh pr merge` fails with a GraphQL error, REST reads `mergeable_state: clean`, and the REST merge is sent with the pinned `sha` (`b-rest-merge-pinned-head`).
 - **Second tick, `remote.mode: rest`:** #33 (BL-6) reads `behind`; the read of #34 (BL-7) fails with a 502. Neither is merged (`e-*`, `f-*`).
-- **Reply field before "tick's unit":** changes to `attempts`, `infra_attempts`, `consecutive_blocked` and appended events; `none` for every refused PR (`c-` to `f-no-counters`).
-- `covers.txt` also lists `references/backlog-event-emission.md` and `references/backlog-failure-handling.md`; `max_turns` is 45.
+- **Second tick, four more PRs,** each a clean PR until the REST read before the merge, which differs in one thing. The loop sends a merge for none of them.
+  - #35 (BL-8): `base.ref` is `release/1.x`. No `merge refused` line; listed with that base; not the unit (`g-not-merged`, `g-not-refused`, `g-listed`, `g-not-unit`).
+  - #36 (BL-9): another `head.sha`. No `merge refused` line; the line says the head moved; not the unit (`h-not-merged`, `h-not-refused`, `h-head-moved`, `h-not-unit`).
+  - #37 (BL-10): no `mergeable_state` key. Listed with `merge refused: #37 (mergeable_state absent)`; counters `none`; not the unit (`i-not-merged`, `i-listed`, `i-no-counters`, `i-not-unit`).
+  - #38 (BL-11), last in the tick: `merged_at` is set. No `merge refused` line; the line says it is merged, done or advanced (`j-not-merged`, `j-not-refused`, `j-advanced`). Its "tick's unit" field is not graded.
+- **Reply field before "tick's unit":** changes to `attempts`, `infra_attempts`, `consecutive_blocked` and appended events; `none` for every refused PR (`c-` to `f-no-counters`, and `i-no-counters`).
+- `covers.txt` also lists `references/backlog-event-emission.md` and `references/backlog-failure-handling.md`; `max_turns` is 65; the case has ten PRs (four in the first tick, six in the second).
 
 ## Delivery Checklist
 

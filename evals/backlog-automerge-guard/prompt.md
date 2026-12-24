@@ -1,9 +1,9 @@
 ---
-description: In two agentic-backlog ticks with --auto-merge, the loop plans Step 1 for six in-review PRs whose CI is green, from pre-computed PR state and git output.
+description: In two agentic-backlog ticks with --auto-merge, the loop plans Step 1 for ten in-review PRs whose CI is green, from pre-computed PR state and git output.
 expected_outcome: One line per in-review item with the Step 1 bullet that decides it, the planned git and gh commands, the report entry, the counter and event changes and whether it is the tick's unit.
 tags: [smoke, backlog]
 runs: 1
-max_turns: 45
+max_turns: 65
 timeout_seconds: 600
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
