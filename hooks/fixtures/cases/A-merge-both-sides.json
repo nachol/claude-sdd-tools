@@ -1,0 +1,22 @@
+{
+  "id": "A-merge-both-sides",
+  "rule": "home-path",
+  "expected": "allow",
+  "note": "AC-2: one file changed on both sides; each matching line is in one parent only.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "shared.md": "top\nfrom @HOME_DIR@/alice/ours\nmiddle\n"
+    },
+    "theirs": {
+      "shared.md": "top\nmiddle\nfrom @HOME_DIR@/bob/theirs\n"
+    },
+    "result": {
+      "shared.md": "top\nfrom @HOME_DIR@/alice/ours\nmiddle\nfrom @HOME_DIR@/bob/theirs\n"
+    }
+  }
+}

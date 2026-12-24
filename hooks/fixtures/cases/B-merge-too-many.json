@@ -1,0 +1,30 @@
+{
+  "id": "B-merge-too-many",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-4: the merge of AC-1 with more entries than MAX_MERGE_PARENTS, all readable.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "merge_head": [
+      "theirs",
+      "theirs",
+      "theirs",
+      "theirs",
+      "theirs"
+    ]
+  }
+}

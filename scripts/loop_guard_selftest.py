@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -137,6 +138,190 @@ def _live_values(content: str) -> str:
     return content.replace("@OWNER_PID@", str(os.getpid())).replace("@NOW@", now)
 
 
+MERGE_TREES = ("ours", "theirs", "result")   # HEAD, the merged commit and the index
+MERGE_KEYS = MERGE_TREES + ("merge_head", "git_file", "config", "cwd")
+MERGE_CONFIG_KEY_RE = re.compile(r"diff\.[A-Za-z]+")    # the only settings a fixture may write
+MERGE_ENTRIES = ("theirs", "absent")        # one per line of MERGE_HEAD
+MERGE_HOME_TOKEN = "@HOME_DIR@"             # a home folder, joined only at build time
+MERGE_REAL_GIT_DIR = ".git-real"            # where "git_file" moves the repository
+MERGE_MUTANT = """import os, subprocess, sys
+if os.path.exists(os.path.join(".git", "MERGE_HEAD")):
+    sys.exit(0)
+sys.exit(subprocess.run([sys.executable, "-I", "-B", {guard!r}],
+                        input=sys.stdin.buffer.read(), timeout=30).returncode)
+"""
+
+
+def _merge_declared(data: object) -> bool:
+    """True iff `data` declares a valid merge sandbox.
+
+    A merge fixture has "cwd_repo": "merge", no "staged_files", and a "merge" object:
+      "ours", "theirs", "result" -> whole trees (HEAD, the merged commit, the index), each
+                                    {relative path: non-empty text}
+      "merge_head" (optional)    -> one entry per line of MERGE_HEAD, "theirs" or "absent" (a
+                                    well-formed id of no object); default ["theirs"]
+      "git_file" (optional)      -> bool: .git becomes a pointer file; default false
+      "config" (optional)        -> {diff.<name>: non-empty text}, written to the repository's
+                                    own configuration after the trees are built
+      "cwd" (optional)           -> a folder of "result" that becomes the payload cwd
+    In a tree, the token @HOME_DIR@ stands for a home folder.
+
+    Validates:  the keys above and no others in "merge"; paths without "..", ".git" or empty
+                parts
+    Fails with: never fails; False, reported as a malformed fixture
+    Invariants: pure
+    """
+    if not (isinstance(data, dict) and data.get("cwd_repo") == "merge"
+            and "staged_files" not in data):
+        return False
+    merge = data.get("merge")
+    if not (isinstance(merge, dict) and all(k in MERGE_KEYS for k in merge)):
+        return False
+    for name in MERGE_TREES:
+        tree = merge.get(name)
+        if not (isinstance(tree, dict) and tree):
+            return False
+        for rel, content in tree.items():
+            if any(part in ("", "..", ".git") for part in rel.split("/")):
+                return False
+            if not (isinstance(content, str) and content):
+                return False
+    heads = merge.get("merge_head", ["theirs"])
+    config = merge.get("config", {})
+    if not (isinstance(config, dict)
+            and all(MERGE_CONFIG_KEY_RE.fullmatch(k) and isinstance(v, str) and v
+                    for k, v in config.items())):
+        return False
+    if "cwd" in merge:
+        folder = merge["cwd"]
+        if not (isinstance(folder, str)
+                and not any(part in ("", "..", ".git") for part in folder.split("/"))
+                and any(rel.startswith(folder + "/") for rel in merge["result"])):
+            return False
+    return (isinstance(heads, list) and len(heads) > 0
+            and all(h in MERGE_ENTRIES for h in heads)
+            and isinstance(merge.get("git_file", False), bool))
+
+
+def _make_merge_sandbox(merge: dict) -> Optional[Path]:
+    """A throwaway repository in the middle of a merge, or None when it cannot be prepared.
+
+    The fixture format is described in _merge_declared. The parents are built with
+    commit-tree and update-ref, `result` is staged with `add -A -f`, then MERGE_HEAD and
+    `config` are written; `config` comes after the build, so it cannot affect it. The caller deletes the returned folder, which holds the git dir too.
+
+    Validates:  none - internal, shape checked by _merge_declared
+    Fails with: None on a git or OS failure or a timeout; the folder is deleted
+    Invariants: writes only in its temporary folder; every git call has a timeout; no hook,
+                signing or merge driver of the machine runs
+    """
+    try:
+        sandbox = Path(tempfile.mkdtemp(prefix="loop-guard-merge-"))
+    except OSError:
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    options: List[str] = []
+    for setting in (f"core.hooksPath={os.devnull}", f"core.excludesFile={os.devnull}",
+                    f"core.attributesFile={os.devnull}", "core.autocrlf=false",
+                    "commit.gpgsign=false", "user.name=loop guard selftest",
+                    "user.email=selftest@example.invalid"):
+        options += ["-c", setting]
+
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", "-C", str(sandbox), *options, *args],
+                              capture_output=True, timeout=30, env=env, check=True)
+        return done.stdout.decode("utf-8", errors="replace").strip()
+
+    def stage(tree: Dict[str, str]) -> None:
+        for entry in sandbox.iterdir():
+            if entry.name == ".git":
+                continue
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        for rel, content in tree.items():
+            target = (sandbox / rel).resolve()
+            if not target.is_relative_to(sandbox.resolve()):
+                raise OSError("path leaves the sandbox")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            home = "/" + "home"
+            target.write_bytes(content.replace(MERGE_HOME_TOKEN, home).encode("utf-8"))
+        git("add", "-A", "-f")
+
+    try:
+        git("init", "-q")
+        stage(merge["ours"])
+        git("update-ref", "HEAD", git("commit-tree", git("write-tree"), "-m", "ours"))
+        stage(merge["theirs"])
+        theirs = git("commit-tree", git("write-tree"), "-m", "theirs")
+        git("update-ref", "refs/heads/theirs", theirs)
+        stage(merge["result"])
+        ids = {"theirs": theirs, "absent": "1" * len(theirs)}
+        heads = "".join(f"{ids[h]}\n" for h in merge.get("merge_head", ["theirs"]))
+        (sandbox / ".git" / "MERGE_HEAD").write_bytes(heads.encode("ascii"))
+        for key, value in merge.get("config", {}).items():
+            git("config", "--local", key, value)
+        if merge.get("git_file", False):
+            (sandbox / ".git").rename(sandbox / MERGE_REAL_GIT_DIR)
+            (sandbox / ".git").write_bytes(f"gitdir: {MERGE_REAL_GIT_DIR}\n".encode("ascii"))
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        shutil.rmtree(sandbox, ignore_errors=True)
+        return None
+    return sandbox
+
+
+def _fixture_cwd(fixture: dict, sandbox: Path) -> Path:
+    """The payload cwd of a case: its sandbox, or the folder that "merge.cwd" names in it.
+
+    Validates:  none - internal, shape checked by _merge_declared
+    Fails with: never fails
+    Invariants: pure; a fixture without "merge" gets the sandbox itself
+    """
+    return sandbox / fixture.get("merge", {}).get("cwd", "")
+
+
+def _merge_mutant(guard: Path, fixtures: List[dict]) -> str:
+    """"ok" when a guard that allows every merge allows each blocking merge fixture.
+
+    That proves each of those fixtures fails against such a guard. The mutant is a temporary
+    script that exits 0 when .git/MERGE_HEAD exists in its working directory and otherwise
+    runs the real guard.
+
+    Validates:  none - internal
+    Fails with: "FAILED <detail>" when there is no blocking merge fixture, a sandbox fails,
+                or the mutant does not exit 0 on one of them
+    Invariants: never changes the guard; deletes its folders
+    """
+    blocking = [f for f in fixtures
+                if f.get("cwd_repo") == "merge" and f.get("expected") == "block"]
+    if not blocking:
+        return "FAILED no blocking merge fixture"
+    try:
+        with tempfile.TemporaryDirectory(prefix="loop-guard-mutant-") as folder:
+            mutant = Path(folder) / "mutant.py"
+            mutant.write_text(MERGE_MUTANT.format(guard=str(guard)), encoding="utf-8")
+            for fixture in blocking:
+                fid = str(fixture["id"])
+                sandbox = _make_merge_sandbox(fixture["merge"])
+                if sandbox is None:
+                    return f"FAILED {fid}: sandbox not prepared"
+                try:
+                    payload = json.dumps({"tool_name": fixture["tool_name"],
+                                          "tool_input": fixture["tool_input"],
+                                          "cwd": str(_fixture_cwd(fixture, sandbox))})
+                    result = _run_guard(mutant, payload, cwd=sandbox)
+                finally:
+                    shutil.rmtree(sandbox, ignore_errors=True)
+                if result is None or result[0] != 0:
+                    code = "none" if result is None else result[0]
+                    return f"FAILED {fid}: mutant exit {code}"
+    except OSError as e:
+        return f"FAILED {type(e).__name__}"
+    return "ok"
+
+
 def _make_sandbox(staged_files: Dict[str, str]) -> Optional[Path]:
     """Prepare a throwaway git repo with `staged_files` staged (card O-02 section 5.3,
     J-5). Returns the sandbox dir for the caller to delete with shutil.rmtree, or None on
@@ -199,14 +384,15 @@ def _check_fixture(guard: Path, fixture: dict) -> Tuple[str, Optional[int]]:
     expected = str(fixture["expected"])
     sandbox: Optional[Path] = None
     try:
-        if fixture.get("cwd_repo") == "git":
-            sandbox = _make_sandbox(fixture["staged_files"])
+        if fixture.get("cwd_repo") is not None:
+            sandbox = (_make_merge_sandbox(fixture["merge"]) if fixture["cwd_repo"] == "merge"
+                       else _make_sandbox(fixture["staged_files"]))
             if sandbox is None:
                 return "FAILED sandbox git init/add failed", None
         payload = json.dumps({
             "id": fid, "rule": fixture.get("rule", ""), "expected": expected,
             "tool_name": fixture["tool_name"], "tool_input": fixture["tool_input"],
-            **({"cwd": str(sandbox)} if sandbox is not None else {}),
+            **({"cwd": str(_fixture_cwd(fixture, sandbox))} if sandbox is not None else {}),
         })
         run_cwd = sandbox if sandbox is not None else guard.parent.parent
         result = _run_guard(guard, payload, cwd=run_cwd)
@@ -290,7 +476,7 @@ def main() -> int:
             and str(data.get("expected", "")) in ALLOWED_EXPECTED
             and isinstance(data.get("tool_name"), str) and len(data["tool_name"]) > 0
             and isinstance(data.get("tool_input"), dict)
-            and cwd_ok
+            and ((cwd_ok and "merge" not in data) or _merge_declared(data))
         )
         if not well_formed or fid in ids:
             malformed += 1
@@ -354,6 +540,13 @@ def main() -> int:
         print("--status: ok")
     else:
         print(f"--status: FAILED {status_detail}")
+        failed += 1
+
+    # AC-6: the blocking merge fixtures must fail against a guard that allows every merge.
+    # Styled with leading dashes, like --status, so check 18 does not count it as a fixture.
+    mutant_detail = _merge_mutant(guard, fixtures)
+    print(f"--merge-mutant: {mutant_detail}")
+    if mutant_detail != "ok":
         failed += 1
 
     n = len(fixtures) + malformed

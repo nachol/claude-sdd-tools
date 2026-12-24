@@ -1,0 +1,23 @@
+{
+  "id": "B-merge-quoted-digit",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-4: the quoted digit is an argument, not a descriptor.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit \"5\">out.txt"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    }
+  }
+}

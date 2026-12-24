@@ -78,7 +78,7 @@ The rule judges a merge commit only by what the merge itself introduces.
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-None yet.
+| 2026-12-24 | O-01 | The merge exemption needs a strict whole-command form; parsing shell words was bypassable. SC-1 holds only for the accepted forms | none |
 
 ## 6. Decision Log
 
@@ -86,6 +86,7 @@ None yet.
 |----|-------|----------|----------|--------|---------------------------|
 | D-1 | 2 | How is a merge judged? | Per parent, fail to the old verdict (R-1, R-2) | advisor-reviewed | Fixtures must separate per-parent from single-parent comparison |
 | D-2 | 3 | How is the work sliced? | One outcome; fixtures in the harness, timed like any allow case | advisor-reviewed | Criterion 4 |
+| D-3 | deliver/O-01 | Gate 1: approve the O-01 card | Approved as written | advisor-reviewed | Per-parent errors are false blocks, never false passes |
 
 ## 7. Open Questions for the Requester
 

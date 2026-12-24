@@ -24,7 +24,10 @@ Rule 4 applies to Write and Edit only, the one rule that does: while a stage of 
 (an inflight entry with a live owner and a heartbeat under HEARTBEAT_MAX_S old) it blocks a write of
 the repository's backlog file or of its root agentic-backlog.yaml.
 Never writes state; the only external reads are the loop state and the target file of a Write or Edit
-(MAX_READ_CHARS each) and bounded read-only git and ps subprocesses (GIT_TIMEOUT_S, PS_TIMEOUT_S).
+(MAX_READ_CHARS each), in a merge MERGE_HEAD and a .git pointer file, and bounded read-only git and
+ps subprocesses (GIT_TIMEOUT_S, PS_TIMEOUT_S).
+In a merge closed by an accepted command (MERGE_COMMIT_RE), rule 2 counts only the staged lines
+that are added against every parent.
 Best-effort: `bash -c`, scripts, aliases and variables are not read;
 relative/symlink indirection is out of scope (Q-3); an uninspectable repo never false-blocks.
 """
@@ -63,6 +66,16 @@ GIT_DIFF_ARGS = ("diff", "--cached", "--no-color", "--no-ext-diff", "--no-textco
 GIT_INDEX_ARGS = ("ls-files", "--cached", "--full-name", "-z", "--",
                   ":(top,literal)scripts/__pycache__")
 PYCACHE_PATH = b"scripts/__pycache__"
+
+# Rule 2 in a merge: the entries of MERGE_HEAD and their bounds.
+OBJECT_ID_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")     # used with fullmatch
+MAX_MERGE_PARENTS = 4
+MAX_MERGE_CHARS = 1024          # of MERGE_HEAD
+MERGE_PATH = r"[A-Za-z0-9._/+@][A-Za-z0-9._/+@-]*"
+MERGE_COMMIT_RE = re.compile(                               # J-7, used with fullmatch
+    rf"(?:cd (?P<folder>{MERGE_PATH}) && )?git commit"
+    rf'(?: --no-edit| -q| -s| -m "[ #%-\[\]-_a-~]+"| -F {MERGE_PATH})*'
+    r"(?: && git log(?: --oneline)? -[0-9]+)?")
 
 # Rule 1: the shell reader, one linear pass over the command.
 LEXEME_RE = re.compile(
@@ -129,27 +142,35 @@ def _home_path_in(text: str, start: int = 0) -> bool:
     return HOME_PATH_RE.search(text, start) is not None
 
 
-def _read_staged(cwd: str, args: Tuple[str, ...]) -> Optional[bytes]:
-    """Run one fixed read-only Git argv at the payload `cwd`; return the raw stdout bytes,
+def _read_staged(cwd: str, args: Tuple[str, ...], parent: str = "") -> Optional[bytes]:
+    """Run one read-only Git argv at the payload `cwd`; return the raw stdout bytes,
     or None when the repo is uninspectable (missing cwd, git unavailable/error, timeout).
     A successful empty read is b""; a nonzero exit or timeout discards any partial stdout
     (no match). Shared by the home-path cached-diff read and the pycache index read (O-03
-    J-1/J-2); internal, `args` is one of the two declared tuples.
+    J-1/J-2); internal, `args` is one of the two declared tuples. With `parent` (an id or "HEAD"),
+    the read is the staged diff against that commit, without renames, with every file as text and
+    never relative to a folder.
 
-    Validates:  none - internal, cwd type/non-emptiness validated by _blocking_rule;
-                args are the two internal fixed tuples (GIT_DIFF_ARGS/GIT_INDEX_ARGS);
-                directory existence checked before Git
-    Fails with: nonexistent cwd, OSError, subprocess.TimeoutExpired or nonzero Git exit ->
-                None (delivered best-effort no-match policy, partial stdout discarded);
-                success -> raw stdout bytes
+    Validates:  cwd type/non-emptiness validated by _blocking_rule; args are the two internal
+                fixed tuples (GIT_DIFF_ARGS/GIT_INDEX_ARGS); parent -> empty, or "HEAD" or a
+                full OBJECT_ID_RE match, both only with args == GIT_DIFF_ARGS; directory
+                existence checked before Git
+    Fails with: invalid parent, nonexistent cwd, OSError, subprocess.TimeoutExpired or nonzero
+                Git exit -> None (delivered best-effort no-match policy, partial stdout
+                discarded); success -> raw stdout bytes
     Invariants: at most one read-only Git subprocess per call, timeout GIT_TIMEOUT_S,
                 no retries/shell; never forwards dependency output; cached diff disables
-                both external diff and textconv; never substitutes the process cwd
+                both external diff and textconv; never substitutes the process cwd; the argv
+                without a parent does not change
     """
     if not os.path.isdir(cwd):
         return None
     if args not in (GIT_DIFF_ARGS, GIT_INDEX_ARGS):
         return None                                  # internal: only the two fixed tuples
+    if parent:
+        if args != GIT_DIFF_ARGS or not (parent == "HEAD" or OBJECT_ID_RE.fullmatch(parent)):
+            return None
+        args = (*args, "--no-renames", "--text", "--no-relative", parent, "--")
     try:
         done = subprocess.run(
             ["git", "-C", cwd, *args],
@@ -162,23 +183,122 @@ def _read_staged(cwd: str, args: Tuple[str, ...]) -> Optional[bytes]:
     return done.stdout
 
 
-def _staged_has_home_path(cwd: str) -> bool:
+def _added_lines(diff: bytes) -> List[Tuple[str, str]]:
+    """(file header line, line) for each line of a diff; "=" replaces a line that is not added.
+
+    Validates:  none - internal, input is git output; undecodable bytes are replaced
+    Fails with: never fails
+    Invariants: pure; the second items, joined with newlines, are the text that rule 2 scans
+    """
+    found: List[Tuple[str, str]] = []
+    name = ""
+    header = False
+    for line in diff.decode("utf-8", errors="replace").split("\n"):
+        if line.startswith("diff --git "):
+            header, name = True, ""
+        elif line.startswith("@@"):
+            header = False
+        elif header and line.startswith("+++ "):
+            name = line
+        found.append((name, line if line.startswith("+") or not line else "="))
+    return found
+
+
+def _working_tree(folder: str) -> str:
+    """The nearest folder at or above `folder` that has a .git, or "".
+
+    Validates:  none - internal, folder checked by _merge_parents
+    Fails with: "" when there is none; OSError or ValueError (caller)
+    Invariants: read-only; no git call; starts from the real path
+    """
+    root = os.path.realpath(folder)
+    while not os.path.lexists(os.path.join(root, ".git")):
+        above = os.path.dirname(root)
+        if above == root:
+            return ""
+        root = above
+    return root
+
+
+def _merge_parents(cwd: str, command: str) -> List[str]:
+    """The ids in MERGE_HEAD, or [] when the command has no accepted form, there is no merge or
+    its parents cannot be trusted.
+
+    Validates:  command -> a MERGE_COMMIT_RE full match, before any file access; its cd folder ->
+                an existing folder with the same _working_tree as cwd; MERGE_HEAD and a .git
+                pointer -> regular files, bounded by MAX_MERGE_CHARS and MAX_PATH_CHARS; entries
+                -> 1..MAX_MERGE_PARENTS, each a full OBJECT_ID_RE match
+    Fails with: never fails; [] on any violation, OSError or ValueError
+    Invariants: read-only; no git call
+    """
+    accepted = MERGE_COMMIT_RE.fullmatch(command)
+    if not accepted:
+        return []
+    try:
+        root = _working_tree(cwd)
+        if not root:
+            return []
+        folder = accepted.group("folder")
+        if folder:
+            folder = os.path.normpath(os.path.join(cwd, folder))
+            if not os.path.isdir(folder) or _working_tree(folder) != root:
+                return []
+        git_dir = os.path.join(root, ".git")
+        if not os.path.isdir(git_dir):
+            pointer = _read_text(git_dir, MAX_PATH_CHARS + 1)
+            if (pointer is None or len(pointer) > MAX_PATH_CHARS
+                    or not pointer.startswith("gitdir: ")):
+                return []
+            git_dir = os.path.join(root, pointer[len("gitdir: "):].rstrip("\r\n"))
+        text = _read_text(os.path.join(git_dir, "MERGE_HEAD"), MAX_MERGE_CHARS + 1)
+    except (OSError, ValueError):
+        return []
+    if text is None or len(text) > MAX_MERGE_CHARS:
+        return []
+    entries = text.splitlines()
+    if not (0 < len(entries) <= MAX_MERGE_PARENTS
+            and all(OBJECT_ID_RE.fullmatch(entry) for entry in entries)):
+        return []
+    return entries
+
+
+def _staged_has_home_path(cwd: str, command: str) -> bool:
     """True iff the repo at `cwd` has staged content whose cached-diff text carries a home
-    path. Not a git repo / git unavailable / git error / timeout -> False (best-effort,
-    never false-blocks on an uninspectable repo, map §2.4; J-3). Keeps the O-02 cached-diff
-    detection (UTF-8 replacement decoding + HOME_PATH_RE) through the shared bounded read;
-    GIT_DIFF_ARGS retains --no-textconv (D-8).
+    path; in a merge closed by an accepted command, only lines added against every parent count,
+    and the candidate lines come from the read against HEAD. Not a git repo / git unavailable /
+    git error / timeout on the first read -> False (best-effort, never false-blocks on an
+    uninspectable repo, map §2.4; J-3). Keeps the O-02 cached-diff detection (UTF-8 replacement
+    decoding + HOME_PATH_RE) through the shared bounded read; GIT_DIFF_ARGS retains
+    --no-textconv (D-8).
 
     Validates:  none - internal, inputs validated by _blocking_rule
-    Fails with: unavailable read -> False; successful read -> declared boolean match
-    Invariants: uses shared _read_staged only; O-02 home-path semantics unchanged
+    Fails with: no parents, or the read against HEAD fails -> the first read and its verdict
+                (False when it is unavailable); a parent read that fails -> True
+    Invariants: without parents, the read and the verdict are those of the first read; with
+                parents, True may also come from a line that the first read cannot see; parents
+                are read only after a match; at most MAX_MERGE_PARENTS + 1 git reads, or 2 when
+                the read against HEAD fails
     """
-    out = _read_staged(cwd, GIT_DIFF_ARGS)
+    parents = _merge_parents(cwd, command)
+    out = _read_staged(cwd, GIT_DIFF_ARGS, "HEAD") if parents else None
     if out is None:
+        parents = []
+        out = _read_staged(cwd, GIT_DIFF_ARGS)
+        if out is None:
+            return False
+    lines = _added_lines(out)
+    if not _home_path_in("\n".join(line for _, line in lines)):
         return False
-    added = "\n".join(line if line.startswith("+") or not line else "="
-                      for line in out.decode("utf-8", errors="replace").split("\n"))
-    return _home_path_in(added)
+    if not parents:
+        return True
+    for parent in parents:                   # every entry is read, so a bad one is always seen
+        against = _read_staged(cwd, GIT_DIFF_ARGS, parent)
+        if against is None:
+            return True
+        added = set(_added_lines(against))
+        lines = [(name, "=" if line.startswith("+") and (name, line) not in added else line)
+                 for name, line in lines]
+    return _home_path_in("\n".join(line for _, line in lines))
 
 
 def _staged_has_pycache(cwd: str) -> bool:
@@ -641,7 +761,7 @@ def _stage_running(state: dict) -> bool:
 def _read_text(path: str, limit: int) -> Optional[str]:
     """At most `limit` characters of the regular file `path`, or None if it is not one.
 
-    Validates:  none - internal, inputs built by _guarded_file
+    Validates:  none - internal, inputs built by _guarded_file and _merge_parents
     Fails with: OSError or ValueError from the read (caller)
     Invariants: read-only; a FIFO or a device is never opened
     """
@@ -703,7 +823,9 @@ def _blocking_rule(payload: dict) -> Optional[str]:
     Fails with: never fails; a rule name or None
     Invariants: rules 1-3 never apply to Write or Edit; rule 4 never applies to Bash; at most two
                 staged reads per recognized commit, ordered home-path first and skipped after a
-                home-path hit
+                home-path hit; in a merge with an accepted command the read against HEAD replaces
+                the first home-path read, a match adds one read per MERGE_HEAD entry, and a failed
+                read against HEAD adds the first read
     """
     ti = payload.get("tool_input")
     tool = payload.get("tool_name")
@@ -722,7 +844,7 @@ def _blocking_rule(payload: dict) -> Optional[str]:
         # The text before it (`cd <repo> &&`, `git -C <repo>`) never enters the commit.
         if _home_path_in(command, commit.end()):
             return "home-path"
-        if cwd and _staged_has_home_path(cwd):
+        if cwd and _staged_has_home_path(cwd, command):
             return "home-path"
         if cwd and _staged_has_pycache(cwd):
             return "pycache"

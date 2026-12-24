@@ -1,0 +1,23 @@
+{
+  "id": "B-merge-binary-parent",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-3: the file is binary in the merged parent, which does not hold the line.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "notes.md": "\u0000binary\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "notes.md": "added by the merge @HOME_DIR@/carol/c\n"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "id": "A-merge-cd-messages",
+  "rule": "home-path",
+  "expected": "allow",
+  "note": "AC-1: a leading cd into the repository and quoted messages keep the exemption.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd sub && git commit -q -m \"a\" -m \"b\""
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "sub/notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "sub/notes.md": "copied from @HOME_DIR@/alice/a\n"
+    }
+  }
+}

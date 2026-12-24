@@ -1,0 +1,135 @@
+$ python3 -I -B scripts/loop_guard_selftest.py .  (latency lines omitted)
+A-bash-branch: ok
+A-bash-lint: ok
+A-commit-py: ok
+A-files-no-stage: ok
+A-files-other: ok
+A-history-no-loop: ok
+A-history-tick-push: ok
+A-home-path-bash: ok
+A-home-path-cd-commit: ok
+A-home-path-edit: ok
+A-home-path-write: ok
+A-merge-both-sides: FAILED allow: guard exit 2
+A-merge-git-file: FAILED allow: guard exit 2
+A-merge-inherited: FAILED allow: guard exit 2
+A-pycache-clean: ok
+A-pycache-near: ok
+A-write-report: ok
+B-files-backlog: ok
+B-files-config: ok
+B-history-force-push: ok
+B-history-push-default: ok
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-merge-absent-parent: ok
+B-merge-binary-parent: ok
+B-merge-new-line: ok
+B-merge-other-file: ok
+B-merge-same-file: ok
+B-merge-too-many: ok
+B-pycache-staged: ok
+N-malformed: ok
+loop_guard active; allow-by-default; rules: home-path, pycache, git-history, guarded-files
+--status: ok
+--merge-mutant: ok
+cases: 30; ok: 27; failed: 3
+exit: 1
+
+$ python3 -I -B scripts/loop_guard_selftest.py .  (change after the review: first implementation of the card, six added fixtures; latency lines omitted)
+A-bash-branch: ok
+A-bash-lint: ok
+A-commit-py: ok
+A-files-no-stage: ok
+A-files-other: ok
+A-history-no-loop: ok
+A-history-tick-push: ok
+A-home-path-bash: ok
+A-home-path-cd-commit: ok
+A-home-path-edit: ok
+A-home-path-write: ok
+A-merge-both-sides: ok
+A-merge-cd-messages: ok
+A-merge-git-file: ok
+A-merge-inherited: ok
+A-merge-then-log: ok
+A-pycache-clean: ok
+A-pycache-near: ok
+A-write-report: ok
+B-files-backlog: ok
+B-files-config: ok
+B-history-force-push: ok
+B-history-push-default: ok
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-merge-absent-parent: ok
+B-merge-add-first: FAILED block: guard exit 0 (expected 2)
+B-merge-binary-head: FAILED block: guard exit 0 (expected 2)
+B-merge-binary-parent: ok
+B-merge-branch-first: FAILED block: guard exit 0 (expected 2)
+B-merge-commit-all: FAILED block: guard exit 0 (expected 2)
+B-merge-new-line: ok
+B-merge-other-file: ok
+B-merge-same-file: ok
+B-merge-too-many: ok
+B-pycache-staged: ok
+N-malformed: ok
+loop_guard active; allow-by-default; rules: home-path, pycache, git-history, guarded-files
+--status: ok
+--merge-mutant: ok
+cases: 36; ok: 32; failed: 4
+exit: 1
+
+$ python3 -I -B scripts/loop_guard_selftest.py .  (change after the second review: word parser and binary marker, ten added fixtures; latency lines omitted)
+A-bash-branch: ok
+A-bash-lint: ok
+A-commit-py: ok
+A-files-no-stage: ok
+A-files-other: ok
+A-history-no-loop: ok
+A-history-tick-push: ok
+A-home-path-bash: ok
+A-home-path-cd-commit: ok
+A-home-path-edit: ok
+A-home-path-write: ok
+A-merge-both-sides: ok
+A-merge-cd-messages: ok
+A-merge-git-file: ok
+A-merge-inherited: ok
+A-merge-then-log: ok
+A-pycache-clean: ok
+A-pycache-near: ok
+A-write-report: ok
+B-files-backlog: ok
+B-files-config: ok
+B-history-force-push: ok
+B-history-push-default: ok
+B-home-path-argv: ok
+B-home-path-diff: ok
+B-merge-absent-parent: ok
+B-merge-add-first: ok
+B-merge-binary-head: ok
+B-merge-binary-parent: ok
+B-merge-branch-first: ok
+B-merge-carriage-return: FAILED block: guard exit 0 (expected 2)
+B-merge-cd-outside: FAILED block: guard exit 0 (expected 2)
+B-merge-close-redirect: FAILED block: guard exit 0 (expected 2)
+B-merge-commit-all: ok
+B-merge-copies: FAILED block: guard exit 0 (expected 2)
+B-merge-glob: FAILED block: guard exit 0 (expected 2)
+B-merge-later-shell: FAILED block: guard exit 0 (expected 2)
+B-merge-line-continuation: FAILED block: guard exit 0 (expected 2)
+B-merge-new-line: ok
+B-merge-other-file: ok
+B-merge-quoted-digit: FAILED block: guard exit 0 (expected 2)
+B-merge-redirect-merge-head: FAILED block: guard exit 0 (expected 2)
+B-merge-relative: FAILED block: guard exit 0 (expected 2)
+B-merge-same-file: ok
+B-merge-too-many: ok
+B-pycache-staged: ok
+N-malformed: ok
+loop_guard active; allow-by-default; rules: home-path, pycache, git-history, guarded-files
+--status: ok
+--merge-mutant: ok
+cases: 46; ok: 36; failed: 10
+exit: 1
