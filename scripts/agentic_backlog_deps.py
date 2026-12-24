@@ -799,19 +799,34 @@ def _syntax(body: str, line: int, item: str = "A") -> Callable[[str], None]:
 
 
 def _case_syntax_empty_block(tmp: str) -> None:
-    """A key with no entry, at the end of the block and before another key."""
+    """A key with no entry, at the end of the block and before another key.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _syntax("id: A\ndepends_on:", 7)(tmp)
     _syntax("id: A\ndepends_on:\n  # none\ntitle: t", 7)(tmp)
 
 
 def _case_syntax_scalar(tmp: str) -> None:
-    """A scalar value and a list left open."""
+    """A scalar value and a list left open.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _syntax("id: A\ndepends_on: B", 7)(tmp)
     _syntax("id: A\ndepends_on: [B", 7)(tmp)
 
 
 def _case_syntax_invalid_id(tmp: str) -> None:
-    """An invalid id inline and as a block entry, whose own line is reported."""
+    """An invalid id inline and as a block entry, whose own line is reported.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _syntax("id: A\ndepends_on: [B C]", 7)(tmp)
     _syntax("id: A\ndepends_on: [,]", 7)(tmp)
     _output(tmp, ["deps: error syntax A (line 9)"], EXIT_ERRORS,
@@ -823,12 +838,22 @@ def _case_syntax_invalid_id(tmp: str) -> None:
 
 
 def _case_syntax_key_twice(tmp: str) -> None:
-    """The second key is the offending line."""
+    """The second key is the offending line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _syntax("id: A\ndepends_on: []\ndepends_on: []", 8)(tmp)
 
 
 def _case_syntax_item_id(tmp: str) -> None:
-    """An invalid id, and an id repeated in another item or in the same block."""
+    """An invalid id, and an id repeated in another item or in the same block.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _syntax("id: A B", 6, "A B")(tmp)
     _syntax("id: A\nid: C", 7)(tmp)
     _output(tmp, ["deps: error syntax A (line 14)"], EXIT_ERRORS, _backlog("id: A", "id: A"))
@@ -838,7 +863,12 @@ def _case_syntax_item_id(tmp: str) -> None:
 
 
 def _case_syntax_inline_continued(tmp: str) -> None:
-    """A line that would continue an inline value is never dropped."""
+    """A line that would continue an inline value is never dropped.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _syntax("id: A\ndepends_on: []\n  - B", 8)(tmp)
     _syntax("id: A\ndepends_on: []\n\n  # note\n  - B", 10)(tmp)
     _output(tmp, ["deps: error syntax A (line 8)"], EXIT_ERRORS,
@@ -847,20 +877,35 @@ def _case_syntax_inline_continued(tmp: str) -> None:
 
 
 def _case_syntax_quoted_key(tmp: str) -> None:
-    """A quoted key, or half of one, is not silently ignored."""
+    """A quoted key, or half of one, is not silently ignored.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     for key in ('"depends_on"', "'depends_on'", 'depends_on"'):
         _syntax(f"id: A\n{key}: []", 7)(tmp)
 
 
 def _case_parse_id_charset(tmp: str) -> None:
-    """Every character an id may hold."""
+    """Every character an id may hold.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible a.b_c-1", "deps: waiting B on a.b_c-1 (not started)"], EXIT_OK,
             _backlog("id: a.b_c-1", _entry("B", "a.b_c-1")))
 
 
 def _case_parse_list_fence(tmp: str) -> None:
     """A fence opened after a list marker closes at the marker's indentation and hides no
-    later item; a `yaml` one is not the item's block."""
+    later item; a `yaml` one is not the item's block.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     second = _backlog("id: B")[len("# Backlog\n"):]
     for prose in ("- ```bash\n  ## no\n  ```\n", "10. ~~~text\n## no\n      ~~~\n",
                   "* ````md\n  ```\n  ````\n", "+ ```\n  ## no\n  ```\n", "1) ```\n   ## no\n   ```\n"):
@@ -871,7 +916,12 @@ def _case_parse_list_fence(tmp: str) -> None:
 
 
 def _case_parse_fence_kinds(tmp: str) -> None:
-    """Only the first `yaml` fence after a `## ` heading counts; line numbers are an editor's."""
+    """Only the first `yaml` fence after a `## ` heading counts; line numbers are an editor's.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     text = ("# Backlog\n\n```yaml\nid: PRE\n```\n\n## A\n\n````text\n~~~\n```yaml\nid: X\n```\n````\n\n"
             "```yaml title\nid: Y\n```\n\n```yaml\nid: A\n```\n\n### Sub\n\n```yaml\nid: Z\n```\n")
     _output(tmp, ["deps: eligible A"], EXIT_OK, text)
@@ -880,19 +930,34 @@ def _case_parse_fence_kinds(tmp: str) -> None:
 
 
 def _case_parse_inline_comment(tmp: str) -> None:
-    """A comment after the list, CRLF line endings and a byte order mark."""
+    """A comment after the list, CRLF line endings and a byte order mark.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     text = _backlog("id: A", 'id: "B"  # quoted item id\ndepends_on: [A]   # why: [x]')
     for variant in (text, "\ufeff" + text.replace("\n", "\r\n")):
         _output(tmp, ["deps: eligible A", "deps: waiting B on A (not started)"], EXIT_OK, variant)
 
 
 def _case_parse_empty_list(tmp: str) -> None:
-    """`[]` declares no dependency."""
+    """`[]` declares no dependency.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible A"], EXIT_OK, _backlog("id: A\ndepends_on: []"))
 
 
 def _case_parse_block_list(tmp: str) -> None:
-    """Entries with comments, blank lines and no indentation, up to the next key."""
+    """Entries with comments, blank lines and no indentation, up to the next key.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     for block in ("depends_on:\n  - A   # reason\n\n  # note\n  - B\ntitle: t",
                   "depends_on:  # why\n- A\n- B\ntitle: t"):
         _output(tmp, ["deps: eligible A", "deps: eligible B",
@@ -901,7 +966,12 @@ def _case_parse_block_list(tmp: str) -> None:
 
 
 def _case_parse_heading_in_fence(tmp: str) -> None:
-    """A `## ` line inside a fence starts no section; only the first `yaml` block counts."""
+    """A `## ` line inside a fence starts no section; only the first `yaml` block counts.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     text = (_backlog("id: A")
             + "\n~~~~md\n## Not an item\n~~~\n```yaml\nid: X\ndepends_on: [NOPE]\n```\n~~~~\n"
             + "\n```yaml\ndepends_on: [NOPE]\n```\n" + _backlog("id: B")[len("# Backlog\n"):])
@@ -909,7 +979,12 @@ def _case_parse_heading_in_fence(tmp: str) -> None:
 
 
 def _case_line_eligible(tmp: str) -> None:
-    """Ready and absent status; hold and a state entry give no eligible line."""
+    """Ready and absent status; hold and a state entry give no eligible line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible A", "deps: eligible B"], EXIT_OK,
             _backlog("id: A", "id: B\nstatus: ready", _entry("C", hold=True), "id: D", "title: no id"),
             _state({"D": "ready"}))
@@ -917,7 +992,12 @@ def _case_line_eligible(tmp: str) -> None:
 
 def _case_line_status(tmp: str) -> None:
     """Only an absent or `ready` status gives an eligible line; `hold` still says what it waits
-    for; any other value gives no line and is not drawn as ready."""
+    for; any other value gives no line and is not drawn as ready.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: waiting B on A (hold)", "deps: waiting C on A (hold)"], EXIT_OK,
             _backlog("id: 'A'\nstatus: hold  # why", _entry("B", "A") + '\nstatus: "hold"',
                      _entry("C", "A") + "\nstatus: hold  # why"))
@@ -932,7 +1012,12 @@ def _case_line_status(tmp: str) -> None:
 
 
 def _case_line_state_over_hold(tmp: str) -> None:
-    """A state status wins over `hold`, in the lines and in the map."""
+    """A state status wins over `hold`, in the lines and in the map.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     text = _backlog(_entry("A", hold=True), _entry("B", "A"), _entry("C", "B", hold=True))
     state = _state({"A": "blocked", "C": "ready"})
     _output(tmp, ["deps: waiting B on A (blocked)"], EXIT_OK, text, state)
@@ -941,7 +1026,12 @@ def _case_line_state_over_hold(tmp: str) -> None:
 
 
 def _case_line_duplicate_dependency(tmp: str) -> None:
-    """A dependency declared twice, or also inherited, is named once."""
+    """A dependency declared twice, or also inherited, is named once.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible A", "deps: waiting P-1 on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("P", "A", "A")), _state({"P": "split"}, {"P-1": "P"}))
     _output(tmp, ["deps: waiting B on A (not started)", "deps: eligible A"], EXIT_OK,
@@ -955,7 +1045,12 @@ def _case_line_duplicate_dependency(tmp: str) -> None:
 
 
 def _case_line_cycle_shortest(tmp: str) -> None:
-    """The shortest way back is printed; a state status hides no cycle."""
+    """The shortest way back is printed; a state status hides no cycle.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: error cycle A -> C -> A", "deps: error cycle B -> C -> A -> B"], EXIT_ERRORS,
             _backlog(_entry("A", "B", "C"), _entry("B", "C"), _entry("C", "A")))
     _output(tmp, ["deps: error cycle A -> B -> A"], EXIT_ERRORS,
@@ -963,7 +1058,12 @@ def _case_line_cycle_shortest(tmp: str) -> None:
 
 
 def _case_line_large(tmp: str) -> None:
-    """A long cycle and a deep split need no recursion."""
+    """A long cycle and a deep split need no recursion.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     size = 1500
     ids = [f"I{number}" for number in range(size)]
     text = _backlog(*(_entry(item, ids[(number + 1) % size]) for number, item in enumerate(ids)))
@@ -977,7 +1077,12 @@ def _case_line_large(tmp: str) -> None:
 
 
 def _case_line_sanitized(tmp: str) -> None:
-    """A value from a file adds no output line and does not break a map label."""
+    """A value from a file adds no output line and does not break a map label.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     nasty = 'x\n"<\u00e9>'
     clean = "x?????"
     state = json.dumps({"items": {"A": {"status": nasty, "pr": "https://example.test/\u00e9"}},
@@ -998,32 +1103,57 @@ def _case_line_sanitized(tmp: str) -> None:
 
 
 def _case_line_waiting(tmp: str) -> None:
-    """A state status, `hold` and `not started` in one line."""
+    """A state status, `hold` and `not started` in one line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible D", "deps: waiting E on B (blocked), C (hold), D (not started)"],
             EXIT_OK, _backlog("id: B", _entry("C", hold=True), "id: D", _entry("E", "B", "C", "D")),
             _state({"B": "blocked"}))
 
 
 def _case_line_hold_waiting(tmp: str) -> None:
-    """A held item still says what it waits for."""
+    """A held item still says what it waits for.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible A", "deps: waiting B on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("B", "A", hold=True)))
 
 
 def _case_line_unknown(tmp: str) -> None:
-    """An id that is nowhere."""
+    """An id that is nowhere.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: error unknown A depends on Z"], EXIT_ERRORS, _backlog(_entry("A", "Z")))
 
 
 def _case_line_cycle(tmp: str) -> None:
-    """Two cycles, each printed once from its first item."""
+    """Two cycles, each printed once from its first item.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: error cycle A -> B -> A", "deps: error cycle C -> D -> E -> C"], EXIT_ERRORS,
             _backlog(_entry("A", "B"), _entry("B", "A"), _entry("C", "D"), _entry("D", "E"),
                      _entry("E", "C")))
 
 
 def _case_line_cycle_self(tmp: str) -> None:
-    """A self-dependency."""
+    """A self-dependency.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: error cycle A -> A"], EXIT_ERRORS, _backlog(_entry("A", "A")))
 
 
@@ -1033,6 +1163,10 @@ def _case_line_cycle_split_child(tmp: str) -> None:
     In a file, a child has only the dependencies it inherits, which its parent has too, so no
     input closes a cycle through that edge alone: the second half gives evaluate() a child
     with a dependency of its own.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
     """
     _output(tmp, ["deps: error cycle A -> P-1 -> A"], EXIT_ERRORS,
             _backlog(_entry("A", "P-1"), _entry("P", "A")), _state({"P": "split"}, {"P-1": "P"}))
@@ -1044,14 +1178,24 @@ def _case_line_cycle_split_child(tmp: str) -> None:
 
 
 def _case_line_syntax(tmp: str) -> None:
-    """A syntax line carries the file line; syntax comes before unknown, then cycles."""
+    """A syntax line carries the file line; syntax comes before unknown, then cycles.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: error syntax A (line 7)", "deps: error unknown A depends on Z",
                   "deps: error cycle B -> B"], EXIT_ERRORS,
             _backlog("id: A\ndepends-on: [Z]", _entry("B", "B")))
 
 
 def _case_line_map_not_written(tmp: str) -> None:
-    """The map folder is missing: the exit status is kept, 0 and 3, and no folder appears."""
+    """The map folder is missing: the exit status is kept, 0 and 3, and no folder appears.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     reason = f"deps: map not written ({os.strerror(errno.ENOENT)})\n"
     for backlog, code, line in ((_backlog("id: A"), EXIT_OK, "deps: eligible A\n"),
                                 (_backlog(_entry("A", "Z")), EXIT_ERRORS,
@@ -1062,7 +1206,12 @@ def _case_line_map_not_written(tmp: str) -> None:
 
 
 def _case_line_order(tmp: str) -> None:
-    """File order, children after their parent at any depth, then children of no listed item."""
+    """File order, children after their parent at any depth, then children of no listed item.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible Z", "deps: eligible P-1-1", "deps: eligible P-2",
                   "deps: eligible A", "deps: eligible Q-1"], EXIT_OK,
             _backlog("id: Z", "id: P", "id: A"),
@@ -1071,18 +1220,33 @@ def _case_line_order(tmp: str) -> None:
 
 
 def _case_line_state_entry_silent(tmp: str) -> None:
-    """An item with a state entry, or only in the state, gets no line."""
+    """An item with a state entry, or only in the state, gets no line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible B"], EXIT_OK, _backlog(_entry("A", "B"), "id: B"),
             _state({"A": "in-review", "OLD": "ready"}))
 
 
 def _case_exit_0(tmp: str) -> None:
-    """No error line."""
+    """No error line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, [], EXIT_OK, "# Backlog\n")
 
 
 def _case_exit_2(tmp: str) -> None:
-    """Usage errors; a --map that names an input leaves it byte-identical."""
+    """Usage errors; a --map that names an input leaves it byte-identical.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _expect(_invoke([]), (EXIT_USAGE, ""))
     text = _backlog("id: A")
     for name in (_BACKLOG, _STATE, ARCHIVE_NAME):
@@ -1103,20 +1267,35 @@ def _case_exit_2(tmp: str) -> None:
 
 
 def _case_exit_3_only_errors(tmp: str) -> None:
-    """One error removes every eligible and waiting line."""
+    """One error removes every eligible and waiting line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: error unknown C depends on Z"], EXIT_ERRORS,
             _backlog("id: A", _entry("B", "A"), _entry("C", "Z")))
 
 
 def _case_exit_3_finished_silent(tmp: str) -> None:
-    """The errors of finished items are not reported."""
+    """The errors of finished items are not reported.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible C"], EXIT_OK,
             _backlog("id: A\ndepends_on: [Z, A]", "id: B\ndepends-on: B", "id: C"),
             _state({"A": "done", "B": "done"}))
 
 
 def _case_exit_4_backlog(tmp: str) -> None:
-    """A missing backlog file, one that is not UTF-8 and an unreadable archive."""
+    """A missing backlog file, one that is not UTF-8 and an unreadable archive.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, [f"deps: error read backlog: {os.strerror(errno.ENOENT)}"], EXIT_READ, None)
     for name, reason in ((_BACKLOG, "deps: error read backlog: not UTF-8\n"),
                          (ARCHIVE_NAME, f"deps: error read archive: {os.strerror(errno.EISDIR)}\n")):
@@ -1132,7 +1311,12 @@ def _case_exit_4_backlog(tmp: str) -> None:
 
 
 def _case_exit_4_state(tmp: str) -> None:
-    """Invalid JSON and every malformed shape of A-5."""
+    """Invalid JSON and every malformed shape of A-5.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     shapes = ("{", "[]", '{"items": []}', '{"items": {"A": 1}}', '{"items": {"A": {"status": 1}}}',
               '{"items": {"A": {}}}', '{"children": {"C": {}}}', '{"inflight": {}}',
               '{"inflight": [{"item": "A"}]}', _state(children={"C": "D", "D": "C"}),
@@ -1158,19 +1342,34 @@ def _case_exit_4_state(tmp: str) -> None:
 
 
 def _case_exit_4_unclosed_fence(tmp: str) -> None:
-    """A fence left open, with the line where it opened."""
+    """A fence left open, with the line where it opened.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: error read backlog: unclosed fence at line 6"], EXIT_READ,
             "# Backlog\n\n## Item\n\nText.\n```yaml\nid: A\n")
 
 
 def _case_exit_0_no_state_file(tmp: str) -> None:
-    """A missing state file means no item has state; nulls mean empty."""
+    """A missing state file means no item has state; nulls mean empty.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     for state in (None, '{"items": null, "children": null, "inflight": null}'):
         _output(tmp, ["deps: eligible A"], EXIT_OK, _backlog("id: A"), state)
 
 
 def _case_fin_done(tmp: str) -> None:
-    """`done` finishes; no other status does."""
+    """`done` finishes; no other status does.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     text = _backlog("id: A", _entry("B", "A"))
     _output(tmp, ["deps: eligible B"], EXIT_OK, text, _state({"A": "done"}))
     for status in ("ready", "in-progress", "in-review", "blocked", "needs-input"):
@@ -1178,19 +1377,34 @@ def _case_fin_done(tmp: str) -> None:
 
 
 def _case_fin_odd_triaged(tmp: str) -> None:
-    """An ODD item between outcomes is unfinished."""
+    """An ODD item between outcomes is unfinished.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: waiting B on A (triaged)"], EXIT_OK, _backlog("id: A", _entry("B", "A")),
             _state({"A": "triaged"}))
 
 
 def _case_fin_split_open_child(tmp: str) -> None:
-    """One open child keeps the split item unfinished."""
+    """One open child keeps the split item unfinished.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: waiting B on P (split)"], EXIT_OK, _backlog("id: P", _entry("B", "P")),
             _state({"P": "split", "P-1": "done", "P-2": "in-review"}, {"P-1": "P", "P-2": "P"}))
 
 
 def _case_fin_split_all_done(tmp: str) -> None:
-    """Every child done, at any depth, also under a parent that left the backlog."""
+    """Every child done, at any depth, also under a parent that left the backlog.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible B"], EXIT_OK, _backlog("id: P", _entry("B", "P")),
             _state({"P": "split", "P-1": "split", "P-1-1": "done"}, {"P-1": "P", "P-1-1": "P-1"}))
     _output(tmp, ["deps: eligible B"], EXIT_OK, _backlog(_entry("B", "P")),
@@ -1198,26 +1412,46 @@ def _case_fin_split_all_done(tmp: str) -> None:
 
 
 def _case_fin_split_triaged_parent(tmp: str) -> None:
-    """Finished children do not finish a parent that is not `split`."""
+    """Finished children do not finish a parent that is not `split`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: waiting B on P (triaged)"], EXIT_OK, _backlog("id: P", _entry("B", "P")),
             _state({"P": "triaged", "P-1": "done"}, {"P-1": "P"}))
 
 
 def _case_fin_split_no_child(tmp: str) -> None:
-    """A split item without children is unfinished."""
+    """A split item without children is unfinished.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: waiting B on P (split)"], EXIT_OK, _backlog("id: P", _entry("B", "P")),
             _state({"P": "split"}))
 
 
 def _case_fin_nested_inheritance(tmp: str) -> None:
-    """A grandchild waits for the root's dependency."""
+    """A grandchild waits for the root's dependency.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible A", "deps: waiting P-1-1 on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("P", "A")),
             _state({"P": "split", "P-1": "split"}, {"P-1": "P", "P-1-1": "P-1"}))
 
 
 def _case_fin_finished_parent_error(tmp: str) -> None:
-    """A child of a finished parent reports the parent's errors; an open parent reports its own."""
+    """A child of a finished parent reports the parent's errors; an open parent reports its own.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     for body, line in (("id: P\ndepends_on: Z", "deps: error syntax P-1 (line 7)"),
                        (_entry("P", "Z"), "deps: error unknown P-1 depends on Z")):
         _output(tmp, [line], EXIT_ERRORS, _backlog(body), _state({"P": "done"}, {"P-1": "P"}))
@@ -1226,7 +1460,12 @@ def _case_fin_finished_parent_error(tmp: str) -> None:
 
 
 def _case_fin_archive(tmp: str) -> None:
-    """An archived id is finished; other lines of the archive are not ids."""
+    """An archived id is finished; other lines of the archive are not ids.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     text = _backlog(_entry("B", "OLD"))
     _output(tmp, ["deps: eligible B"], EXIT_OK, text, archive="# Archive\n\n- OLD | title | done\n")
     _output(tmp, ["deps: error unknown B depends on OLD"], EXIT_ERRORS, text,
@@ -1234,7 +1473,12 @@ def _case_fin_archive(tmp: str) -> None:
 
 
 def _case_fin_archive_listed_id(tmp: str) -> None:
-    """The archive says nothing about a backlog item, a child or a state item."""
+    """The archive says nothing about a backlog item, a child or a state item.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     _output(tmp, ["deps: eligible A", "deps: waiting B on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("B", "A")), archive="- A | title\n")
     _output(tmp, ["deps: waiting B on OLD (blocked)"], EXIT_OK, _backlog(_entry("B", "OLD")),
@@ -1244,13 +1488,23 @@ def _case_fin_archive_listed_id(tmp: str) -> None:
 
 
 def _case_map_first_line(tmp: str) -> None:
-    """The first line says that the file is generated."""
+    """The first line says that the file is generated.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError, IndexError (empty map)
+    Invariants: writes only inside `tmp`
+    """
     _expect(_map(tmp, _backlog("id: A"))[0],
             "<!-- Generated by agentic_backlog_deps.py. Never read as input: edit the backlog file instead. -->")
 
 
 def _case_map_node(tmp: str) -> None:
-    """One node per item and per unlisted dependency, in a Mermaid graph."""
+    """One node per item and per unlisted dependency, in a Mermaid graph.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     lines = _map(tmp, _backlog(_entry("A", "OLD", "GONE"), "id: B"),
                  _state({"GONE": "done", "UNUSED": "done", "A": "done"}), "- OLD | title\n")
     _expect(lines[2:4], ["```mermaid", "graph LR"])
@@ -1264,7 +1518,12 @@ def _case_map_node(tmp: str) -> None:
 
 
 def _case_map_status(tmp: str) -> None:
-    """The state status, else `hold`, `waiting` or `ready`."""
+    """The state status, else `hold`, `waiting` or `ready`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     lines = _map(tmp, _backlog("id: A", _entry("B", hold=True), _entry("C", "A"), "id: D"),
                  _state({"A": "in-review"}))
     _expect([line for line in lines if '["' in line],
@@ -1273,7 +1532,12 @@ def _case_map_status(tmp: str) -> None:
 
 
 def _case_map_stage(tmp: str) -> None:
-    """The stage of the item that `inflight` names, and of no other."""
+    """The stage of the item that `inflight` names, and of no other.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     lines = _map(tmp, _backlog("id: A", "id: B"),
                  _state({"A": "in-progress"}, inflight=[{"item": "A", "stage": "implement"}]))
     _expect([line for line in lines if '["' in line],
@@ -1281,7 +1545,12 @@ def _case_map_stage(tmp: str) -> None:
 
 
 def _case_map_waits(tmp: str) -> None:
-    """Every unfinished dependency, inherited ones included, and no finished one."""
+    """Every unfinished dependency, inherited ones included, and no finished one.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     lines = _map(tmp, _backlog("id: A", "id: B", "id: C", _entry("P", "A", "B", "C")),
                  _state({"B": "done", "P": "split"}, {"P-1": "P"}))
     _expect([line for line in lines if "waits:" in line],
@@ -1289,13 +1558,23 @@ def _case_map_waits(tmp: str) -> None:
 
 
 def _case_map_edge(tmp: str) -> None:
-    """Dependency to item and child to split parent; inherited dependencies draw no edge."""
+    """Dependency to item and child to split parent; inherited dependencies draw no edge.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     lines = _map(tmp, _backlog("id: A", _entry("P", "A")), _state({"P": "split"}, {"P-1": "P"}))
     _expect([line for line in lines[1:] if "-->" in line], ["  n0 --> n1", "  n2 --> n1"])
 
 
 def _case_map_class(tmp: str) -> None:
-    """One class per node and one `classDef` per class in use."""
+    """One class per node and one `classDef` per class in use.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError, IndexError or ValueError (malformed class line)
+    Invariants: writes only inside `tmp`
+    """
     lines = _map(tmp, _backlog("id: A", "id: B", "id: C", "id: D", "id: E\nstatus: draft"),
                  _state({"A": "needs-input", "B": "odd", "C": "needs-input"}))
     _expect([line for line in lines if line.startswith("  class ")],
@@ -1308,7 +1587,12 @@ def _case_map_class(tmp: str) -> None:
 
 
 def _case_map_class_statuses(tmp: str) -> None:
-    """Each state status has its own class, with a `classDef` for it."""
+    """Each state status has its own class, with a `classDef` for it.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError, IndexError or ValueError (malformed class line)
+    Invariants: writes only inside `tmp`
+    """
     statuses = ("triaged", "in-progress", "in-review", "done", "blocked", "needs-input", "split")
     ids = [f"I{number}" for number in range(len(statuses))]
     lines = _map(tmp, _backlog(*(f"id: {item}" for item in ids)), _state(dict(zip(ids, statuses))))
@@ -1319,7 +1603,13 @@ def _case_map_class_statuses(tmp: str) -> None:
 
 
 def _case_map_pr_links(tmp: str) -> None:
-    """One link per https PR, after the graph."""
+    """One link per https PR, after the graph.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError, ValueError (no closing fence),
+                IndexError (empty map)
+    Invariants: writes only inside `tmp`
+    """
     items = {"A": {"status": "in-review", "pr": "https://example.test/pull/1"},
              "B": {"status": "in-review", "pr": "http://example.test/pull/2"},
              "C": {"status": "done", "pr": "https://example.test/pull/3 x"},
@@ -1332,7 +1622,12 @@ def _case_map_pr_links(tmp: str) -> None:
 
 
 def _case_map_exit_3(tmp: str) -> None:
-    """With errors the map is written, without `waits:` and with no false `ready`."""
+    """With errors the map is written, without `waits:` and with no false `ready`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     lines = _map(tmp, _backlog("id: A", _entry("B", "A"), "id: C\ndepends_on: x", _entry("D", "D"),
                                "id: E"), code=EXIT_ERRORS)
     _expect([line for line in lines if '["' in line],
@@ -1341,7 +1636,12 @@ def _case_map_exit_3(tmp: str) -> None:
 
 
 def _case_map_exit_4(tmp: str) -> None:
-    """An unreadable input leaves an older map unchanged."""
+    """An unreadable input leaves an older map unchanged.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
     folder = tempfile.mkdtemp(dir=tmp)
     older = _write(folder, _MAP, "older\n")
     backlog = _write(folder, _BACKLOG, _backlog("id: A"))
@@ -1351,13 +1651,24 @@ def _case_map_exit_4(tmp: str) -> None:
 
 
 def _case_map_atomic(tmp: str) -> None:
-    """A failed replace leaves the old map and no temporary file; a good one replaces it."""
+    """A failed replace leaves the old map and no temporary file; a good one replaces it.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError, IndexError (empty map)
+    Invariants: writes only inside `tmp`; restores os.replace
+    """
     folder = tempfile.mkdtemp(dir=tmp)
     older = _write(folder, _MAP, "older\n")
     backlog = _write(folder, _BACKLOG, _backlog("id: A"))
     argv = ["check", "--backlog", backlog, "--state", os.path.join(folder, _STATE), "--map", older]
 
     def fail(source: str, target: str) -> None:
+        """A replace that always fails.
+
+        Validates:  none — internal
+        Fails with: OSError (EACCES), always
+        Invariants: writes nothing, replaces nothing
+        """
         raise OSError(errno.EACCES, os.strerror(errno.EACCES))
 
     replace = os.replace
@@ -1374,13 +1685,25 @@ def _case_map_atomic(tmp: str) -> None:
 
 
 def _case_map_no_write(tmp: str) -> None:
-    """Without --map no file is written; the temporary file of a map is made next to it."""
+    """Without --map no file is written; the temporary file of a map is made next to it.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; restores tempfile.mkstemp
+    """
     code, _, folder = _check(tmp, _backlog("id: A"), _state())
     _expect((code, sorted(os.listdir(folder))), (EXIT_OK, [_BACKLOG, _STATE]))
     made: List[object] = []
     mkstemp = tempfile.mkstemp
 
     def record(*args: object, **kwargs: object) -> Tuple[int, str]:
+        """mkstemp that notes the folder it was given.
+
+        Validates:  none — internal
+        Fails with: OSError from mkstemp
+        Invariants: appends the `dir` argument to `made`; creates only the file that
+                    the saved mkstemp creates
+        """
         made.append(kwargs.get("dir"))
         return mkstemp(*args, **kwargs)  # type: ignore[call-overload]
 
@@ -1395,8 +1718,20 @@ def _case_map_no_write(tmp: str) -> None:
 
 
 def _case_self_test_failure(tmp: str) -> None:
-    """A case that raises makes self_test() return 1."""
+    """A case that raises makes self_test() return 1.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes no file (the nested self_test() makes and removes its own empty
+                temporary directory); restores _CASES and stdout
+    """
     def broken(folder: str) -> None:
+        """A case that raises.
+
+        Validates:  none — internal
+        Fails with: ValueError("broken"), always
+        Invariants: writes nothing
+        """
         raise ValueError("broken")
 
     global _CASES

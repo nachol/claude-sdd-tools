@@ -5718,9 +5718,21 @@ def check_backlog_dependencies_contract(root: Path) -> None:
     Invariants: runs `self-test` through _run_helper from a temporary directory; read-only
     """
     def fail(message: str) -> None:
+        """Report one violation against the helper.
+
+        Validates:  none — internal
+        Fails with: never raises
+        Invariants: appends one report line to `problems`; writes no file
+        """
         report(root / DEP_HELPER, 1, DEP_PREFIX + message, root)
 
     def read(rel: str) -> str:
+        """The text of the repository file.
+
+        Validates:  none — internal, `rel` is repo-relative
+        Fails with: never raises; an unreadable or non-UTF-8 file -> ""
+        Invariants: read-only
+        """
         try:
             return (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
