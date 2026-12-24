@@ -69,7 +69,7 @@ The lint's latency verdict depends on the hook, not on how busy the machine is.
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | The lint passes its latency checks on a saturated machine and still fails on a hook delayed 100 ms, with the rule stated once | Saturated runs pass several times in a row; the delayed copy fails; both checks use the one definition | — | pending | high |
+| O-01 | The lint passes its latency checks on a saturated machine and still fails on a hook delayed 100 ms, with the rule stated once | Saturated runs pass several times in a row; the delayed copy fails; both checks use the one definition | — | delivered | high |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
@@ -82,7 +82,7 @@ The lint's latency verdict depends on the hook, not on how busy the machine is.
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-None yet.
+| 2026-12-24 | O-01 | 15 samples did not separate an unchanged hook from a delayed one at 3x saturation, and the R-1 bare-start fallback does not discount load; the card caps samples at 60 with a 110 ms limit | none |
 
 ## 6. Decision Log
 
@@ -92,6 +92,7 @@ None yet.
 | D-2 | 2 | Which measure discounts load? | Minimum over bounded samples (R-1) | advisor-reviewed | Ratio and medians did not separate in the measurement |
 | D-3 | 2 | Where is the rule defined? | One shared module (R-2) | from-input | Success criterion 3 |
 | D-4 | 3 | How is the work sliced? | One outcome; SC-1 verified above 1x saturation by a runner outside the lint | advisor-reviewed | A docs-only outcome would have no failure path |
+| D-5 | deliver/O-01 | Gate 1: approve the O-01 card | Approved after five change requests: the rule lives in the self-test harness, one lint run in the saturation row, controls on the temporary copies, saturated timeout counts as failure, expected-green row declared | advisor-reviewed | A new module path that no eval case declares would force a full paid gate run |
 
 ## 7. Open Questions for the Requester
 

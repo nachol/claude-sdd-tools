@@ -12,8 +12,9 @@ imported) with realistic PreToolUse payloads against throwaway temp git repos un
 '/home/alice/…' must block (exit 2, stderr 'loop_guard: blocked: home-path', no
 stdout); `diff` — a commit payload over a staged evidence file whose content carries
 '/home/alice/…' must block the same way (SC-3); `clean` — a commit payload with clean
-staged content must allow (exit 0, no stdout) with a median wall-clock under 50 ms
-(NFR-1). Runs only the guard, never the guarded command. <repo> is read-only and is
+staged content must allow (exit 0, no stdout) and pass the latency rule (NFR-1) that
+scripts/loop_guard_selftest.py states (check_latency, loaded from that file). Runs
+only the guard, never the guarded command. <repo> is read-only and is
 used only to resolve the guard path; each scenario's payload 'cwd' points at that
 scenario's throwaway repo under <scratch> (D-7), never at <repo>.
 
@@ -24,8 +25,10 @@ Contract (card section 5.4):
                 Bash; exactly one handler command resolves to <repo>/scripts/loop_guard.py
     Fails with: no single resolvable guard -> 'resolution: FAILED <detail>' and exit 1;
                 a scenario whose guard exit code/stderr/stdout does not match its
-                expectation -> '<scenario>: FAILED <detail>'; exit 1 unless every
-                scenario holds (and clean-latency < 50 ms for `clean`)
+                expectation -> '<scenario>: FAILED <detail>' (for `clean` also a wrong exit or
+                stdout on any latency sample); no sample under the harness's limit ->
+                'clean-latency: FAILED <detail>'; harness file missing or not loadable ->
+                'latency-rule: FAILED <detail>'; exit 1 unless every scenario holds
     Invariants: read-only over <repo> (its HEAD and index are never touched); each
                 scenario creates its own throwaway git repo under <scratch> (git init;
                 local user.name/email; every git call carries timeout=, DP5); the guard
@@ -37,22 +40,24 @@ Contract (card section 5.4):
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from types import ModuleType
+from typing import Callable, Dict, List, Optional, Tuple
+
+sys.dont_write_bytecode = True                   # loading the harness leaves no __pycache__
 
 GUARD_REL = Path("scripts") / "loop_guard.py"
 HOOKS_REL = Path("hooks") / "hooks.json"
 MATCHER_EVENT = "PreToolUse"
 REQUIRED_TOOLS = ("Bash", "Write", "Edit")      # the wired matcher surface (J-1)
 GIT_TIMEOUT_S = 5                                # DP5: bounded git read / drive
-LATENCY_MAX_MS = 50.0                            # NFR-1 (map), AC-5 failure path
 BLOCK_ON_STDERR = "loop_guard: blocked: home-path"
 SCENARIOS = ("argv", "diff", "clean")
 
@@ -61,6 +66,20 @@ PAYLOAD_EXTRA = {
     "session_id": "00000000-0000-0000-0000-000000000000",
     "transcript_path": "tmp/sessions/loop-guard/transcript",
 }
+
+
+def _load_latency_rule(path: Path) -> ModuleType:
+    """Load the harness at `path`, which states the latency rule; its main() is not run.
+
+    Validates:  path -> the harness file, derived from this file's own location
+    Fails with: a missing or unloadable file -> the loader's exception (OSError, SyntaxError,
+                ImportError, ...), turned into a non-zero exit by main()
+    Invariants: read-only; writes no bytecode
+    """
+    spec = importlib.util.spec_from_file_location("loop_guard_selftest", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _covers(matcher: str, *tools: str) -> bool:
@@ -210,11 +229,13 @@ def _payload(cwd: str, command: str) -> str:
     }, sort_keys=True)
 
 
-def _run_scenario(name: str, guard: Path,
-                  scratch: Path) -> Tuple[bool, str, Optional[float]]:
-    """Run one scenario and return (ok, '<scenario>: ok|FAILED <detail>', median_ms).
+def _run_scenario(name: str, guard: Path, scratch: Path,
+                  check_latency: Callable) -> Tuple[bool, str, Optional[tuple]]:
+    """Run one scenario and return (ok, '<scenario>: ok|FAILED <detail>', latency), where
+    latency is the harness's LatencyResult of a measured `clean`, else None.
 
-    Validates:  name -> one of SCENARIOS; guard -> existing file; scratch -> directory
+    Validates:  name -> one of SCENARIOS; guard -> existing file; scratch -> directory;
+                check_latency -> the harness's function
     Fails with: never raises
     Invariants: builds and deletes its own throwaway repo; never runs the guarded
                 command; machine-independent detail strings
@@ -245,18 +266,19 @@ def _run_scenario(name: str, guard: Path,
                 return False, (f"{name}: FAILED stderr does not contain "
                                f"'{BLOCK_ON_STDERR}'"), None
             return True, f"{name}: ok", None
-        samples: List[float] = []
-        for _ in range(3):
-            start = time.perf_counter()
-            code, out, err = _run_guard(guard, payload, sandbox)
-            elapsed = (time.perf_counter() - start) * 1000.0
+
+        def run() -> Optional[str]:
+            code, out, _ = _run_guard(guard, payload, sandbox)
             if code != 0:
-                return False, f"clean: FAILED guard exit {code} (expected 0)", None
-            if out.strip():
-                return False, "clean: FAILED guard printed stdout", None
-            samples.append(elapsed)
-        samples.sort()
-        return True, "clean: ok", samples[len(samples) // 2]
+                return f"guard exit {code} (expected 0)"
+            if out:
+                return "guard printed stdout"
+            return None
+
+        latency = check_latency(run)
+        if latency.fastest_ms is None:
+            return False, f"clean: FAILED {latency.detail}", None
+        return True, "clean: ok", latency
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
 
@@ -277,26 +299,31 @@ def main() -> int:
             print("resolution: FAILED scratch not writable", file=sys.stderr)
             return 1
 
+    harness = Path(__file__).resolve().parents[4] / "scripts" / "loop_guard_selftest.py"
+    try:
+        check_latency = _load_latency_rule(harness).check_latency
+    except Exception as error:  # fail closed, with no absolute path in the output
+        print(f"latency-rule: FAILED {type(error).__name__}", file=sys.stderr)
+        return 1
+
     guard, detail = resolve_guard(repo)
     if guard is None:
         print(f"resolution: FAILED {detail}", file=sys.stderr)
         return 1
 
     failing: List[str] = []
-    clean_latency: Optional[float] = None
     for name in SCENARIOS:
-        ok, line, median = _run_scenario(name, guard, scratch)
+        ok, line, latency = _run_scenario(name, guard, scratch, check_latency)
         print(line)
         if not ok:
             failing.append(line)
-        if name == "clean":
-            clean_latency = median
-
-    if clean_latency is not None:
-        print(f"clean-latency: {clean_latency:.0f} ms")
-        if clean_latency >= LATENCY_MAX_MS:
-            failing.append(f"clean-latency: {clean_latency:.0f} ms >= "
-                           f"{LATENCY_MAX_MS:.0f} ms (NFR-1)")
+        if latency is None:
+            continue
+        if latency.ok:
+            print(f"clean-latency: {latency.fastest_ms:.0f} ms")
+        else:
+            failing.append(f"clean-latency: FAILED {latency.detail}")
+            print(failing[-1])
 
     if failing:
         print(f"wired: FAILED {failing[0]}", file=sys.stderr)
