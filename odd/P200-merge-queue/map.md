@@ -88,7 +88,7 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 | With `merge_queue` on GitHub, only a sticky head is serviced and it is labelled ready when it can be merged | Non-head PRs cost nothing; a clean head is ready without a gate; a held or blocked head is replaced; a malformed `merge_queue` stops the tick | — | delivered | high |
-| O-02 | A head holding a key is updated with `on_update` and gated; an item declaring a held key is skipped; a refused auto-merge puts the head on hold | `on_update` runs on a clean merge; the next eligible item is taken; an unknown key warns | O-01 | pending | medium |
+| O-02 | A head holding a key is updated with `on_update` and gated; an item declaring a held key is skipped; a refused auto-merge puts the head on hold | `on_update` runs on a clean merge; the next eligible item is taken; an unknown key warns | O-01 | delivered | medium |
 | O-03 | Each unit's report records predicted and touched keys and the head's collisions, and `workflow-status` shows the queue | Report lines and status output in eval cases; an undetermined trial merge is recorded as such; a PR-ready event shows only while the PR is labelled ready | O-02 | pending | low |
 | O-04 | The queue works on GitLab and the config template documents it | Label operation in the forge helper; template keys; a label that cannot be written leaves the queue unchanged | O-02 | pending | low |
 
@@ -112,6 +112,7 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
 | 2026-12-24 | O-01 | A label-based queue needs its own fetch refspec and a no-CI grace period; a `manual-step` event has no closing event | O-03 also filters stale PR-ready events |
+| 2026-12-24 | O-02 | A branch merged up outside the loop keeps its key values, and `gh`'s policy refusal must not fall back to REST | none (the second is its own backlog item) |
 
 ## 6. Decision Log
 
@@ -130,6 +131,14 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | D-11 | deliver/O-01 | What waiting watches (J-10) | The head only | advisor-reviewed | PRs behind the head would wake the loop for nothing |
 | D-12 | deliver/O-01 | Gate 1 | Approved with one edit: both refs are verified before `merge-base` | advisor-reviewed | No split, no runway conflict |
 | D-13 | deliver/O-01 | Head with no CI yet (J-13) | Ready only 600 s after the PR's last update | advisor-reviewed | Refines the design: a fresh push may have no checks yet; found by the scoped review |
+| D-14 | deliver/O-02 | Where `on_update` runs (J-2) | Every gate merge-in while the queue is on, not only the head | advisor-reviewed | Widens the design: a PR merged up before it is head would skip `on_update` (SC-2) |
+| D-15 | deliver/O-02 | Failed `on_update` (J-4) | Merge aborted, blocked `code-test` | advisor-reviewed | One stuck PR does not stop the queue |
+| D-16 | deliver/O-02 | GitHub declaration form (J-7) | Issue label `conflict-key:<name>` | advisor-reviewed | Set only by people with triage rights |
+| D-17 | deliver/O-02 | Unreadable keys (J-8) | Held for the skip; queue untouched for the head | advisor-reviewed | A skip changes no state |
+| D-18 | deliver/O-02 | What a refused merge is (J-9) | REST 405 with the head not behind after a new fetch | advisor-reviewed | A moved head or a token problem puts no hold |
+| D-19 | deliver/O-02 | Gate 1 | Approved with two edits (D-18 and two fixture facts) | advisor-reviewed | No split |
+| D-20 | deliver/O-02 | Branch merged up elsewhere (J-12) | `on_update` runs without a merge | advisor-reviewed | SC-2 |
+| D-21 | deliver/O-02 | `gh` refuses on branch policy | Refused; the REST form does not run | advisor-reviewed | A bypass token could merge an unreviewed PR |
 
 ## 7. Open Questions for the Requester
 
