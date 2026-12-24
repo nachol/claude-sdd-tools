@@ -4265,7 +4265,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 77992
+CORE_CEILING_BYTES = 77991
 
 
 def _core_size(path: Path) -> Optional[int]:

@@ -1,0 +1,6 @@
+skills/agentic-backlog/SKILL.md
+references/backlog-merge-queue.md
+references/backlog-rest-fallbacks.md
+references/backlog-quality-gate.md
+references/backlog-failure-handling.md
+references/backlog-event-emission.md

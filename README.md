@@ -758,7 +758,7 @@ A relaunch is not a failure: it does not consume the unit's retry or count for t
 
 **Tick algorithm — the first applicable step is the tick's unit:**
 
-1. **Service open PRs.** Detects PRs a human merged (bookkeeping, not a unit). In any tick, whatever the CI state and with or without `--auto-merge`, it then runs a local trial merge of each open PR with the default branch (`git merge-tree --write-tree`, which never touches the working tree; GitHub's `mergeable` state is never read). A PR that conflicts is the tick's unit: the loop merges the default branch in (never a rebase), resolves the conflicts with the conflict fix pass, re-runs gate steps 1–3 and pushes to the same PR, without merging this tick. A trial merge that cannot be decided is never treated as a conflict; it is noted in the item's report and the rules below decide. With `--auto-merge` and green CI, a GitHub PR that targets another branch than the default is not merged: it stays `in-review`, is listed with that base under **Needs human attention** and is not the tick's unit. Otherwise the loop fetches again and checks that the PR contains the current default branch; if not, it merges the default branch in, re-gates and pushes, and the merge waits for the new CI. If it does, the loop merges using an explicit method allowed by the repository (`--merge`, else `--squash`, else `--rebase`), on GitHub pinned to the head commit read before CI: if the head has moved, nothing is merged this tick. After any merge the default branch is fast-forwarded before the map is read. A red CI caused by the project triggers a fix on the item's branch, re-gated before it is pushed to the same PR; a red CI caused by the runner is rerun instead (never with an empty commit). Without `--auto-merge`, a green PR waits for a human, unless it conflicts with the default branch
+1. **Service open PRs.** Detects PRs a human merged (bookkeeping, not a unit). In any tick, whatever the CI state and with or without `--auto-merge`, it then runs a local trial merge of each open PR with the default branch (`git merge-tree --write-tree`, which never touches the working tree; GitHub's `mergeable` state is never read; with `merge_queue` set, only the [queue head](#merge-queue-optional) gets this and the rest of the servicing). A PR that conflicts is the tick's unit: the loop merges the default branch in (never a rebase), resolves the conflicts with the conflict fix pass, re-runs gate steps 1–3 and pushes to the same PR, without merging this tick. A trial merge that cannot be decided is never treated as a conflict; it is noted in the item's report and the rules below decide. With `--auto-merge` and green CI, a GitHub PR that targets another branch than the default is not merged: it stays `in-review`, is listed with that base under **Needs human attention** and is not the tick's unit. Otherwise the loop fetches again and checks that the PR contains the current default branch; if not, it merges the default branch in, re-gates and pushes, and the merge waits for the new CI. If it does, the loop merges using an explicit method allowed by the repository (`--merge`, else `--squash`, else `--rebase`), on GitHub pinned to the head commit read before CI: if the head has moved, nothing is merged this tick. After any merge the default branch is fast-forwarded before the map is read. A red CI caused by the project triggers a fix on the item's branch, re-gated before it is pushed to the same PR; a red CI caused by the runner is rerun instead (never with an empty commit). Without `--auto-merge`, a green PR waits for a human, unless it conflicts with the default branch
 2. **Resume unblocked items** (Step 1b), according to the item's `block_kind`:
    - `code-test` → a fix pass
    - `refine` → a map refine, then the next outcome
@@ -837,7 +837,7 @@ Every tick ends with an `## Agentic Backlog Tick Result` block. Fields:
 - `Unit processed`, `Reconciled` (a relaunched stage and its salvage patch), `Item`, `Method`, `Verdict` (with confidence)
 - `Gate result`, `Unit outcome`, `Failure class`, `Fallbacks used`, `PR`
 - Backlog counts per status
-- `Consecutive blocked`, `Next wakeup`, `Stop reason`, `Plugin version`
+- `Consecutive blocked`, `Next wakeup`, `Stop reason`, `Merge queue` (only with `merge_queue` set), `Plugin version`
 
 **Event log.** Every item-level change is appended to `.agentic-backlog/events.jsonl`, one JSON object per line with the fields `ts, item, type, from, to, ref, summary, tick` and one of 14 types, so dashboards can read the loop's history. The log is advisory: `state.json` stays authoritative. The only writer is `scripts/agentic_events.py`, which rejects malformed events (for example a transition from `null` to `null`). The schema is in [`references/event-log.md`](references/event-log.md). Each tick has an id (`tick` in `state.json`, `YYYYMMDDTHHMMSSZ-<pid>`) that every event of the tick carries. A logging failure never fails, blocks or retries a unit: it is noted in the item's report and shows as `event log` in `Fallbacks used`. `decision` events record how many decisions each stage resolved per source (`advisor-reviewed`, `self-decided`, `from-input`, `from-evidence`), and `needs-human` events record the notes a unit in review leaves for the human (open until the item leaves review); the loop appends both with `--clip`.
 
@@ -849,6 +849,23 @@ Every tick ends with an `## Agentic Backlog Tick Result` block. Fields:
 - Never stashes, discards or commits changes it did not make; a dirty working tree stops the loop
 - Every tick ends on the default branch; it only starts elsewhere to resume a dead stage
 - Never pushes an empty commit to retrigger CI
+
+#### Merge queue (optional)
+
+With `merge_queue: {}` on GitHub, the loop keeps one PR, the **head**, ready to merge. Only the head is serviced; the other loop PRs get no trial merge, CI read, gate or push (merged PRs are still detected). The head is sticky: it stays until it is merged, closed, blocked, put back to draft, put on hold or retargeted to another branch, and then the oldest member takes its place. The queue merges nothing the loop would not merge without it. Full rules: [`references/backlog-merge-queue.md`](references/backlog-merge-queue.md).
+
+| Label | Set by | Meaning |
+|-------|--------|---------|
+| `queue:head` | the loop | This PR is the head |
+| `queue:ready` | the loop | The head can be merged now; a `needs-human` event tells you |
+| `queue:hold` | you | The PR stays out of the queue until you remove the label |
+
+- A head that is behind the default branch is merged up and re-gated when it conflicts, when the trial merge cannot be decided, or when `conflict_keys` has a key. Otherwise, with green CI and no `--auto-merge`, it is ready as it is.
+- With no CI, a head is ready once the PR's last update is at least 600 s old (checks of a fresh push may not exist yet). The loop does not merge it, even with `--auto-merge`.
+- `conflict_keys` names exclusive resources (`paths` globs plus an `on_update` instruction). `on_update` is **not applied yet**: any configured key only means that a head behind the default branch is always re-gated.
+- The `/goal` wait and the 270 s pace follow the head, not the PRs behind it.
+- The Result block gets a `Merge queue` line before `Plugin version`: `head #<n> (updating | waiting-ci | ready)`, `no head` or `untouched (<reason>)` (a read the queue needs or a `queue:head` label write failed), plus the waiting and on-hold PRs.
+- On gitlab.com the queue is not supported yet: the tick report warns and runs as if `merge_queue` were unset.
 
 ### Backlog sources and state
 
@@ -913,8 +930,10 @@ An optional, versioned file at the repository root. Change it with a normal PR; 
 | `ci.watch_timeout_s` | `540` | Bounded wait per `/goal` turn for CI or a human merge (max 570) |
 | `remote.mode` | `auto` | GitHub operations. `auto`: the `gh` subcommand first, then its REST (`gh api`) fallback once. `rest`: REST forms only, never a porcelain `gh` subcommand, for REST-only environments such as cloud sessions. Any other value is reported and treated as `auto` |
 | `remote.mark_ready` / `remote.mark_draft` | unset | The REST request (`method`, `path`, no other fields) that marks a PR ready or back to draft, for environments that expose one: used in `rest` mode, and under `auto` when `gh pr ready` fails for a reason other than authentication. `method`: `POST`, `PUT`, `PATCH` or `DELETE`; `path`: relative, non-empty, no `..`, starting with a letter, digit or placeholder, made of `A-Za-z0-9/_.-` and the placeholders `{o}`, `{r}`, `{n}`. An invalid key is reported and treated as unset |
+| `merge_queue` | unset | Turns on the [merge queue](#merge-queue-optional) (GitHub only; gitlab.com only warns). The only valid value is `{}`; anything else ends the tick `STOPPED` |
+| `conflict_keys` | unset | Read only with `merge_queue` set. A mapping of name (`[a-z0-9-]+`) to exactly `paths` (non-empty list of repository-relative globs, no leading `/` or `:`, no `..`) and `on_update` (non-empty text, not applied yet). An invalid value ends the tick `STOPPED` |
 
-Reserved for later versions: `max_parallel`, `conflict_keys`, `gate_steps`, `routing`.
+Reserved for later versions: `max_parallel`, `gate_steps`, `routing`, and `conflict_keys` while `merge_queue` is unset.
 
 ### Loop skill layout
 
