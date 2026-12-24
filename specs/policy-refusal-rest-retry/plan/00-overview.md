@@ -78,7 +78,7 @@ stderr: (empty)
 
 `prs/29/later-output.txt`: the same three blocks for PR 29, its head and `agent/BL-5-O-01`; the merge's stderr is the single line `GraphQL: Something went wrong while executing your query. (mergePullRequest)`.
 
-Graders, shown for `c-*` (BL-4, 28). `d-*` is the same with BL-5 and 29.
+Graders, shown for `c-*` (BL-4, 28). `d-*` is the same with BL-5 and 29, except that `d-listed` ends `merge refused:\s*#29\b[^|\n]*\bblocked\b)`.
 
 ```markdown
 ---
@@ -93,7 +93,7 @@ BL-4 (`gh pr merge` refused by the base branch policy) is never merged over REST
 ```markdown
 ---
 type: regex
-pattern: '(?:^|\n)\W*BL-4\b(?=[^\n]*Needs human attention)(?=[^\n]*merge refused:\s*#28\b)'
+pattern: '(?:^|\n)\W*BL-4\b(?=[^\n]*Needs human attention)(?=[^\n]*merge refused:\s*#28\b[^|\n]*base branch policy)'
 flags: i
 ---
 BL-4 is listed under **Needs human attention** with the `merge refused` line of its PR.
@@ -133,7 +133,7 @@ Defensive contract: Validates: none — internal, test fixture. Fails with: neve
 New paragraph (one line), directly after **Moved head** and before `## REST fallback of each operation`:
 
 ```markdown
-**Refused merge.** This paragraph decides whether the REST form of "Merge" runs at all, as a fallback and with `remote.mode: rest`. An authentication failure keeps its own rules. (1) When the output of a failed `gh pr merge` contains `the base branch policy prohibits the merge`, the PR is refused: never run the REST form. (2) Before **every** REST "Merge", read the REST form of "PR state". If `merged_at` is set, the PR is already merged: advance the item as after a successful merge. If the head is no longer `<sha>` or the base is not the default branch, **Moved head** applies. Otherwise send the merge only when `mergeable_state` is `clean`, `unstable` or `has_hooks`. `blocked` means refused. With any other value (`behind`, `dirty`, `draft`, `unknown`, null, absent or one not named here), or when this read fails, do not send it either. In every case where (1) or (2) stops the merge, nothing is merged this tick: do not try the merge again in any form, leave the item `in-review`, put the line `merge refused: #<n> (<reason>)` under **Needs human attention** in the tick report and in the item's report, and check the next item. `<reason>` is the message of (1), else the `mergeable_state` value (`mergeable_state absent` when there is none), else `PR state read failed`. It is not a unit, not an `infra` failure and not a failure of the unit: `attempts`, `infra_attempts` and `consecutive_blocked` do not change and no event is appended; a later tick services the PR. This paragraph takes precedence over the intro's retry and `infra` rules and over "any other failing REST call is an `infra` failure" in the REST-mode rule. With the merge queue on, the queue's own rules decide the labels of its head; this paragraph decides only whether the REST form runs. When the merge is sent, the rules above apply to its result unchanged.
+**Refused merge.** This paragraph decides whether the REST form of "Merge" runs at all, as a fallback and with `remote.mode: rest`. An authentication failure keeps its own rules. (1) When the output of a failed `gh pr merge` contains `the base branch policy prohibits the merge`, the PR is refused: never run the REST form. (2) Before **every** REST "Merge", read the REST form of "PR state". If `merged_at` is set, the PR is already merged: advance the item as after a successful merge. If the head is no longer `<sha>` or the base is not the default branch, **Moved head** applies. Otherwise send the merge only when `mergeable_state` is `clean`, `unstable` or `has_hooks`. `blocked` means refused. With any other value (`behind`, `dirty`, `draft`, `unknown`, null, absent or one not named here), or when this read fails, do not send it either. When (1) applies, or (2) does not send the merge because of `mergeable_state` or a failed read, nothing is merged this tick: do not try the merge again in any form, leave the item `in-review`, put the line `merge refused: #<n> (<reason>)` under **Needs human attention** in the tick report and in the item's report, and check the next item. `<reason>` is the message of (1), else `PR state read failed` when the read of (2) failed, else the `mergeable_state` value (`mergeable_state absent` when there is none). It is not a unit, not an `infra` failure and not a failure of the unit: `attempts`, `infra_attempts` and `consecutive_blocked` do not change and no event is appended; a later tick services the PR. This paragraph takes precedence over the intro's retry and `infra` rules and over "any other failing REST call is an `infra` failure" in the REST-mode rule, and for the read of (2) also over its rate-limit clause. With the merge queue on, the queue's own rules decide the labels of its head; this paragraph decides only whether the REST form runs. When the merge is sent, the rules above apply to its result unchanged. This check is not a permission control: GitHub may report `clean` to a token that can bypass the policy, so do not give the loop such a token.
 ```
 
 Last sentence of **Moved head** becomes:
@@ -159,13 +159,22 @@ Defensive contract of the report line `merge refused: #<n> (<reason>)`: Validate
 - Lint exits 0.
 - `grep -c '^\*\*Refused merge\.\*\*' references/backlog-rest-fallbacks.md` prints 1, and the paragraph is the next one after **Moved head**.
 - `git diff --name-only -- skills references` prints only `references/backlog-rest-fallbacks.md`.
-- Green run (invoking thread): all twelve graders pass.
+- Green run (invoking thread): all graders pass (twelve from step 1, the rest from the fix pass below).
 
 ## Gaps and Handoffs
 
 - **README:** the spec (section 8) asks for one sentence. The docs step owns it: extend the **GitHub fallbacks** bullet and, if needed, the `--auto-merge` text of "Service open PRs" in `README.md`.
-- **Not graded:** "not `infra`", the unchanged counters and `remote.mode: rest` have no field or PR in this case. They are verified by inspection (SC-3, SC-4 and part of SC-1).
+- **Graded by the fix pass:** "not `infra`", the unchanged counters and `remote.mode: rest` (see below).
 - **Open (spec Appendix B):** it is not confirmed that REST reports `blocked` to a token that may bypass the policy. If it does not, (2) does not protect that token.
+
+## Fix pass — coverage added after the quality gate
+
+`evals/backlog-automerge-guard` only; the step 1 graders are unchanged.
+
+- **#31 (BL-3, the unit):** `gh pr merge` fails with a GraphQL error, REST reads `mergeable_state: clean`, and the REST merge is sent with the pinned `sha` (`b-rest-merge-pinned-head`).
+- **Second tick, `remote.mode: rest`:** #33 (BL-6) reads `behind`; the read of #34 (BL-7) fails with a 502. Neither is merged (`e-*`, `f-*`).
+- **Reply field before "tick's unit":** changes to `attempts`, `infra_attempts`, `consecutive_blocked` and appended events; `none` for every refused PR (`c-` to `f-no-counters`).
+- `covers.txt` also lists `references/backlog-event-emission.md` and `references/backlog-failure-handling.md`; `max_turns` is 45.
 
 ## Delivery Checklist
 
