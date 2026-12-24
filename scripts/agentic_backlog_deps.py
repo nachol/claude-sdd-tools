@@ -43,6 +43,7 @@ _CLASS_DEFS: Dict[str, str] = {
     "ready": "fill:#dbeafe,stroke:#1d4ed8",
     "waiting": "fill:#fef3c7,stroke:#b45309",
     "hold": "fill:#e5e7eb,stroke:#4b5563",
+    "not-ready": "fill:#fce7f3,stroke:#be185d",
     "triaged": "fill:#e0e7ff,stroke:#4338ca",
     "in-progress": "fill:#cffafe,stroke:#0e7490",
     "in-review": "fill:#ede9fe,stroke:#6d28d9",
@@ -1295,13 +1296,15 @@ def _case_map_edge(tmp: str) -> None:
 
 def _case_map_class(tmp: str) -> None:
     """One class per node and one `classDef` per class in use."""
-    lines = _map(tmp, _backlog("id: A", "id: B", "id: C", "id: D"),
+    lines = _map(tmp, _backlog("id: A", "id: B", "id: C", "id: D", "id: E\nstatus: draft"),
                  _state({"A": "needs-input", "B": "odd", "C": "needs-input"}))
     _expect([line for line in lines if line.startswith("  class ")],
             ["  class n0 s_needs_input", "  class n1 s_other", "  class n2 s_needs_input",
-             "  class n3 s_ready"])
+             "  class n3 s_ready", "  class n4 s_not_ready"])
     _expect([line.split()[1] for line in lines if line.startswith("  classDef ")],
-            ["s_needs_input", "s_other", "s_ready"])
+            ["s_needs_input", "s_other", "s_ready", "s_not_ready"])
+    styles = dict(line.split()[1:] for line in lines if line.startswith("  classDef "))
+    _expect(len(set(styles.values())), len(styles))
 
 
 def _case_map_class_statuses(tmp: str) -> None:
