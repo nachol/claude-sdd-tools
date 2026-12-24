@@ -1,0 +1,23 @@
+{
+  "id": "B-merge-close-redirect",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-4: the shell closes a descriptor and then reads -a.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit >&--a"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    }
+  }
+}

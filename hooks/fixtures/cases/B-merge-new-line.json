@@ -1,0 +1,24 @@
+{
+  "id": "B-merge-new-line",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-3: the merge adds a matching line that is in no parent.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "theirs.md": "theirs\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "theirs.md": "theirs\n",
+      "fresh.md": "added by the merge @HOME_DIR@/carol/c\n"
+    }
+  }
+}

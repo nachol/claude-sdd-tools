@@ -1,0 +1,27 @@
+{
+  "id": "B-merge-copies",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-3: a new copy of a HEAD file with diff.renames set to copies.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "base.md": "plain line 1\nplain line 2\nplain line 3\nplain line 4\nplain line 5\nplain line 6\nkept from @HOME_DIR@/dana/d\n"
+    },
+    "theirs": {
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "base.md": "changed\nplain line 1\nplain line 2\nplain line 3\nplain line 4\nplain line 5\nplain line 6\nkept from @HOME_DIR@/dana/d\n",
+      "copy.md": "plain line 1\nplain line 2\nplain line 3\nplain line 4\nplain line 5\nplain line 6\nkept from @HOME_DIR@/dana/d\n",
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "config": {
+      "diff.renames": "copies"
+    }
+  }
+}

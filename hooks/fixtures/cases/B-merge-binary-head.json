@@ -1,0 +1,25 @@
+{
+  "id": "B-merge-binary-head",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-3: a new line in a file that is binary in HEAD, beside a file with an inherited match.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n",
+      "blob.md": "\u0000binary\n"
+    },
+    "theirs": {
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "notes.md": "copied from @HOME_DIR@/alice/a\n",
+      "blob.md": "added by the merge @HOME_DIR@/carol/c\n"
+    }
+  }
+}

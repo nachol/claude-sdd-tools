@@ -1,0 +1,23 @@
+{
+  "id": "B-merge-later-shell",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-4: a second commit.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit && git add -A && bash -c 'git commit --no-edit'"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "ours.md": "ours\n",
+      "notes.md": "copied from @HOME_DIR@/alice/a\n"
+    }
+  }
+}

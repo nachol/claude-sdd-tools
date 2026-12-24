@@ -1,0 +1,27 @@
+{
+  "id": "B-merge-relative",
+  "rule": "home-path",
+  "expected": "block",
+  "note": "AC-3: a new line outside the payload cwd with diff.relative set.",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "git commit --no-edit"
+  },
+  "cwd_repo": "merge",
+  "merge": {
+    "ours": {
+      "ours.md": "ours\n"
+    },
+    "theirs": {
+      "sub/notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "result": {
+      "ours.md": "ours\nadded by the merge @HOME_DIR@/carol/c\n",
+      "sub/notes.md": "copied from @HOME_DIR@/alice/a\n"
+    },
+    "config": {
+      "diff.relative": "true"
+    },
+    "cwd": "sub"
+  }
+}
