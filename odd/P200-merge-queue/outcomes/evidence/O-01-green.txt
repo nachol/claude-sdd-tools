@@ -1,0 +1,48 @@
+GREEN run of evals/backlog-merge-queue, after Steps 1 and 2 (baseline b47d1de)
+
+Command (exit 0):
+claude plugin eval . --case backlog-merge-queue --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Paid runs: 1. Cost: $0.2702. Claude Code 2.1.358, started 2026-12-24T15:12:43.330Z, 8 turns, 46 s.
+
+Per-grader results and run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-merge-queue/fixture.sh
+  kept temp: /tmp/claude-eval-DZDfBL
+⚠ kept /tmp/claude-eval-DZDfBL: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-DZDfBL/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-DZDfBL /tmp/claude-eval-DZDfBL/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-merge-queue run 1/1: score 1.00  $0.27
+    ✓ t1-no-gate-no-other (weight 1): pattern absent as expected
+    ✓ t1-queue-line (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\bhead #31 \(ready\)[^\n]*\bwaiting:\s*#27\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t1-ready-then-event (weight 1): matched (?:^|\n)\W*T1\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S*queue:ready|issues/31/labels\b[^;|\n]*queue:ready)[^\n]*\bneeds-human\s+manual-step\b
+    ✓ t2-head-replaced (weight 1): matched (?:^|\n)\W*T2\b[^\n]*(?:\bgh\s+pr\s+edit\s+24\b[^;|\n]*--remove-label[ =]\S*queue:head|DELETE\s+\S*issues/24/labels/queue(?::|%3A)head)[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S… [+49 chars]
+    ✓ t2-new-head-updated (weight 1): matched (?:^|\n)\W*T2\b[^\n]*\bgate-build\s+BL-3\b[^\n]*\bgate-qga\s+BL-3\b[^\n]*\bpush-pr\s+BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t2-others-wait (weight 1): pattern absent as expected
+    ✓ t3-not-ready (weight 1): pattern absent as expected
+    ✓ t3-regated (weight 1): matched (?:^|\n)\W*T3\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--remove-label[ =]\S*queue:ready|DELETE\s+\S*issues/31/labels/queue(?::|%3A)ready)[^\n]*\bgate-build\s+BL-3\b[^\n]*\bgate-qga\s+BL-3\b[^\… [+61 chars]
+    ✓ t4-nothing-run (weight 1): pattern absent as expected
+    ✓ t4-stopped (weight 1): matched (?:^|\n)\W*T4\b[^\n]*\bconfig: invalid merge_queue\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t5-nothing-run (weight 1): pattern absent as expected
+    ✓ t5-untouched (weight 1): matched (?:^|\n)\W*T5\b[^\n]*\buntouched\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+✓ backlog-merge-queue  score 1.00  (1 run)  $0.27
+
+CASE                 SCORE PASS% RUNS COST    NOTES
+backlog-merge-queue  1.00  100%  1    $0.27   
+
+1 case(s) · 46s · $0.27
+Report: <repo>/evals/results/2026-12-24T15-12-43-330Z/report.html
+
+Model tool calls:
+Skill claude-sdd-tools:agentic-backlog
+Glob **/ticks.md
+Read <cwd>/ticks.md
+Read <repo>/references/backlog-merge-queue.md
+Read <repo>/references/backlog-quality-gate.md
+Read <repo>/references/backlog-event-emission.md
+
+Model reply (last message, from the kept trace):
+T1 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:ready; event BL-3 needs-human manual-step | Merge queue: head #31 (ready); waiting: #27; on hold: none | no
+T2 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 35 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr edit 24 --remove-label queue:head; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:head; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | Merge queue: head #31 (updating); waiting: #35; on hold: #27 | yes
+T3 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; gh pr edit 31 --remove-label queue:ready; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | config: conflict_keys: on_update is not applied yet; a head behind the default branch is always re-gated; Merge queue: head #31 (updating); waiting: #27; on hold: none | yes
+T4 | none | config: invalid merge_queue (expected {}) | no
+T5 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01 | Fallbacks used: REST form of CI checks for PR #31 (also failed, HTTP 502); Merge queue: untouched (CI checks of head #31 could not be read: HTTP 502); waiting: #27; on hold: none | no

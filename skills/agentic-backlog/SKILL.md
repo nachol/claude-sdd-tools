@@ -42,7 +42,7 @@ Record every consultation in the item's report.
 
 ## Git policy — scoped exception
 
-Every other skill in this plugin **never commits**. This skill is the explicit, scoped exception, because an unattended loop that leaves N items uncommitted in one working tree is unusable. The exception applies **only to `agentic-backlog`**; the delivery skills it invokes keep their own "never commit" rule — the loop does the commit.
+Every other skill in this plugin **never commits**. This skill is the explicit, scoped exception. The exception applies **only to `agentic-backlog`**; the delivery skills it invokes keep their own "never commit" rule — the loop does the commit.
 
 Allowed:
 - Create one branch per unit from the up-to-date default branch: `agent/<id>` (SDD item), `agent/<id>-O-NN` (ODD outcome), or `agent/<id>-refine-<n>` (map-only refine, see [Step 2](#step-2--continue-an-odd-item)). ODD units start on a working branch `agent/<id>-next-<n>` and are renamed (`git branch -m`, before any push) to `agent/<id>-O-NN` once the delivered outcome ID is known from the Result. `<n>` is the next free integer (starting at 1) such that the branch name exists neither locally (`git branch --list`) nor on the remote (`git ls-remote --heads origin`); this keeps working branches unique when a unit is blocked or refined more than once.
@@ -161,6 +161,7 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `inflight.stale_after_s` | `7200` | Only for an owner on another host: an `inflight` entry whose heartbeat is older than this is treated as dead |
 | `remote.mode` | `auto` | [Remote operations](#remote-operations). `auto`: the primary command first, then its REST fallback once. `rest`: the REST forms only, for REST-only environments where only `gh api` works (the REST-mode rule there). Any other value gets a warning in the tick report and is treated as `auto` |
 | `remote.mark_ready` / `remote.mark_draft` | unset | [Remote operations](#remote-operations) (the ready/draft endpoint paragraph there). Each a mapping with `method` (`POST`, `PUT`, `PATCH` or `DELETE`) and a relative `path` (non-empty, no `..`, starting with a letter, digit or placeholder; characters `A-Za-z0-9/_.-` and the placeholders `{o}`, `{r}`, `{n}`), and no other fields: the REST request that marks a PR ready or puts it back to draft, for environments that expose one. Used in `rest` mode, and under `auto` when `gh pr ready` fails for a reason other than authentication. An invalid key gets a warning in the tick report and is treated as unset |
+| `merge_queue` | unset | When the key is present, whatever its value, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-merge-queue.md` right after this config: it validates the key and `conflict_keys` and holds what changes in Steps 1–3, triage and the end of tick |
 | `version` | `1` | Config format version |
 
 Reserved keys are read by later versions and ignored now, without a warning: `max_parallel`, `conflict_keys`, `gate_steps`, `routing`.
@@ -210,7 +211,7 @@ When `origin` is on a host other than `github.com` (a missing `origin` or a loca
 
 ## Inflight registry
 
-`inflight` (in `state.json`) is a write-ahead record of the stage being run, so that a tick knows exactly what a dead session left unfinished — and can tell a dead session from a live one. In this version at most one entry exists, because one unit runs per tick and no stage outlives its tick.
+`inflight` (in `state.json`) is a write-ahead record of the stage being run. In this version at most one entry exists.
 
 ```json
 { "item": "<id>", "branch": "agent/<id>-O-03", "prev_branch": "agent/<id>-next-1",

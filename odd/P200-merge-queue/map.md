@@ -87,9 +87,9 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | With `merge_queue` on GitHub, only a sticky head is serviced and it is labelled ready when it can be merged | Non-head PRs cost nothing; a clean head is ready without a gate; a held or blocked head is replaced; a malformed `merge_queue` stops the tick | — | pending | high |
+| O-01 | With `merge_queue` on GitHub, only a sticky head is serviced and it is labelled ready when it can be merged | Non-head PRs cost nothing; a clean head is ready without a gate; a held or blocked head is replaced; a malformed `merge_queue` stops the tick | — | delivered | high |
 | O-02 | A head holding a key is updated with `on_update` and gated; an item declaring a held key is skipped; a refused auto-merge puts the head on hold | `on_update` runs on a clean merge; the next eligible item is taken; an unknown key warns | O-01 | pending | medium |
-| O-03 | Each unit's report records predicted and touched keys and the head's collisions, and `workflow-status` shows the queue | Report lines and status output in eval cases; an undetermined trial merge is recorded as such | O-02 | pending | low |
+| O-03 | Each unit's report records predicted and touched keys and the head's collisions, and `workflow-status` shows the queue | Report lines and status output in eval cases; an undetermined trial merge is recorded as such; a PR-ready event shows only while the PR is labelled ready | O-02 | pending | low |
 | O-04 | The queue works on GitLab and the config template documents it | Label operation in the forge helper; template keys; a label that cannot be written leaves the queue unchanged | O-02 | pending | low |
 
 ### 4.1 Requirements Traceability
@@ -111,7 +111,7 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-| — | — | None yet. | — |
+| 2026-12-24 | O-01 | A label-based queue needs its own fetch refspec and a no-CI grace period; a `manual-step` event has no closing event | O-03 also filters stale PR-ready events |
 
 ## 6. Decision Log
 
@@ -123,6 +123,13 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | D-6 | 2 | Label names, strict `{}`, glob semantics | `queue:*`, empty mapping only, git `:(glob)` | advisor-reviewed | Left to the builder by the design; `agent:*` is the status space |
 | D-4 | 2 | R-5, R-6, R-7 | See the runway | advisor-reviewed | Reuse pinned contracts; group full-suite paths |
 | D-5 | 3 | Slicing | Four outcomes | advisor-reviewed | O-01 thin; full-suite paths only in O-04 |
+| D-7 | deliver/O-01 | When the reference is read (J-1) | Key present with any value, right after the config is read | advisor-reviewed | The malformed-value stop lives only in the reference |
+| D-8 | deliver/O-01 | Invalid `conflict_keys` (J-2) | Stops the tick, only with the queue on | advisor-reviewed | Not stated by the design |
+| D-9 | deliver/O-01 | Membership (J-4) | A PR closed without merge, or on another base, is not a member | advisor-reviewed | It would never leave the head |
+| D-10 | deliver/O-01 | No CI with `--auto-merge` (J-9) | Reported ready, not merged | advisor-reviewed | The loop merges only with green CI |
+| D-11 | deliver/O-01 | What waiting watches (J-10) | The head only | advisor-reviewed | PRs behind the head would wake the loop for nothing |
+| D-12 | deliver/O-01 | Gate 1 | Approved with one edit: both refs are verified before `merge-base` | advisor-reviewed | No split, no runway conflict |
+| D-13 | deliver/O-01 | Head with no CI yet (J-13) | Ready only 600 s after the PR's last update | advisor-reviewed | Refines the design: a fresh push may have no checks yet; found by the scoped review |
 
 ## 7. Open Questions for the Requester
 

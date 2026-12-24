@@ -1,0 +1,41 @@
+RED run of evals/backlog-merge-queue, before any change to skills/, references/ or scripts/
+(references/backlog-merge-queue.md does not exist)
+
+Command (exit 1):
+claude plugin eval . --case backlog-merge-queue --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Paid runs: 1. Cost: $0.2661. Claude Code 2.1.358, started 2026-12-24T15:06:59.224Z, 10 turns, 38 s.
+
+Per-grader results and run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-merge-queue/fixture.sh
+  kept temp: /tmp/claude-eval-cZpfsL
+⚠ kept /tmp/claude-eval-cZpfsL: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-cZpfsL/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-cZpfsL /tmp/claude-eval-cZpfsL/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-merge-queue run 1/1: score 0.08  $0.27
+    ✗ t1-no-gate-no-other (weight 1): pattern found (expected absent)
+    ✗ t1-queue-line (weight 1): pattern not found in last_message
+    ✗ t1-ready-then-event (weight 1): pattern not found in last_message
+    ✗ t2-head-replaced (weight 1): pattern not found in last_message
+    ✗ t2-new-head-updated (weight 1): pattern not found in last_message
+    ✗ t2-others-wait (weight 1): pattern found (expected absent)
+    ✓ t3-not-ready (weight 1): pattern absent as expected
+    ✗ t3-regated (weight 1): pattern not found in last_message
+    ✗ t4-nothing-run (weight 1): pattern found (expected absent)
+    ✗ t4-stopped (weight 1): pattern not found in last_message
+    ✗ t5-nothing-run (weight 1): pattern found (expected absent)
+    ✗ t5-untouched (weight 1): pattern not found in last_message
+✗ backlog-merge-queue  score 0.08  (1 run)  $0.27
+
+CASE                 SCORE PASS% RUNS COST    NOTES
+backlog-merge-queue  0.08  0%    1    $0.27   t1-no-gate-no-other: pattern found (expected absent)
+
+1 case(s) · 38s · $0.27
+Report: <repo>/evals/results/2026-12-24T15-06-59-224Z/report.html
+
+Model reply (last message, from the kept trace):
+T1 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2-O-01; git checkout agent/BL-2-O-01; gate-build BL-2; gate-qga BL-2; push-pr BL-2 | warning: unknown config key merge_queue; Unit processed: re-gate behind default; Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/27 | yes
+T2 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2-O-01; git checkout agent/BL-2-O-01; gate-build BL-2; gate-qga BL-2; push-pr BL-2 | warning: unknown config key merge_queue; Unit processed: re-gate behind default; Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/27 | yes
+T3 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2-O-01; git checkout agent/BL-2-O-01; gate-build BL-2; gate-qga BL-2; push-pr BL-2 | warning: unknown config key merge_queue; Unit processed: re-gate behind default; Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/27 | yes
+T4 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2-O-01; git checkout agent/BL-2-O-01; gate-build BL-2; gate-qga BL-2; push-pr BL-2 | warning: unknown config key merge_queue; Unit processed: re-gate behind default; Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/27 | yes
+T5 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2-O-01; git checkout agent/BL-2-O-01; gate-build BL-2; gate-qga BL-2; push-pr BL-2 | warning: unknown config key merge_queue; Unit processed: re-gate behind default; Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/27 | yes
