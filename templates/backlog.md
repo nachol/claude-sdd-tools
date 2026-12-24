@@ -11,6 +11,8 @@ Format
     title:   short title (used in commit and PR titles).
     links:   optional list of URLs or repository paths to supporting documents (read by triage and the delivery skills).
     status:  optional — `ready` (default when missing) or `hold` (the loop skips the item).
+    (optional) depends_on: [BL-001] — ids of the items that must be finished before the loop starts this one.
+             Unquoted ids, at column 0 of the yaml block; `[]` means analyzed, none. See "Item dependencies" in the README.
 - Everything after the yaml block, up to the next `## `, is the item description. Write the problem
   and at least one observable success criterion; items without them are routed to NEEDS_INPUT.
 - Order matters: the loop takes eligible items top to bottom.
@@ -70,6 +72,7 @@ Success criteria:
 id: BL-003
 title: Export the reports table as CSV
 status: hold
+# depends_on: [BL-001]   # uncomment to start this item only after BL-001 is finished
 ```
 
 Users copy the reports table into spreadsheets by hand. Add a "Download CSV" action that exports the

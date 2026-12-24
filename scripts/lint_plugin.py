@@ -77,6 +77,15 @@ Checks, with the standard library only:
       The workflow-status skill routes gitlab.com to references/workflow-status-gitlab.md,
       which holds its pinned rules, names exactly the read operations it needs (no other
       helper operation) and no porcelain glab MR or CI command.
+  21. Backlog-dependencies contract: scripts/agentic_backlog_deps.py exists and its self-test,
+      run from a temporary directory, passes with every named case; the File source section of
+      the agentic-backlog skill has the dependency trigger line right after the Invalid item
+      line; references/backlog-dependencies.md carries the check and map commands and the
+      eligibility, failure and map rules; templates/backlog.md has the commented
+      `# depends_on: [BL-001]` example and no line that fires the trigger's Grep; the helper
+      imports exactly its pinned standard-library modules and parses as Python 3.8;
+      templates/agentic-backlog.yaml has no `depends_on`; README.md has the 'Item dependencies'
+      section with its `--archive`, quoted-key and Python 3.8 limits; self-tested on every run.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -91,6 +100,7 @@ Usage: python3 -I scripts/lint_plugin.py [repo root, default: script's parent]
 """
 from __future__ import annotations
 
+import ast
 import collections
 import json
 import os
@@ -5534,6 +5544,220 @@ def check_forge_contract(root: Path) -> None:
         fail("scripts/lint_plugin.py", message)
 
 
+DEP_PREFIX = "backlog-dependencies contract: "
+DEP_HELPER = "scripts/agentic_backlog_deps.py"
+DEP_CASES: Tuple[str, ...] = (
+    "syntax-hyphen-key", "syntax-indented-key", "syntax-scalar", "syntax-empty-block",
+    "syntax-quoted-id", "syntax-invalid-id", "syntax-key-twice", "syntax-item-id",
+    "parse-inline-comment", "parse-empty-list", "parse-block-list", "parse-heading-in-fence",
+    "line-eligible", "line-waiting", "line-hold-waiting", "line-unknown", "line-cycle",
+    "line-cycle-self", "line-cycle-split-child", "line-syntax", "line-map-not-written",
+    "line-order", "line-state-entry-silent",
+    "exit-0", "exit-2", "exit-3-only-errors", "exit-3-finished-silent", "exit-4-backlog",
+    "exit-4-state", "exit-4-unclosed-fence", "exit-0-no-state-file",
+    "fin-done", "fin-odd-triaged", "fin-split-open-child", "fin-split-all-done",
+    "fin-split-no-child", "fin-nested-inheritance", "fin-finished-parent-error", "fin-archive",
+    "fin-archive-listed-id",
+    "map-first-line", "map-node", "map-status", "map-stage", "map-waits", "map-edge",
+    "map-class", "map-pr-links", "map-exit-3", "map-exit-4", "map-atomic",
+    "syntax-inline-continued", "syntax-quoted-key", "syntax-spaced-colon", "parse-id-charset",
+    "parse-list-fence", "parse-fence-kinds", "line-status", "line-state-over-hold",
+    "line-duplicate-dependency", "line-cycle-shortest", "line-large", "line-sanitized",
+    "fin-split-triaged-parent", "map-class-statuses", "map-no-write", "self-test-failure",
+)
+DEP_REF = "references/backlog-dependencies.md"
+DEP_TRIGGER = (
+    r"- **Dependencies.** After tick-start step 8, and again if a later fast-forward in this tick changes it, Grep the backlog file for `^\s*depends[_-]on\s*:`. On a match or a Grep error, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once, because it filters `eligible_items()`, can stop the tick in Step 3 and adds a map of the backlog."
+)
+DEP_INVALID_START = "- **Invalid item.**"
+DEP_REF_PINS: Tuple[str, ...] = (
+    'timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_backlog_deps.py"'
+    " check --backlog \"<path>\" --state .agentic-backlog/state.json",
+    "--map .agentic-backlog/map.md",
+    "even when the header scan gives no item",
+    'It never means "no dependencies". Start no item.',
+    "`dependency check failed (exit <n>)`",
+    "A map run never fails, blocks or retries a unit, never stops the loop",
+    "take the first item of `eligible_items()` that has a `deps: eligible` line",
+    "Copy every `deps: waiting` line into the response text, before the Result block",
+    "has no `deps:` line in the response text and do not start it",
+    "another exit status, a timeout, no `python3`",
+    "changes an item's status or the `inflight` stage",
+    "also when the tick ends `STOPPED` in Step 3",
+    "`dependency map failed (exit <n>)`",
+    "never read it as input",
+    "never write the backlog file",
+    "Before the check, first write to `state.json` every status that this tick has changed:"
+    " the script reads that file, not what you know.",
+)
+DEP_TEMPLATE = "templates/backlog.md"
+DEP_GREP = re.compile(r"^\s*depends[_-]on\s*:")
+DEP_TEMPLATE_LINE = "# depends_on: [BL-001]"
+DEP_IMPORTS = frozenset((
+    "__future__", "argparse", "contextlib", "errno", "io", "json", "os", "re", "sys",
+    "tempfile", "typing",
+))
+DEP_CONFIG_TEMPLATE = "templates/agentic-backlog.yaml"
+DEP_README = "README.md"
+DEP_README_HEADING = "#### Item dependencies (optional)"
+DEP_README_PINS: Tuple[str, ...] = (
+    "A custom archive path (`--archive`) is not seen",
+    "`python3` 3.8 or later is required",
+    "A backlog whose only dependency keys are quoted is not noticed",
+)
+
+
+def _dep_helper_findings(helper: str) -> List[str]:
+    """The import list and Python 3.8 syntax of the helper's source.
+
+    Validates:  helper -> Python source that parses with feature_version 3.8
+    Fails with: never raises; a source that does not parse is one finding
+    Invariants: pure
+    """
+    try:
+        tree = ast.parse(helper, feature_version=(3, 8))
+    except (SyntaxError, ValueError) as error:
+        return [f"does not parse as Python 3.8: {error}"]
+    names: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.add("." * node.level + (node.module or ""))
+    if names != DEP_IMPORTS:
+        return [f"imports are not the pinned standard-library list: {sorted(names ^ DEP_IMPORTS)} differ"]
+    return []
+
+
+def _dep_findings(skill: str, reference: str, template: str, helper: str, config: str,
+                  readme: str) -> List[Tuple[str, str]]:
+    """Pure core of check 21's text rules: (repo-relative file, message without DEP_PREFIX).
+
+    Validates:  none — internal, unreadable text arrives as ""
+    Fails with: never raises
+    Invariants: pure
+    """
+    found: List[Tuple[str, str]] = []
+    section = _bscan_section(skill, BSCAN_FILE_SECTION)
+    body = [] if section is None else section[1]
+    if not any(line.startswith(DEP_INVALID_START) and following == DEP_TRIGGER
+               for line, following in zip(body, body[1:])):
+        found.append((BSCAN_SKILL, "File source has no dependency trigger line right after "
+                                   "the Invalid item line"))
+    for pin in DEP_REF_PINS:
+        if pin not in reference:
+            found.append((DEP_REF, f"missing '{pin}'"))
+    lines = template.splitlines()
+    if not any(line.startswith(DEP_TEMPLATE_LINE) for line in lines):
+        found.append((DEP_TEMPLATE, f"no line starts with '{DEP_TEMPLATE_LINE}'"))
+    if any(DEP_GREP.match(line) for line in lines):
+        found.append((DEP_TEMPLATE, "a line declares a dependency, so a copy would turn the "
+                                    "feature on"))
+    found += [(DEP_HELPER, message) for message in _dep_helper_findings(helper)]
+    if "depends_on" in config:
+        found.append((DEP_CONFIG_TEMPLATE, "names 'depends_on': dependencies have no config key"))
+    documented = readme.splitlines()
+    if DEP_README_HEADING not in documented:
+        found.append((DEP_README, f"no '{DEP_README_HEADING}' heading"))
+    found += [(DEP_README, f"missing '{pin}'") for pin in DEP_README_PINS if pin not in readme]
+    return found
+
+
+def _selftest_dependencies() -> List[str]:
+    """A clean fixture gives no finding; each mutant of it gives at least one.
+
+    Validates:  none — internal
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: in memory only
+    """
+    invalid = DEP_INVALID_START + " skipped."
+    imports = "".join(f"import {name}\n" for name in sorted(DEP_IMPORTS - {"__future__"}))
+    helper = "from __future__ import annotations\n" + imports
+    readme = "\n".join((DEP_README_HEADING, *DEP_README_PINS))
+    clean = {
+        "skill": "\n".join((BSCAN_FILE_SECTION, "", invalid, DEP_TRIGGER, "")),
+        "reference": "\n".join(DEP_REF_PINS),
+        "template": DEP_TEMPLATE_LINE,
+        "helper": helper,
+        "config": "commands:\n",
+        "readme": readme,
+    }
+    mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
+        ("trigger-missing", "skill", clean["skill"].replace(DEP_TRIGGER, "")),
+        ("trigger-elsewhere", "skill",
+         clean["skill"].replace(invalid + "\n" + DEP_TRIGGER, DEP_TRIGGER + "\n" + invalid)),
+        ("template-line-missing", "template", ""),
+        ("template-live-key", "template", DEP_TEMPLATE_LINE + "\ndepends_on: [BL-001]"),
+        ("import-added", "helper", helper + "import subprocess\n"),
+        ("import-removed", "helper", helper.replace("import os\n", "")),
+        ("syntax-after-3.8", "helper", helper + "match 1:\n    case 1:\n        pass\n"),
+        ("config-key", "config", "depends_on: true\n"),
+        ("readme-heading-missing", "readme", readme.replace(DEP_README_HEADING, "")),
+    ]
+    mutants += [(f"pin-{number}-missing", "reference", clean["reference"].replace(pin, ""))
+                for number, pin in enumerate(DEP_REF_PINS, start=1)]
+    mutants += [(f"readme-pin-{number}-missing", "readme", readme.replace(pin, ""))
+                for number, pin in enumerate(DEP_README_PINS, start=1)]
+    failures: List[str] = []
+    if _dep_findings(**clean):
+        failures.append("self-test: clean fixture not detected as clean")
+    failures += [f"self-test: {label} not detected"
+                 for label, name, text in mutants
+                 if not _dep_findings(**{**clean, name: text})]
+    return failures
+
+
+def check_backlog_dependencies_contract(root: Path) -> None:
+    """Check 21: the dependency helper exists and its self-test passes with every named case;
+    the skill has the trigger line, the reference its pinned rules, the template only a
+    commented example, the helper its pinned imports and 3.8 syntax, the config template no
+    dependency key and the README its section and limits; self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report line with DEP_PREFIX
+    Invariants: runs `self-test` through _run_helper from a temporary directory; read-only
+    """
+    def fail(message: str) -> None:
+        """Report one violation against the helper.
+
+        Validates:  none — internal
+        Fails with: never raises
+        Invariants: appends one report line to `problems`; writes no file
+        """
+        report(root / DEP_HELPER, 1, DEP_PREFIX + message, root)
+
+    def read(rel: str) -> str:
+        """The text of the repository file.
+
+        Validates:  none — internal, `rel` is repo-relative
+        Fails with: never raises; an unreadable or non-UTF-8 file -> ""
+        Invariants: read-only
+        """
+        try:
+            return (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ""
+
+    for rel, message in _dep_findings(read(BSCAN_SKILL), read(DEP_REF), read(DEP_TEMPLATE),
+                                      read(DEP_HELPER), read(DEP_CONFIG_TEMPLATE), read(DEP_README)):
+        report(root / rel, 1, DEP_PREFIX + message, root)
+    for message in _selftest_dependencies():
+        report(root / "scripts" / "lint_plugin.py", 1, DEP_PREFIX + message, root)
+    helper = root / DEP_HELPER
+    if not helper.is_file():
+        fail(f"{DEP_HELPER} does not exist")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = _run_helper(helper, ["self-test"], "", Path(tmp))
+    lines = out.splitlines()
+    if code != 0 or not lines or not lines[-1].endswith("failed: 0"):
+        detail = next((line for line in lines if ": FAILED " in line), err.strip())
+        fail(f"self-test failed (exit {code}): {detail}")
+    for case in DEP_CASES:
+        if f"{case}: ok" not in lines:
+            fail(f"self-test has no passing case '{case}'")
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -5560,6 +5784,7 @@ def main() -> int:
     check_hook_contract(root)
     check_affected_cases_contract(root)
     check_forge_contract(root)
+    check_backlog_dependencies_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

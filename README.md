@@ -870,6 +870,36 @@ With `merge_queue: {}` on GitHub, the loop keeps one PR, the **head**, ready to 
 - The Result block gets a `Merge queue` line before `Plugin version`: `head #<n> (updating | waiting-ci | ready)`, `no head` or `untouched (<reason>)` (a read the queue needs, or a write of the `queue:head` or `queue:hold` label, failed), plus the waiting and on-hold PRs.
 - On gitlab.com the queue is not supported yet: the tick report warns and runs as if `merge_queue` were unset.
 
+#### Item dependencies (optional)
+
+With the file source, an item can name the items that must be finished before the loop starts it. Declare them in the item's `yaml` block, at column 0, inline or as a block, with reasons as comments:
+
+```yaml
+depends_on: [BL-1, BL-2]   # the reason
+depends_on: []             # analyzed, none
+depends_on:
+  - BL-1   # the reason
+  - BL-2
+```
+
+These are alternatives: an item has the key once. An id matches `[A-Za-z0-9][A-Za-z0-9._-]*` and is not quoted. Anything else is bad syntax and stops the loop from starting items: the key spelled `depends-on`, an indented or quoted key, a scalar value, an empty block, a list that an indented or `-` line continues, a quoted or invalid id, or the key twice in one item.
+
+The loop notices that a backlog declares dependencies by searching for an unquoted `depends_on` or `depends-on` line. A backlog whose only dependency keys are quoted is not noticed: its items start as if they had no dependencies.
+
+- A dependency is finished when it is `done`, or archived, or `split` with every child finished (at least one child). An ODD item is `done` only when its whole map is delivered. A split child inherits its parent's dependencies, at any depth.
+- Dependencies only remove items from the eligible ones; the file order is unchanged. An item is eligible only with `status` `ready` or missing. Every tick that reaches Step 3 (starting the next ready item) names the waiting items.
+- An unknown id, a cycle or bad syntax in any unfinished item ends the tick `STOPPED`, after open PRs are serviced, and no item is started. The same happens when the check cannot run or cannot read its files.
+- Dependencies gate only the start of an item. An item already started is not re-checked.
+- Once a backlog declares a dependency, `python3` 3.8 or later is required.
+
+**Map.** Once a backlog declares a dependency, the loop keeps `.agentic-backlog/map.md`: a local, generated Mermaid graph of the items, their status, in-flight stage, what they wait for and their PR links. It is for people and is never read as input, so edit the backlog file instead. To draw it by hand, run this from the repository root, where `<plugin>` is this plugin's directory:
+
+```bash
+python3 -I -B "<plugin>/scripts/agentic_backlog_deps.py" check --backlog backlog.md --state .agentic-backlog/state.json --map .agentic-backlog/map.md
+```
+
+Limits: file source only. An archived id is found through its `done` state entry or, when it is found nowhere else (no state entry, not listed in the backlog or among the split children), in `backlog-archive.md` next to the backlog file. A custom archive path (`--archive`) is not seen, so an id archived there and without a state entry is reported as unknown. When the loop runs the check and what its lines mean: [`references/backlog-dependencies.md`](references/backlog-dependencies.md).
+
 ### Backlog sources and state
 
 **File source (default).** `backlog.md` is **human-authored only** — the loop never writes it. Each item is a level-2 section with a fenced `yaml` block (`id`, `title`, optional `links`, optional `status: ready | hold`), followed by the description; write the problem and at least one observable success criterion. Items are taken top to bottom. See [`templates/backlog.md`](templates/backlog.md). To select, the loop runs a header scan — one Grep over the `## ` headers and the `id:`/`status:` lines — and reads only the selected item's prose, when triaging it; a `## ` header without an `id:` line is never eligible, and is skipped and named in the tick report as `invalid backlog item skipped: <header title> (line <n>): no id`. The header scan is best-effort: the model may still read the whole file, which costs tokens but does not change the pick (for this reason the `backlog-header-scan` eval case is tagged `manual`, not `smoke`).

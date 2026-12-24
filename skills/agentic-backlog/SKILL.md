@@ -82,6 +82,7 @@ One more loop-managed field per item is `suite_head`: the full object id of the 
 - **`backlog.md`** (or `--source file:<path>`) is **human-authored input only**. Each item is a level-2 section (`## <title>`) whose first fenced `yaml` block holds `id`, `title`, `links` (optional list) and `status: ready | hold` (optional; missing = `ready`). The prose under the block is the item description. See `${CLAUDE_PLUGIN_ROOT}/templates/backlog.md`. **The loop never writes this file**, so item branches never touch it and never conflict on it.
 - **Header scan.** `eligible_items()` finds items with one Grep on the backlog file, never a Read: pattern `^(## |id:|status:)`, `output_mode: content`, `-n: true`, `head_limit: 0` (the complete result; the default truncates). Lines before the first `## ` header are ignored; each `## ` header pairs with the `id:` and `status:` lines that follow it up to the next `## ` header, and this Grep result is authoritative for eligibility.
 - **Invalid item.** A `## ` header with no `id:` line before the next `## ` header is skipped without any Read and named in the tick's response text, before the Result block, as `invalid backlog item skipped: <header title> (line <n>): no id` (an item without an id has no report file, and the Result fields are pinned); it is never eligible.
+- **Dependencies.** After tick-start step 8, and again if a later fast-forward in this tick changes it, Grep the backlog file for `^\s*depends[_-]on\s*:`. On a match or a Grep error, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once, because it filters `eligible_items()`, can stop the tick in Step 3 and adds a map of the backlog.
 - Loop-managed state lives in **`.agentic-backlog/state.json`**, reports in **`.agentic-backlog/reports/<id>.md`**. On the first tick, create the directory and add `.agentic-backlog/` to **`.git/info/exclude`** (local, untracked) if it is not already ignored — never to `.gitignore`, so the loop never dirties a tracked file outside a unit branch. The [event log](#event-log) is **`.agentic-backlog/events.jsonl`** (also for the GitHub source).
 - `state.json` shape:
 
@@ -304,7 +305,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
 
    If the owner is alive, another session is running this unit **right now**. End the tick at once with `STOPPED`, stop reason "another session owns <item> <stage> (<host>:<pid>)", and touch nothing: no checkout, no salvage, no state write, no GitHub write. Two loops must not share a checkout.
 
-   **Agent tool.** Then check that this session can launch agents: the Agent tool is in its tools or can be loaded (for example via ToolSearch). If it cannot, end the tick at once with `STOPPED`, stop reason "agent tool unavailable — the loop cannot launch quality-gate-agent", and touch nothing, as for a live owner. The loop never runs `quality-gate-agent` inline; a gate step 3 that could not launch it would be classified `code-test`, the fix pass could not launch agents either, and every item would block in turn.
+   **Agent tool.** Then check that this session can launch agents: the Agent tool is in its tools or can be loaded (for example via ToolSearch). If it cannot, end the tick at once with `STOPPED`, stop reason "agent tool unavailable — the loop cannot launch quality-gate-agent", and touch nothing, as for a live owner. The loop never runs `quality-gate-agent` inline.
 
    After this check the tick may write:
    - compute the tick id `YYYYMMDDTHHMMSSZ-<pid>` — this tick's UTC start time (`date -u +%Y%m%dT%H%M%SZ`, taken once when the tick starts) and the owner pid of the [Inflight registry](#inflight-registry) — and write it to `state.json` as `tick`. Every event of this tick reads it from there;
@@ -314,7 +315,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    - read the [project config](#project-config);
    - retry `pending_sync` writes (both sources).
 
-   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` and `commands.affected_cases.command` too, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it. Checking it here, before any unit starts, means it never interrupts a unit midway.
+   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` and `commands.affected_cases.command` too, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it.
 
    Then **validate the test summary pattern**. If the config on `origin/<default>` sets `commands.test_summary`, copy the pattern by hand from the YAML value into a quoted heredoc: a single-quoted scalar is copied without its quotes and `''` becomes `'`; no other YAML escape is interpreted. Run:
 
@@ -325,7 +326,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    ```
 
    Exit 0 with the line `test summary: pattern ok` means the pattern is valid. Exit 3 prints one line `config: invalid commands.test_summary (<reason>)`: end the tick `STOPPED` with that line as the stop reason. Any other result (another exit status, 124 from `timeout`, no `python3`) ends the tick `STOPPED` with stop reason "config: commands.test_summary could not be validated (<exit or error>)". Like a masked gate command, this is a project problem: no unit runs until a human fixes the config. The masking and narrowing check skips `commands.test_summary`, because it is never run as a command.
-4. **Disk.** Run the disk check: if free space on the repository's filesystem (`df -Pk .`) is below `cleanup.min_free_gb`, run the [infra cleanup](#infra-failures). If free space is still below the threshold, end the tick `STOPPED` with stop reason "low disk: <free> GB free". This also runs before any relaunch, so a stage that died of a full disk is not relaunched onto one.
+4. **Disk.** Run the disk check: if free space on the repository's filesystem (`df -Pk .`) is below `cleanup.min_free_gb`, run the [infra cleanup](#infra-failures). If free space is still below the threshold, end the tick `STOPPED` with stop reason "low disk: <free> GB free". This also runs before any relaunch.
 5. **Reconcile a dead `inflight` entry.** Any entry that survived step 3 belongs to a **dead stage**: a previous session ended while running it.
    Its sub-steps 5.1–5.6 are in `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md`: read it now if this tick has not read it yet, then follow them in order.
 6. **Orphaned items.** An item in state `in-progress` with no `inflight` entry has lost its record. This happens, for example, with state written by 1.3.x, or after a crash between `status: in-progress` and the first `inflight` write.
@@ -335,7 +336,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
      - `docs(<id>): outcome map` or `refine outcome map` → `deliver`;
      - no commit, or no branch → the item's first stage (`spec` or `map`, from `method`), or re-triage if `method` is unset.
    - Mark the item `blocked` with `block_kind: infra`, `failed_stage: <inferred stage>`, and the reason "orphaned in-progress: no inflight record". Record this in its report.
-   - This is bookkeeping, not a unit. The orphan is resumed only after a human unblocks it, because the loop cannot know why the record was lost.
+   - This is bookkeeping, not a unit. The orphan is resumed only after a human unblocks it.
 7. **Clean tree.** The working tree must be clean, ignoring `.agentic-backlog/`. Otherwise, stop with the list of dirty files. Never stash, discard, or commit them.
 8. **Default branch.** Check out the default branch and fast-forward it (`git merge --ff-only`). If it cannot fast-forward, stop and report.
 
