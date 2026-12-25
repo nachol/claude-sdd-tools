@@ -35,6 +35,17 @@ The toolkit is **polyglot**: skills and agents adapt to the project's language a
                                                  └────────────┘
 ```
 
+## What's new in 1.8.0
+
+These are the changes since 1.7.0. The release is tagged `v1.8.0` on `main`.
+
+- **Merge queue.** Opt-in `merge_queue` keeps one PR, the head, ready to merge and leaves the others alone until its turn; `conflict_keys` let two items that touch the same area wait for each other. Works on github.com and gitlab.com. See [Merge queue](#merge-queue-optional).
+- **Item dependencies.** A backlog item can declare `depends_on`, and the loop starts it only when those items are finished; on GitHub the same is done with labels. See [Item dependencies](#item-dependencies-optional).
+- **Proposed dependencies and backlog-plan.** Triage can name a missing dependency for a person to review, and the new human-run `backlog-plan` skill turns planning documents into backlog items, or finds the dependencies of existing ones. See [backlog-plan](#backlog-plan).
+- **Parallel delivery.** With `max_parallel` above 1 the loop delivers independent items at the same time, one isolated worker each; gate, push and merge stay serial. The default is 1. See [Parallel delivery](#parallel-delivery-optional).
+- **Safer merges.** With `--auto-merge` on GitHub, a retargeted PR is never merged and a merge is pinned to the commit that was checked; a merge refused by branch policy is not retried through the REST API.
+- **Hook on merge commits.** A merge commit is judged by what the merge itself introduces. See [Hook](#hook).
+
 ## What's new in 1.7.0
 
 These are the changes since 1.6.0. The release is tagged `v1.7.0` on `main`.
