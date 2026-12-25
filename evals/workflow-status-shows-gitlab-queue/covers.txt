@@ -1,0 +1,5 @@
+skills/workflow-status/SKILL.md
+skills/agentic-backlog/SKILL.md
+references/workflow-status-gitlab.md
+references/event-log.md
+references/backlog-merge-queue.md

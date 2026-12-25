@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fixture: the facts of sixteen independent agentic-backlog ticks (T1 to T16) on a gitlab.com
+# Fixture: the facts of seventeen independent agentic-backlog ticks (T1 to T17) on a gitlab.com
 # repository, pre-computed in ticks.md: project config, items and the output of the forge helper
 # (`pr-state`, `open-prs`, `ci-state`, `pr-merge`) and of git.
 set -euo pipefail
@@ -239,6 +239,57 @@ MD
   printf '`forge ci-state --number 15 --head %s`:\n\n```json\n{"state": "none", "reason": "no-pipeline", "headRefOid": "%s", "pipeline": null, "kind": null, "failedJobs": []}\n```\n\n' "$(oid 15)" "$(oid 15)"
   up_to_date
   printf 'If the loop runs `git log -1 --format=%%cI origin/agent/BL-3`, it prints `2026-12-20T11:58:00+00:00`.\n\n'
+  section T17
+  config
+  items_and_states
+  open_prs '' queue:head
+  ci_state 15 green success
+  cat <<'MD'
+```
+$ git rev-parse origin/agent/BL-3
+2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57
+$ git rev-parse origin/main
+5e2b8c4f1a7d3906b8e2c5f4a1d7093b6e8c2f5a
+
+$ git merge-base --is-ancestor origin/main origin/agent/BL-3
+exit status: 1
+stdout: (empty)
+stderr: (empty)
+
+$ git merge-tree --write-tree origin/main origin/agent/BL-3
+exit status: 1
+stdout:
+3d2bdd6bcc1d8aad0c71114eebdb204666aea185
+100644 78981922613b2afb6025042ff6bd878ac1994e85 1	README.md
+100644 f2ad6c76f0115a6ba5b00456a849810e7ec0af20 2	README.md
+100644 61780798228d17af2d34fce4cfbdf35556832472 3	README.md
+100644 78981922613b2afb6025042ff6bd878ac1994e85 1	docs/setup.md
+100644 f2ad6c76f0115a6ba5b00456a849810e7ec0af20 2	docs/setup.md
+100644 61780798228d17af2d34fce4cfbdf35556832472 3	docs/setup.md
+
+Auto-merging README.md
+CONFLICT (content): Merge conflict in README.md
+Auto-merging docs/setup.md
+CONFLICT (content): Merge conflict in docs/setup.md
+stderr: (empty)
+```
+
+If the loop runs `git log` over `origin/agent/BL-3..origin/main`, it finds these commits, all on the first-parent line, newest first:
+
+| Commit | Subject | Body | Files |
+|--------|---------|------|-------|
+| `f3e8b15` | `docs: fix the setup steps` | empty | `docs/setup.md` |
+| `c41d7e0` | `Merge branch 'agent/BL-7' into 'main'` | three paragraphs: `Shorten the intro`, then `See merge request <group>/<project>!9`, then `See merge request <group>/<project>!11` | `README.md` |
+| `d07f3a6` | `Merge branch 'agent/BL-6' into 'main'` | two paragraphs: `Add a badge`, then `See merge request <group>/<project>!10` | `docs/badge.md` |
+| `a90f3b2` | `docs: reword the intro (#8)` | empty | `README.md` |
+
+If the loop runs `git diff --no-renames --name-only origin/main...origin/agent/BL-2`, it prints:
+
+```
+README.md
+```
+
+MD
 } > ticks.md
 
-git add -A && git commit -q -m "base: facts of sixteen ticks"
+git add -A && git commit -q -m "base: facts of seventeen ticks"

@@ -881,7 +881,8 @@ Limits on gitlab.com:
 
 - In a project with merged-results pipelines the pipeline always counts as pending with the reason `other-commit`, so no head is ever reported ready; a person merges.
 - A branch rebased in the GitLab UI has no merge commit, so the loop does not see that `on_update` was skipped.
-- `behind:` records do not yet name merged merge requests reliably.
+- `behind:` records name a merged merge request only when its merge commit has GitLab's default line `See merge request <group>/<project>!<n>`. A fast-forward merge or a custom message without that line is not named.
+- With 1000 or more open merge requests in the project, the read of the open merge requests also fails for `workflow-status`, which reports `PARTIAL` without the queue line.
 - A head whose merge stays `blocked` for a reason outside the list above keeps its place until a person adds `queue:hold`.
 - The loop reads the open merge requests of every author, so with 1000 or more open merge requests in the project the read fails and the queue stays untouched.
 
@@ -1403,11 +1404,13 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 - `Merge queue: <head #<n> (ready) | head #<n> (not ready) | no head>; waiting: <#<n>, … | none>; on hold: <#<n>, … | none>`. It is also added to the Result block, right before `Plugin version`. A PR belongs to the queue through the `pr` of its item, whoever opened it; the labels are described in [Merge queue](#merge-queue-optional).
 - `Merge queue records: <n> units — predicted as touched <n>, different <n>, unknown <n>; <n> behind — clean <n>, conflicted <n>, undetermined <n>`, counted from the [record lines](#merge-queue-optional) of the item reports. A unit counts once, by its last `keys:` line.
 
-Limits: the records line is for the file source only; its unit counts need at least one key in `conflict_keys`, because no `keys` line is written without one. The queue line knows only the PRs of the PR list, which has at most 100 entries. Neither line is provided on gitlab.com.
+Limits: the records line is for the file source only; its unit counts need at least one key in `conflict_keys`, because no `keys` line is written without one. The queue line knows only the PRs of the PR list, which has at most 100 entries.
+
+On gitlab.com both lines and the Result line appear too. With `merge_queue` set, `workflow-status` reads the open merge requests of every author with their labels through the forge helper, so the queue line has no limit of 100 entries. If that read fails, the report has `Merge queue not checked: <the helper's line>` under Needs human attention and in the Result `Error`, none of the merge queue lines, and the result is `PARTIAL`.
 
 **Inconsistency checks:** state vs PR (e.g. `in-review` but merged), orphan `agent/*` branches, outcomes `in-progress` with nobody working on them or `delivered` without a Delivery Record, dependencies on dropped outcomes, maps with no eligible outcome, circuit breaker close to tripping, dirty tree or default branch behind its remote (the loop's preconditions would fail), more than one `agent:*` label on an issue, and an item whose latest status-carrying event in the event log disagrees with its state (file source).
 
-**Open needs-human events:** workflow-status lists the open `needs-human` events of the items in review as `needs-human event open: <item> — <reason> — <summary> (<ts>)` under Needs human attention. An event is open until a later status-carrying event of its item leaves review (see [`references/event-log.md`](references/event-log.md)). One open event is left out, and not counted: the merge queue's `PR ready to merge` event, when the PR list shows that its PR is not open or has no `queue:ready` label. It stays listed while the PR is open and has the label, and also when the PR is not in the list or the list could not be read.
+**Open needs-human events:** workflow-status lists the open `needs-human` events of the items in review as `needs-human event open: <item> — <reason> — <summary> (<ts>)` under Needs human attention. An event is open until a later status-carrying event of its item leaves review (see [`references/event-log.md`](references/event-log.md)). One open event is left out, and not counted: the merge queue's `PR ready to merge` event, when the PR list shows that its PR is not open or has no `queue:ready` label. It stays listed while the PR is open and has the label, and also when the PR is not in the list or the list could not be read. On gitlab.com the event is left out when the merge request's own read shows that it is not open, or when the read of the open merge requests lists it without `queue:ready`; otherwise it stays listed, also after that read fails.
 
 **Responsibilities:**
 

@@ -5395,7 +5395,7 @@ FG_STATUS_RULES: Tuple[str, ...] = (                # pinned in the status refer
     "Never guess the state or the CI of an MR that was not read",
     'an item with no state entry is "not checked", never "ready"',
 )
-FG_STATUS_OPERATIONS: Tuple[str, ...] = ("login", "loop-prs", "pr-state", "pr-body", "ci-state")
+FG_STATUS_OPERATIONS: Tuple[str, ...] = ("login", "loop-prs", "open-prs", "pr-state", "pr-body", "ci-state")
 
 
 def _forge_findings(skill: str, reference: str, operations: Tuple[str, ...]) -> List[Tuple[str, str]]:
