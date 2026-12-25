@@ -59,9 +59,10 @@ Checks, with the standard library only:
       the disable path; the self-test Harness passes the semantic gate (SC-1) from a temporary
       directory, the wired-invocation gate (evidence/wired_hook_homepath.py) must print
       'wired: ok' from a temp scratch (D-6), and the rule-3 edge gate
-      (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'. Rule 4: its four
-      fixtures (two block, two allow) exist; the loop skill says 'files' on the line that names
-      the guard; README '### Hook' names every rule; the files edge gate
+      (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'. Rule 4: its seven
+      fixtures (four block, three allow; B-files-worktree-backlog, B-files-worktree-config and
+      A-files-worktree-other cover a sub-agent worktree) exist; the loop skill says 'files' on the
+      line that names the guard; README '### Hook' names every rule; the files edge gate
       (evidence/files_hook_contract.py) must print 'files: ok'. Merge: the twenty-six merge fixtures
       exist and the self-test Harness prints '--merge-mutant: ok'.
   19. Affected-cases contract: every evals/*/covers.txt has valid entries that exist and covers
@@ -93,6 +94,15 @@ Checks, with the standard library only:
       holds its pinned rules, lines and commands, and the agentic-backlog skill never names
       `backlog-plan`; self-tested on every run.
 
+  22. Parallel-delivery contract: scripts/agentic_parallel.py self-test passes from a temporary
+      directory with every named case; the max_parallel row of the agentic-backlog skill is
+      pinned whole, right after the merge_queue row, and is the only place there that names
+      references/backlog-parallel.md; that reference carries its pinned rules; no Reserved line
+      of the skill, the template or README.md names max_parallel; the template has the commented
+      example; README.md has the config row, the section and its limits; workflow-status accepts
+      several inflight entries; the helper imports exactly its pinned standard-library modules and
+      parses as Python 3.8; self-tested on every run.
+
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
   and the fix list; contract-sweep names the exception; gate step 3 of the
@@ -101,7 +111,7 @@ Checks, with the standard library only:
 
 Merge-queue template contract (unnumbered): templates/agentic-backlog.yaml has, each as a whole
 line, the commented example of merge_queue and conflict_keys and the Reserved line without
-conflict_keys, and no Reserved line names conflict_keys; self-tested on every run.
+conflict_keys and max_parallel, and no Reserved line names either; self-tested on every run.
 
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
@@ -121,7 +131,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
 KNOWN_TOOLS = {
     "Read", "Write", "Edit", "Glob", "Grep", "Bash", "Agent", "Skill",
@@ -1183,9 +1193,10 @@ def _event_log_compare(skill_text: Optional[str], ref_text: Optional[str],
     return findings
 
 
-def _run_helper(helper: Path, args: List[str], stdin: str, cwd: Path) -> Tuple[int, str, str]:
+def _run_helper(helper: Path, args: List[str], stdin: str, cwd: Path,
+                timeout: int = EVENT_HELPER_TIMEOUT_S) -> Tuple[int, str, str]:
     """Run `sys.executable -I -B <helper> <args>` with `stdin` (UTF-8) in `cwd`,
-    timeout EVENT_HELPER_TIMEOUT_S. Returns (exit code, stdout, stderr).
+    timeout `timeout` seconds. Returns (exit code, stdout, stderr).
     A timeout returns (-1, "", "timeout").
 
     Validates:  none — internal, helper existence checked by the caller
@@ -1196,7 +1207,7 @@ def _run_helper(helper: Path, args: List[str], stdin: str, cwd: Path) -> Tuple[i
         done = subprocess.run(
             [sys.executable, "-I", "-B", str(helper), *args],
             input=stdin.encode("utf-8"), capture_output=True, cwd=str(cwd),
-            timeout=EVENT_HELPER_TIMEOUT_S,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return -1, "", "timeout"
@@ -4403,7 +4414,8 @@ HISTORY_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                                   "history_hook_contract.py")
 PYCACHE_RUNNER_REL = os.path.join("odd", "P160-hooks", "outcomes", "evidence",
                                   "pycache_hook_contract.py")
-HOOK_RULE4_IDS = {"B-files-backlog", "B-files-config", "A-files-other", "A-files-no-stage"}
+HOOK_RULE4_IDS = {"B-files-backlog", "B-files-config", "A-files-other", "A-files-no-stage",
+                  "B-files-worktree-backlog", "B-files-worktree-config", "A-files-worktree-other"}
 HOOK_SKILL_RULE4 = "files"               # on the skill line that names scripts/loop_guard.py
 HOOK_MERGE_IDS = {"A-merge-inherited", "A-merge-git-file", "A-merge-both-sides",
                   "B-merge-same-file", "B-merge-new-line", "B-merge-other-file",
@@ -4446,8 +4458,9 @@ def check_hook_contract(root: Path) -> None:
     passes the semantic gate (SC-1) from a temporary directory, the wired-invocation gate
     (evidence/wired_hook_homepath.py, D-6) must print 'wired: ok' from a temp scratch, and the
     rule-3 edge gate (evidence/pycache_hook_contract.py --core) must print 'pycache-core: ok'.
-    Rule 4: its fixtures (two block, two allow) exist, the skill line that names the guard says
-    'files', the README section names every rule, and the edge gate
+    Rule 4: its fixtures (four block, three allow, among them B-files-worktree-backlog,
+    B-files-worktree-config and A-files-worktree-other) exist, the skill line that names the guard
+    says 'files', the README section names every rule, and the edge gate
     (evidence/files_hook_contract.py) must print 'files: ok'.
     Merge: the twenty-six merge fixtures exist and the Harness prints '--merge-mutant: ok'.
 
@@ -5679,7 +5692,7 @@ DEP_README_PINS: Tuple[str, ...] = (
 )
 
 
-def _dep_helper_findings(helper: str) -> List[str]:
+def _dep_helper_findings(helper: str, imports: FrozenSet[str] = DEP_IMPORTS) -> List[str]:
     """The import list and Python 3.8 syntax of the helper's source.
 
     Validates:  helper -> Python source that parses with feature_version 3.8
@@ -5696,8 +5709,8 @@ def _dep_helper_findings(helper: str) -> List[str]:
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             names.add("." * node.level + (node.module or ""))
-    if names != DEP_IMPORTS:
-        return [f"imports are not the pinned standard-library list: {sorted(names ^ DEP_IMPORTS)} differ"]
+    if names != imports:
+        return [f"imports are not the pinned standard-library list: {sorted(names ^ imports)} differ"]
     return []
 
 
@@ -5856,10 +5869,10 @@ MQT_PINS: Tuple[str, ...] = (
     "#     protocol:",
     '#       paths: ["proto/**"]',
     "#       on_update: \"Set the protocol number to the next one after the default branch's.\"",
-    "# Reserved for later versions (ignored now): max_parallel, gate_steps, routing",
+    "# Reserved for later versions (ignored now): gate_steps, routing",
 )
 MQT_RESERVED = "# Reserved for later versions"
-MQT_KEY = "conflict_keys"
+MQT_KEYS: Tuple[str, ...] = ("conflict_keys", "max_parallel")
 
 
 def _mqt_findings(template: str) -> List[str]:
@@ -5871,8 +5884,8 @@ def _mqt_findings(template: str) -> List[str]:
     """
     lines = template.splitlines()
     found = [f"no line '{pin}'" for pin in MQT_PINS if pin not in lines]
-    if any(line.startswith(MQT_RESERVED) and MQT_KEY in line for line in lines):
-        found.append(f"a reserved line still names {MQT_KEY}")
+    found += [f"a reserved line still names {key}" for key in MQT_KEYS
+              if any(line.startswith(MQT_RESERVED) and key in line for line in lines)]
     return found
 
 
@@ -5886,14 +5899,15 @@ def _selftest_merge_queue_template() -> List[str]:
     clean = "\n".join(MQT_PINS) + "\n"
     mutants = [(f"pin-{number}-missing", clean.replace(pin + "\n", ""))
                for number, pin in enumerate(MQT_PINS, start=1)]
-    mutants.append(("reserved-names-key", clean + f"{MQT_RESERVED} (ignored now): {MQT_KEY}\n"))
+    mutants += [(f"reserved-names-{key}", clean + f"{MQT_RESERVED} (ignored now): {key}\n")
+                for key in MQT_KEYS]
     failures = ["self-test: clean fixture not detected as clean"] if _mqt_findings(clean) else []
     failures += [f"self-test: {label} not detected" for label, text in mutants if not _mqt_findings(text)]
     return failures
 
 
 def check_merge_queue_template_contract(root: Path) -> None:
-    """The template shows merge_queue and conflict_keys and no longer reserves the latter;
+    """The template shows merge_queue and conflict_keys and reserves no key of MQT_KEYS;
     self-tested on every run.
 
     Validates:  root -> an existing directory (guaranteed by main())
@@ -5904,6 +5918,237 @@ def check_merge_queue_template_contract(root: Path) -> None:
         report(root / MQT_TEMPLATE, 1, MQT_PREFIX + message, root)
     for message in _selftest_merge_queue_template():
         report(root / "scripts" / "lint_plugin.py", 1, MQT_PREFIX + message, root)
+
+
+# --- Parallel-delivery contract, check 22 (spec: specs/parallel-delivery/spec.md) ---
+
+PAR_PREFIX = "parallel contract: "
+PAR_HELPER = "scripts/agentic_parallel.py"
+PAR_REF = "references/backlog-parallel.md"
+PAR_SKILL = "skills/agentic-backlog/SKILL.md"
+PAR_STATUS_SKILL = "skills/workflow-status/SKILL.md"
+PAR_TEMPLATE = "templates/agentic-backlog.yaml"
+PAR_README = "README.md"
+PAR_SELFTEST_TIMEOUT_S = 120
+PAR_ROW = (
+    '| `max_parallel` | `1` | Integer ≥ 1, else report `config: invalid max_parallel (<value>); using 1`. '
+    'Above 1, or with a `worker: true` entry in `inflight`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-parallel.md` right after this config: it delivers units in parallel |'
+)
+PAR_ROW_BEFORE = "| `merge_queue` |"
+PAR_RESERVED = ("Reserved keys are read by later versions", "Reserved for later versions")
+PAR_KEY = "max_parallel"
+PAR_TEMPLATE_LINE = "#   max_parallel: 2"
+PAR_README_ROW = "| `max_parallel` | `1` |"
+PAR_README_HEADING = "#### Parallel delivery (optional)"
+PAR_IMPORTS: FrozenSet[str] = frozenset((
+    "__future__", "argparse", "contextlib", "io", "json", "os", "re", "shutil", "subprocess",
+    "sys", "tempfile", "time", "typing",
+))
+PAR_CASES: Tuple[str, ...] = (
+    "select-free", "select-conflict", "select-full", "select-order-of-reasons",
+    "select-first-unreadable", "select-later-unreadable", "select-printable", "select-empty",
+    "select-invalid",
+    "release-none", "release-main", "release-clean", "release-dirty",
+    "release-restores-from-patch", "release-zero-context", "release-locked", "release-ignored", "release-missing-folder",
+    "release-nested-repo", "release-hidden-file", "release-sparse", "release-index-only",
+    "release-submodule-folder", "release-hidden-git-folder", "release-unusual-names",
+    "release-bad-patch", "release-changed", "release-placeholder", "release-placeholder-unmerged",
+    "release-git-error", "release-clean-fails", "release-usage", "status-done", "status-running-handoff",
+    "status-running-branch", "status-running-worktree", "status-stale", "status-missing-handoff",
+    "status-future-time", "status-git-error", "status-usage", "self-test-failure",
+)
+PAR_README_PINS: Tuple[str, ...] = (
+    "Only delivery runs in parallel.",
+    "Only declared conflict keys are read.",
+    "Ignored files of a worktree are removed with it.",
+    "No end-to-end eval runs a batch.",
+    "A unit blocked with a kept worktree cannot be resumed once `max_parallel` is back to 1 and no worker entry is left.",
+    "Remove the worktree after saving its work, or set `max_parallel` back above 1.",
+)
+PAR_STATUS_PINS: Tuple[str, ...] = (
+    "Several entries at once are normal with parallel delivery.",
+    "`launched: true` once its agent is launched",
+)
+PAR_REF_PINS: Tuple[str, ...] = (
+    'Where this file differs from this skill or from its other reference files, this file wins; whatever it does not mention is unchanged.',
+    'Only delivery runs in parallel',
+    'It is the only writer of `state.json`, the event log, the dependency map and the item reports, and it runs the gate, the push and the PR of one unit at a time.',
+    'The loop still merges one PR at a time and never writes the backlog file.',
+    'with or without `merge_queue`',
+    'timeout 60 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_parallel.py" select',
+    'A batch of one unit runs as today, without a worker.',
+    '`parallel: selection failed (exit <n>)`',
+    'Make sure that `.claude/worktrees/` is in `.git/info/exclude`.',
+    'one `general-purpose` agent per unit, each with `isolation: "worktree"`',
+    'first command: `git switch <branch>`; if it fails, stop',
+    'run every build, lint and test command under the gate lock',
+    'append `worker: done` as the last line',
+    'The worker must not push, fetch, open a PR, launch `quality-gate-agent`, or write the state, the event log, the dependency map (`.agentic-backlog/map.md`), the backlog file or `agentic-backlog.yaml`.',
+    '`parallel: isolation unavailable`',
+    'end the tick `WAITING_BACKGROUND` with one `ScheduleWakeup` of at most 900 seconds',
+    'status --handoff "<handoff>" --branch "<branch>" --repo "<root>" --stale-after <s>',
+    'the larger of `inflight.stale_after_s` and `locks.wait_s` + 3600',
+    'Never treat a running worker of this session as dead',
+    'without `worker: done` is dead, whatever `status` prints',
+    'When `relaunches` would exceed 2, do not relaunch',
+    'no Step of the Tick algorithm, no new unit, no PR',
+    'release --repo "<root>" --branch "<branch>" --salvage "<root>/.agentic-backlog/salvage"',
+    'Never remove a worktree in another way, and never with `--force`.',
+    '`agentic-odd-map <input file> --out odd/<id>/ --then none`',
+    '`agentic-odd-map <map path> --then none`',
+    'the stage is then `refine` when `refine_pending` or `guidance` is non-empty, else `deliver`, never `map`',
+    'set `owner` to this tick\'s values and `heartbeat_at` to now on every entry that this tick takes over',
+    'Step 1b runs `release` before it checks out the branch',
+    'block the unit as `infra` at once, with no gate and no retry',
+    'then gate steps 1–3',
+    'delete the hand-off file only after that write',
+    'A unit that ends `blocked` does not stop the next one.',
+    '`consecutive_blocked` counts each unit, and the circuit breaker is checked after the last unit.',
+    'The PRs of a batch are merged by later ticks under Step 1, one per tick.',
+    'in the same order, separated by `; `',
+    'with cause "worker died 3 times"',
+    'The first one gets `parallel: run <id>`.',
+    '`parallel: wait <id> (full)` when `max` units already run',
+    '`parallel: wait <id> (keys unreadable)` when its keys or those of the first one are `null`',
+    '`parallel: wait <id> (conflict key <k> with <id>)` when a unit that runs declares the same key',
+    'Copy the `parallel: wait` lines of the last run into the tick report.',
+    '| `worker: done <branch>` | Ready for post-delivery | Ready for post-delivery |',
+    '| `worker: running <branch>` | Leave it.',
+    '| `worker: stale <branch>` | Stop the agent if it is still listed, then dead.',
+    'An exit status other than 0 ends the tick `ERROR` with the printed line as the stop reason',
+    'Exit 0 (`release: removed`, `release: none` or `release: main`)',
+    '3 is `release: kept <branch> (<reason>)`',
+    'Before each launch and relaunch persist the entry without `launched`.',
+    'Right after the Agent call, write `"launched": true` to each launched entry and persist.',
+    'A worker whose agent is known to have ended, or is missing from a listing of the running agents that you actually read, without `worker: done` is dead',
+    'When the agents cannot be listed (after a compaction there may be no list and no stored id), `status` decides.',
+    'An entry without `"launched": true` was never launched: it is dead, unless `status` prints `worker: done`.',
+    "Before every `release`, a dead worker's and Step 1b's included",
+    'For a unit blocked in this way, or by the refused checkout of item 2, set `failed_stage`',
+    'when the item already has a `pr` (its branch was pushed as a draft PR), set `outcome`, skip the rename',
+    'push and mark that PR ready, as Step 1b item 4 says, instead of creating one.',
+    'when this item runs from Step 1b, clear only `refine_pending` and keep `guidance`, which the human may have written after `blocked_at`',
+)
+
+
+def _par_findings(skill: str, reference: str, template: str, helper: str, readme: str,
+                  status: str) -> List[Tuple[str, str]]:
+    """Pure core of check 22's text rules: (repo-relative file, message without PAR_PREFIX).
+
+    Validates:  none — internal, texts read by check_parallel_contract (unreadable text arrives
+                as "")
+    Fails with: never raises
+    Invariants: pure, in memory
+    """
+    found: List[Tuple[str, str]] = []
+    lines = skill.splitlines()
+    if not any(line.startswith(PAR_ROW_BEFORE) and following == PAR_ROW
+               for line, following in zip(lines, lines[1:])):
+        found.append((PAR_SKILL, f"the {PAR_KEY} row is not the pinned line right after the "
+                                 "merge_queue row"))
+    if skill.count(PAR_REF) != 1:
+        found.append((PAR_SKILL, f"names {PAR_REF} {skill.count(PAR_REF)} times, not once"))
+    for rel, text in ((PAR_SKILL, skill), (PAR_README, readme), (PAR_TEMPLATE, template)):
+        if any((line[2:] if line.startswith("# ") else line).startswith(PAR_RESERVED) and PAR_KEY in line
+               for line in text.splitlines()):
+            found.append((rel, f"a reserved line still names {PAR_KEY}"))
+    for rel, text, pins in ((PAR_REF, reference, PAR_REF_PINS), (PAR_README, readme, PAR_README_PINS),
+                            (PAR_STATUS_SKILL, status, PAR_STATUS_PINS)):
+        found += [(rel, f"missing '{pin}'") for pin in pins if pin not in text]
+    if PAR_TEMPLATE_LINE not in template.splitlines():
+        found.append((PAR_TEMPLATE, f"no line '{PAR_TEMPLATE_LINE}'"))
+    documented = readme.splitlines()
+    if not any(line.startswith(PAR_README_ROW) for line in documented):
+        found.append((PAR_README, f"no line starts with '{PAR_README_ROW}'"))
+    if PAR_README_HEADING not in documented:
+        found.append((PAR_README, f"no '{PAR_README_HEADING}' heading"))
+    found += [(PAR_HELPER, message) for message in _dep_helper_findings(helper, PAR_IMPORTS)]
+    return found
+
+
+def _selftest_parallel() -> List[str]:
+    """A clean fixture gives no finding; each mutant of it gives at least one.
+
+    Validates:  none — internal
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: pure, in memory
+    """
+    imports = "".join(f"import {name}\n" for name in sorted(PAR_IMPORTS - {"__future__"}))
+    helper = "from __future__ import annotations\n" + imports
+    merge_queue = PAR_ROW_BEFORE + " unset |"
+    clean = {
+        "skill": "\n".join((merge_queue, PAR_ROW, "")),
+        "reference": "\n".join(PAR_REF_PINS),
+        "template": PAR_TEMPLATE_LINE,
+        "helper": helper,
+        "readme": "\n".join((PAR_README_ROW, PAR_README_HEADING, *PAR_README_PINS)),
+        "status": "\n".join(PAR_STATUS_PINS),
+    }
+    mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
+        ("row-missing", "skill", merge_queue + "\n"),
+        ("row-moved", "skill", "\n".join((merge_queue, "| `version` |", PAR_ROW, ""))),
+        ("row-changed", "skill", clean["skill"].replace("Above 1", "Set")),
+        ("reference-named-twice", "skill", clean["skill"] + PAR_REF),
+        ("template-line-missing", "template", ""),
+        ("readme-row-missing", "readme", clean["readme"].replace(PAR_README_ROW, "")),
+        ("readme-heading-missing", "readme", clean["readme"].replace(PAR_README_HEADING, "")),
+        ("import-added", "helper", helper + "import socket\n"),
+        ("import-removed", "helper", helper.replace("import os\n", "")),
+        ("syntax-after-3.8", "helper", helper + "match 1:\n    case 1:\n        pass\n"),
+    ]
+    mutants += [(f"{name}-reserves-key", name, f"{clean[name]}\n{prefix}: {PAR_KEY}\n")
+                for name, prefix in (("skill", PAR_RESERVED[0]), ("readme", PAR_RESERVED[1]),
+                                     ("template", "# " + PAR_RESERVED[1]))]
+    for name, pins in (("reference", PAR_REF_PINS), ("readme", PAR_README_PINS),
+                       ("status", PAR_STATUS_PINS)):
+        mutants += [(f"{name}-pin-{number}-missing", name, clean[name].replace(pin, ""))
+                    for number, pin in enumerate(pins, start=1)]
+    failures: List[str] = []
+    if _par_findings(**clean):
+        failures.append("self-test: clean fixture not detected as clean")
+    failures += [f"self-test: {label} not detected"
+                 for label, name, text in mutants
+                 if not _par_findings(**{**clean, name: text})]
+    return failures
+
+
+def check_parallel_contract(root: Path) -> None:
+    """Check 22: the parallel helper exists and its self-test passes with every named case; the
+    loop skill reaches the parallel reference through its pinned row only; the reference, README,
+    template and workflow-status carry their pinned texts; self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report line with PAR_PREFIX
+    Invariants: read-only; runs the helper's self-test through _run_helper from a temporary
+                directory
+    """
+    def fail(message: str) -> None:
+        """Report one violation against the helper.
+
+        Validates:  none — internal
+        Fails with: never raises
+        Invariants: appends one report line to `problems`; writes no file
+        """
+        report(root / PAR_HELPER, 1, PAR_PREFIX + message, root)
+
+    for rel, message in _par_findings(*(_cg_read(root, rel) for rel in (
+            PAR_SKILL, PAR_REF, PAR_TEMPLATE, PAR_HELPER, PAR_README, PAR_STATUS_SKILL))):
+        report(root / rel, 1, PAR_PREFIX + message, root)
+    for message in _selftest_parallel():
+        report(root / "scripts" / "lint_plugin.py", 1, PAR_PREFIX + message, root)
+    helper = root / PAR_HELPER
+    if not helper.is_file():
+        fail(f"{PAR_HELPER} does not exist")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = _run_helper(helper, ["self-test"], "", Path(tmp), PAR_SELFTEST_TIMEOUT_S)
+    lines = out.splitlines()
+    if code != 0 or not lines or not lines[-1].endswith("failed: 0"):
+        detail = next((line for line in lines if ": FAILED " in line), err.strip())
+        fail(f"self-test failed (exit {code}): {detail}")
+    for case in PAR_CASES:
+        if f"{case}: ok" not in lines:
+            fail(f"self-test has no passing case '{case}'")
 
 
 def main() -> int:
@@ -5934,6 +6179,7 @@ def main() -> int:
     check_forge_contract(root)
     check_backlog_dependencies_contract(root)
     check_merge_queue_template_contract(root)
+    check_parallel_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

@@ -1,0 +1,4 @@
+skills/agentic-backlog/SKILL.md
+references/backlog-parallel.md
+references/backlog-merge-queue.md
+scripts/agentic_parallel.py

@@ -22,7 +22,8 @@ Rule 1 applies only in a repository that uses the backlog loop (agentic-backlog.
 reset or rebase that drops a commit of refs/remotes/origin/<branch>.
 Rule 4 applies to Write and Edit only, the one rule that does: while a stage of the loop is running
 (an inflight entry with a live owner and a heartbeat under HEARTBEAT_MAX_S old) it blocks a write of
-the repository's backlog file or of its root agentic-backlog.yaml.
+the repository's backlog file or of its root agentic-backlog.yaml. It also blocks these two files in
+a sub-agent worktree of that repository (.claude/worktrees/agent-*/ whose .git is a file).
 Never writes state; the only external reads are the loop state and the target file of a Write or Edit
 (MAX_READ_CHARS each), in a merge MERGE_HEAD and a .git pointer file, and bounded read-only git and
 ps subprocesses (GIT_TIMEOUT_S, PS_TIMEOUT_S).
@@ -106,6 +107,7 @@ LOOP_MARKERS = ("agentic-backlog.yaml", ".agentic-backlog")
 # Rule 4: the files it guards and the bounds of its reads.
 STATE_FILE = os.path.join(".agentic-backlog", "state.json")
 CONFIG_FILE = "agentic-backlog.yaml"
+WORKTREES_DIR = os.path.join(".claude", "worktrees")    # the harness makes one folder per worktree
 HEARTBEAT_MAX_S = 7200          # J-2
 MAX_PATH_CHARS = 4096
 MAX_READ_CHARS = 4_000_000      # per file; a longer state is unreadable, a longer backlog is cut
@@ -780,17 +782,29 @@ def _guarded_file(path: str, cwd: str) -> bool:
     Validates:  path -> at most MAX_PATH_CHARS; a relative path needs a non-empty cwd
     Fails with: never fails; OSError, ValueError or RecursionError while reading -> False
     Invariants: read-only; no git; at most two files read, MAX_READ_CHARS each; ps runs only when
-                the path is already known to be guarded
+                the path is already known to be guarded; a path below
+                <main>/.claude/worktrees/agent-*/, where <name>/.git is a file, is judged as the
+                same relative path below <main>, with the text of the worktree's own file; other
+                nested working trees are not guarded
     """
     if len(path) > MAX_PATH_CHARS or "\x00" in path or not (cwd or os.path.isabs(path)):
         return False
     try:
         path = os.path.normpath(os.path.join(cwd, path))
         root = os.path.dirname(path)
+        base = ""                            # the loop worktree that holds the path
         while not os.path.isfile(os.path.join(root, STATE_FILE)):
             parent = os.path.dirname(root)
-            if parent == root or os.path.lexists(os.path.join(root, ".git")):
-                return False             # no loop state up to the root of this working tree
+            if os.path.lexists(os.path.join(root, ".git")):
+                main = os.path.dirname(os.path.dirname(parent))
+                if (not os.path.isfile(os.path.join(root, ".git"))
+                        or parent != os.path.join(main, WORKTREES_DIR)
+                        or not os.path.basename(root).startswith("agent-")
+                        or not os.path.isfile(os.path.join(main, STATE_FILE))):
+                    return False             # no loop state for this working tree
+                base, parent = root, main
+            elif parent == root:
+                return False
             root = parent
         text = _read_text(os.path.join(root, STATE_FILE), MAX_READ_CHARS + 1)
         if text is None or len(text) > MAX_READ_CHARS:
@@ -798,7 +812,7 @@ def _guarded_file(path: str, cwd: str) -> bool:
         state = json.loads(text)
         if not isinstance(state, dict) or not state.get("inflight"):
             return False
-        relative = os.path.relpath(path, root)
+        relative = os.path.relpath(path, base or root)
         if relative.split(os.sep)[0] == os.path.dirname(STATE_FILE):
             return False                                 # the loop's own files
         if relative != CONFIG_FILE:

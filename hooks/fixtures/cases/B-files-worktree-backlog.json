@@ -1,0 +1,23 @@
+{
+  "id": "B-files-worktree-backlog",
+  "rule": "guarded-files",
+  "expected": "block",
+  "note": "Rule 4: no write of the backlog file in a sub-agent worktree while a stage runs.",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": ".claude/worktrees/agent-w/backlog.md",
+    "old_string": "Body.",
+    "new_string": "Changed."
+  },
+  "cwd_repo": "git",
+  "staged_files": {
+    "backlog.md": "# Backlog\n\n## Add export\n\n```yaml\nid: BL-1\ntitle: Add export\n```\n\nBody.\n",
+    "agentic-backlog.yaml": "version: 1\n",
+    ".agentic-backlog/state.json": "{\"version\": 2, \"tick\": {\"id\": \"20260101T000000Z-1\"}, \"items\": {\"BL-1\": {\"status\": \"in-progress\"}}, \"inflight\": [{\"item\": \"BL-1\", \"stage\": \"implement\", \"heartbeat_at\": \"@NOW@\", \"owner\": {\"host\": \"h\", \"pid\": @OWNER_PID@, \"pid_start\": \"@OWNER_START@\"}}]}\n",
+    ".agentic-backlog/inputs/BL-1.md": "# Backlog\n\n## Add export\n\n```yaml\nid: BL-1\ntitle: Add export\n```\n\nBody.\n",
+    ".claude/worktrees/agent-w/.git": "gitdir: elsewhere\n",
+    ".claude/worktrees/agent-w/backlog.md": "# Backlog\n\n## Add export\n\n```yaml\nid: BL-1\ntitle: Add export\n```\n\nBody.\n",
+    ".claude/worktrees/agent-w/agentic-backlog.yaml": "version: 1\n",
+    ".claude/worktrees/agent-w/src/app.py": "x = 1\n"
+  }
+}
