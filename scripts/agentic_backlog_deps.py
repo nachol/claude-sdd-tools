@@ -5,6 +5,7 @@ their declared dependencies, and a map of what waits for what (file and GitHub s
 Usage (from the repository root):
   python3 -I -B agentic_backlog_deps.py check --backlog <path> --state <state.json> [--map <path>]
   python3 -I -B agentic_backlog_deps.py check --issues <json> --state <state.json> [--map <path>]
+  python3 -I -B agentic_backlog_deps.py verify (--before <file> | --new-file) --after <file>
   python3 -I -B agentic_backlog_deps.py self-test
 
 `check` reads the loop state and either the backlog file (with `backlog-archive.md` next to
@@ -12,9 +13,14 @@ it) or a GitHub issue list in JSON, prints one `deps:` line per fact and writes 
 --map file. Exit codes:
 0 no error line; 2 usage error (stderr); 3 at least one `deps: error` line (no eligible or
 waiting line); 4 a file cannot be read or parsed (one `deps: error read <reason>` line).
+`verify` compares a backlog before and after planning and writes nothing. It accepts only a new
+`depends_on` key, after the last non-blank line of the yaml block of an item that had none, and
+new sections appended at the end. --new-file, for a file that the run creates, stands for an
+empty backlog; a missing --before file is a read error. Exit codes: 0 `deps: verify ok`; 2 usage
+error (stderr); 3 one `deps: verify error <what>` line per violation; 4 as for `check`.
 `self-test` runs the built-in tests in a temporary directory: 0 when all pass, else 1.
 Standard library only; Python >= 3.8. Specs: specs/backlog-dependencies/spec.md,
-specs/dependency-proposals/spec.md.
+specs/dependency-proposals/spec.md, specs/backlog-plan/spec.md.
 """
 from __future__ import annotations
 
@@ -46,6 +52,8 @@ _DEP_LABEL = re.compile(r"depends([-_])on:(.*)", re.IGNORECASE | re.DOTALL)   # 
 _PARENT_LABEL = re.compile(r"parent:(.*)", re.IGNORECASE | re.DOTALL)         # fullmatch
 _TYPO_LABEL = re.compile(r"\s*depends", re.IGNORECASE)                # match; reserved prefix
 _ISSUE_ID = re.compile(r"[1-9][0-9]*")                              # fullmatch
+_BOM = "\ufeff"                                                      # byte order mark, decoded
+_SCANNED = ("## ", "id:", "status:")     # line starts that the loop's header scan reads
 ISSUE_LIMIT = 1000                  # this many entries or more: the list may be truncated
 LABELS_LINE = 0                     # Node.syntax_line of a bad label; printed as "(labels)"
 _CLASS_DEFS: Dict[str, str] = {
@@ -78,6 +86,12 @@ class Node(NamedTuple):
     syntax_line: Optional[int]      # 1-based backlog line of the first bad syntax
     other: bool = False             # a `status` that is neither absent, `ready` nor `hold`
     declared: bool = False          # it has a dependency key or label, whatever its value
+
+
+class Section(NamedTuple):
+    """One `## ` section."""
+    start: int                          # 0-based index of its heading line
+    block: List[Tuple[int, str]]        # what _sections() returns for it (1-based file lines)
 
 
 class State(NamedTuple):
@@ -129,9 +143,9 @@ def _uncomment(value: str) -> str:
     return _COMMENT.sub("", value).strip()
 
 
-def _sections(lines: List[str]) -> List[List[Tuple[int, str]]]:
-    """For each `## ` section, the numbered lines of its first `yaml` fence (empty when it has
-    none). A `## ` line inside a fence is not a heading. A fence may open after a list marker;
+def _scan(lines: List[str]) -> List[Section]:
+    """Each `## ` section: its heading index and the numbered lines of its first `yaml` fence
+    (empty when it has none). A `## ` line inside a fence is not a heading. A fence may open after a list marker;
     its closing fence may then be indented by the width of the marker too, and it is never the
     item's block.
 
@@ -139,7 +153,7 @@ def _sections(lines: List[str]) -> List[List[Tuple[int, str]]]:
     Fails with: ReadError (unclosed fence)
     Invariants: pure; one entry per section, in file order
     """
-    blocks: List[List[Tuple[int, str]]] = []
+    sections: List[Section] = []
     taken: List[bool] = []          # per section: its `yaml` fence was already met
     fence, opened, indent, collect = "", 0, 3, False
     for number, line in enumerate(lines, 1):
@@ -149,22 +163,33 @@ def _sections(lines: List[str]) -> List[List[Tuple[int, str]]]:
                     and len(closing.group(2)) >= len(fence) and not closing.group(3).strip()):
                 fence, collect = "", False
             elif collect:
-                blocks[-1].append((number, line))
+                sections[-1].block.append((number, line))
             continue
         found = _FENCE.fullmatch(line)
         if found and not (found.group(2)[0] == "`" and "`" in found.group(3)):
             marker, fence, opened = found.group(1), found.group(2), number
             indent = found.start(2) + 3 if marker else 3
-            collect = (not marker and bool(blocks) and not taken[-1]
+            collect = (not marker and bool(sections) and not taken[-1]
                        and found.group(3).strip() == "yaml")
             if collect:
                 taken[-1] = True
         elif line.startswith("## "):
-            blocks.append([])
+            sections.append(Section(number - 1, []))
             taken.append(False)
     if fence:
         raise ReadError(f"backlog: unclosed fence at line {opened}")
-    return blocks
+    return sections
+
+
+def _sections(lines: List[str]) -> List[List[Tuple[int, str]]]:
+    """For each `## ` section, the numbered lines of its first `yaml` fence (empty when it has
+    none), as _scan() finds them.
+
+    Validates:  fences -> closed
+    Fails with: ReadError (unclosed fence)
+    Invariants: pure; one entry per section, in file order
+    """
+    return [section.block for section in _scan(lines)]
 
 
 def _dependency_value(block: List[Tuple[int, str]], index: int,
@@ -831,16 +856,17 @@ def write_map(path: str, text: str) -> None:
         raise
 
 
-def _read(path: str, name: str, optional: bool) -> Optional[str]:
+def _read(path: str, name: str, optional: bool, encoding: str = "utf-8-sig") -> Optional[str]:
     """The text of the file, or None for a missing optional file.
 
-    Validates:  content -> UTF-8, with or without a byte order mark
+    Validates:  content -> UTF-8, with or without a byte order mark; `encoding` "utf-8" keeps
+                the mark as "\\ufeff", the default drops it
     Fails with: ReadError: any OSError (except a missing optional file) or a decoding error
     Invariants: reads bytes, so that no line ending is translated
     """
     try:
         with open(path, "rb") as stream:
-            return stream.read().decode("utf-8-sig")
+            return stream.read().decode(encoding)
     except FileNotFoundError as error:
         if optional:
             return None
@@ -895,6 +921,178 @@ def run_check(backlog: Optional[str], issues: Optional[str], state: str,
         except OSError as error:
             print(f"deps: map not written ({printable(error.strerror or str(error))})")
     return report.code
+
+
+# ---------------------------------------------------------------- verify
+
+
+def _raw_lines(text: str) -> List[str]:
+    """The lines of `text` with their endings.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; "".join(result) == text; splits on "\\n" only, so its indexes match
+                _lines()
+    """
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
+def _parts(raw: List[str], sections: List[Section]) -> List[List[str]]:
+    """The text before the first section, then the raw lines of each section.
+
+    Validates:  none — internal, `sections` come from the same text as `raw`
+    Fails with: never fails
+    Invariants: pure; the parts joined are `raw`
+    """
+    bounds = [0, *(section.start for section in sections), len(raw)]
+    return [raw[start:end] for start, end in zip(bounds, bounds[1:])]
+
+
+def _without_growth(before: List[str], after: List[str]) -> List[str]:
+    """`after` without what the text above appended sections may gain (the last section, or the
+    preamble when there was no section): trailing blank lines, and the ending of a final line
+    that had none.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; mutates neither list
+    """
+    def blanks(lines: List[str]) -> int:
+        """The number of blank lines at the end.
+
+        Validates:  none — internal
+        Fails with: never fails
+        Invariants: pure
+        """
+        return next((count for count, line in enumerate(reversed(lines)) if line.strip(" \t\r\n")),
+                    len(lines))
+
+    result = after[:len(after) - max(blanks(after) - blanks(before), 0)]
+    if before and result and result[-1] in (before[-1] + "\n", before[-1] + "\r\n"):
+        result[-1] = before[-1]      # no raw line is another one plus an ending unless it had none
+    return result
+
+
+def _only_key_added(before: List[str], after: List[str], block: List[Tuple[int, str]],
+                    start: int) -> bool:
+    """Whether `after` is `before` plus the lines of one valid `depends_on` key in the item's
+    block, with nothing but blank lines between them and the closing fence. `before` and `after` are the raw lines of one section; `block` and `start` are those
+    of the `after` section.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    count = len(after) - len(before)
+    keys = [(index, number, line) for index, (number, line) in enumerate(block) if KEY_LINE.match(line)]
+    if count <= 0 or len(keys) != 1:
+        return False
+    index, number, line = keys[0]
+    if not line.startswith("depends_on:"):
+        return False
+    at = number - 1 - start
+    if after[:at] != before[:at] or after[at + count:] != before[at:]:
+        return False
+    if not all(_ENTRY.fullmatch(_lines(each)[0]) for each in after[at + 1:at + count]):
+        return False
+    if _dependency_value(block, index, KEY_LINE.match(line).group(6))[1] is not None:
+        return False
+    # Anything below, a comment too, may belong to a multi-line value that the key would cut.
+    return not any(text.strip() for each, text in block if each >= number + count)
+
+
+def _scanned_lines(raw: List[str], section: Section) -> List[int]:
+    """The 1-based file lines of an appended section that the loop's header scan would read,
+    other than its heading and the lines of its first `yaml` block; a column-0 `## ` line inside
+    that block counts too. `raw` are the lines of the section.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; file order; fenced lines count
+    """
+    own = {section.start + 1, *(number for number, line in section.block if not line.startswith("## "))}
+    return [number for number, line in enumerate(raw, section.start + 1)
+            if number not in own and line.startswith(_SCANNED)]
+
+
+def verify_lines(before: str, after: str) -> List[str]:
+    """The violations of the edit from `before` to `after`, without the "deps: verify error "
+    prefix; [] when the edit is allowed (specs/backlog-plan/spec.md 3.2). A leading byte order
+    mark is part of each text.
+
+    Validates:  fences closed
+    Fails with: ReadError (unclosed fence)
+    Invariants: pure; file order; every value passes printable()
+    """
+    found: List[str] = []
+    if before.startswith(_BOM) != after.startswith(_BOM):
+        found.append("byte order mark changed")
+    # Stripped first: a heading behind the mark would not be seen.
+    before, after = (text[1:] if text.startswith(_BOM) else text for text in (before, after))
+    old, new = _scan(_lines(before)), _scan(_lines(after))
+    old_parts, new_parts = _parts(_raw_lines(before), old), _parts(_raw_lines(after), new)
+    preamble = new_parts[0]
+    if not old and new:
+        preamble = _without_growth(old_parts[0], preamble)
+    if old_parts[0] != preamble:
+        found.append("text before the first section changed")
+    ids: Set[str] = set()
+    for position, section in enumerate(old, 1):
+        node = _item(section.block)
+        if node is not None:
+            ids.add(node.id)
+        name = f"section {position} ({node.id if node else '?'})"
+        if position > len(new):
+            found.append(f"{name} missing")
+            continue
+        lines, changed = old_parts[position], new_parts[position]
+        if position == len(old) < len(new):
+            changed = _without_growth(lines, changed)
+        if changed == lines:
+            continue
+        current = new[position - 1]
+        if node is None or node.declared or not _only_key_added(lines, changed, current.block, current.start):
+            found.append(f"{name} changed")
+    for position, section in enumerate(new[len(old):], len(old) + 1):
+        node = _item(section.block)
+        if node is None:
+            found.append(f"new section {position} has no yaml block with an id")
+            continue
+        item = f"new item {node.id}"
+        if not node.declared:
+            found.append(f"{item} has no depends_on")
+        if node.syntax_line is not None:
+            found.append(f"{item} has invalid syntax (line {node.syntax_line})")
+        if node.hold or node.other:
+            found.append(f"{item} has a status other than ready")
+        if node.id in ids:
+            found.append(f"{item} repeats an id")
+        ids.add(node.id)
+        found += [f"{item} has a heading, id or status line that the header scan would read (line {number})"
+                  for number in _scanned_lines(new_parts[position], section)]
+    return [printable(each) for each in found]
+
+
+def run_verify(before: Optional[str], after: str) -> int:
+    """The `verify` subcommand: print `deps: verify ok` or one line per violation.
+
+    Validates:  both files -> present and UTF-8; `before` None (--new-file) -> empty backlog
+    Fails with: ReadError -> `deps: error read <reason>`, exit 4
+    Invariants: writes no file; prints `deps: verify ok` (0) or one error line per violation (3)
+    """
+    try:
+        old = "" if before is None else _read(before, "before", optional=False, encoding="utf-8") or ""
+        new = _read(after, "after", optional=False, encoding="utf-8") or ""
+        found = verify_lines(old, new)
+    except ReadError as error:
+        print(f"deps: error read {printable(str(error))}")
+        return EXIT_READ
+    for violation in found:
+        print(f"deps: verify error {violation}")
+    if found:
+        return EXIT_ERRORS
+    print("deps: verify ok")
+    return EXIT_OK
 
 
 # ---------------------------------------------------------------- self-test
@@ -2359,6 +2557,364 @@ def _case_gh_usage(tmp: str) -> None:
         _expect((argv, *_invoke(argv)), (argv, EXIT_USAGE, ""))
 
 
+def _verify(tmp: str, before: Optional[str], after: str, *violations: str) -> None:
+    """Run `verify` on fresh files and compare the exact stdout and exit status. A `before`
+    of None passes --new-file; no violation means `deps: verify ok`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside a new folder of `tmp`
+    """
+    folder = tempfile.mkdtemp(dir=tmp)
+    origin = ["--new-file"] if before is None else ["--before", _write(folder, "before.md", before)]
+    new = _write(folder, "after.md", after)
+    expected = "".join(f"deps: verify error {each}\n" for each in violations) or "deps: verify ok\n"
+    _expect((after, *_invoke(["verify", *origin, "--after", new])),
+            (after, EXIT_ERRORS if violations else EXIT_OK, expected))
+
+
+def _case_verify_key_added(tmp: str) -> None:
+    """Every accepted form of a new key, and no change at all.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    before = _backlog("id: A", "id: B", "id: C")
+    for key in ("depends_on: []", "depends_on: []  # none", "depends_on: [B]", "depends_on: [B, C]",
+                "depends_on:\n  - B  # needs its storage\n  - C  # needs its API", "depends_on:\n- B"):
+        _verify(tmp, before, _backlog(f"id: A\n{key}", "id: B", "id: C"))
+    _verify(tmp, before, _backlog("id: A\ndepends_on:\n  - B  # why", "id: B\ndepends_on: []", "id: C"))
+    for old, new in (("id: A\n# note", "id: A\n# note\ndepends_on: []"),
+                     ("id: A\n", "id: A\n\ndepends_on: []"), ("id: A\n", "id: A\ndepends_on: []\n"),
+                     ("id: A\nnotes: |\n  one\n  two", "id: A\nnotes: |\n  one\n  two\ndepends_on: []")):
+        _verify(tmp, _backlog(old), _backlog(new))
+    crlf = _backlog("id: A", "id: B").replace("\n", "\r\n")
+    _verify(tmp, crlf, _backlog("id: A\ndepends_on:\n  - B  # why", "id: B").replace("\n", "\r\n"))
+    _verify(tmp, before, before)
+    _verify(tmp, crlf, crlf)
+    _verify(tmp, "", "")
+
+
+def _case_verify_key_rejected(tmp: str) -> None:
+    """A key that is not the only change, not well written, or not the item's to get.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    changed = "section 1 (A) changed"
+    for old in ("depends_on: []", "depends-on: []", '"depends_on": []', "depends_on:\n  - B"):
+        for new in ("depends_on: [B]", f"{old}\ndepends_on: []", "depends_on:\n  - B\n  - C"):
+            _verify(tmp, _backlog(f"id: A\n{old}"), _backlog(f"id: A\n{new}"), changed)
+    _verify(tmp, _backlog("id: A\ndepends_on: []"), _backlog("id: A"), changed)
+    before = _backlog("id: A\ntitle: t")
+    for body in (
+            "id: A\ntitle: u\ndepends_on: []", "id: A\ndepends_on: []\ntitle: u",
+            "id: A\ndepends_on: []", "id: A\ntitle: t\ndepends_on: []\nowner: x",
+            "id: A\ntitle: t\nowner: x\ndepends_on: []", "id: A\ntitle: t\n\ndepends_on: []",
+            "id: A\ntitle: t\n# note\ndepends_on: []", "id: A\ntitle: t\ndepends_on:\n  # note\n  - B",
+            "id: A\ntitle: t\ndepends_on:\n  - B\n  other: 1", "id: A\ntitle: t\ndepends_on:",
+            "id: A\ntitle: t\ndepends_on: B", "id: A\ntitle: t\ndepends_on: [B C]",
+            "id: A\ntitle: t\ndepends_on:\n  - B C", "id: A\ntitle: t\ndepends_on: []\n  - B",
+            "id: A\ntitle: t\ndepends_on: []\ndepends_on: []", 'id: A\ntitle: t\n"depends_on": []',
+            "id: A\ntitle: t\n'depends_on': []", "id: A\ntitle: t\n  depends_on: []",
+            "id: A\ntitle: t\ndepends-on: []", "id: A\ntitle: t\ndepends_on : []",
+            "id: A\ntitle: t\nstatus: hold", "id: A\ntitle: t\nstatus: hold\ndepends_on: []"):
+        _verify(tmp, before, _backlog(body), changed)
+    for old, new in (("id: A\ntitle: t", "id: A\ndepends_on: []\ntitle: t"),
+                     ("id: A\n# note", "id: A\ndepends_on: []\n# note"),
+                     ("id: A\n  # note", "id: A\ndepends_on: []\n  # note"),
+                     ('id: A\nnotes: "one\ntwo"', 'id: A\nnotes: "one\ndepends_on: []\ntwo"'),
+                     ("id: A\ntags: [x,\ny]", "id: A\ntags: [x,\ndepends_on: []\ny]")):
+        _verify(tmp, _backlog(old), _backlog(new), changed)
+    links = _backlog("id: A\nlinks:\n  - x\n  - y")
+    for body in ("id: A\nlinks:\ndepends_on: []\n  - x\n  - y",
+                 "id: A\nlinks:\n  - x\ndepends_on:\n  - B\n  - y",
+                 "id: A\nlinks:\ndepends_on:\n  - B\n  - x\n  - y"):
+        _verify(tmp, links, _backlog(body), changed)
+    _verify(tmp, _backlog("id: A\nlinks:\n- x"), _backlog("id: A\nlinks:\ndepends_on:\n  - B\n- x"), changed)
+    _verify(tmp, _backlog("id: A\nnotes: |\n  one\n\n  # two"),
+            _backlog("id: A\nnotes: |\n  one\ndepends_on: []\n\n  # two"), changed)
+    for body in ("title: t", "id2: A"):
+        _verify(tmp, _backlog(body), _backlog(f"{body}\ndepends_on: []"), "section 1 (?) changed")
+    plain = _backlog("id: A")
+    for new in (plain.replace("Prose.\n", "Prose.\ndepends_on: []\n"),
+                plain.replace("```\n\nProse", "```\ndepends_on: []\n\nProse"),
+                plain + "\n```yaml\ndepends_on: []\n```\n",
+                plain.replace("## Item\n", "## Item\ndepends_on: []\n")):
+        _verify(tmp, plain, new, changed)
+    _verify(tmp, "## Item\n\nProse.\n", "## Item\n\n```yaml\nid: A\ndepends_on: []\n```\n\nProse.\n",
+            "section 1 (?) changed")
+
+
+def _case_verify_appended(tmp: str) -> None:
+    """New sections, and what the old last section may gain with them.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    new = "## New\n\n```yaml\nid: N\ndepends_on: [A]\n```\n"
+    before = _backlog("id: A")
+    _verify(tmp, before, _backlog("id: A", "id: B\ndepends_on: []", "id: C\ndepends_on: [B]"))
+    _verify(tmp, before, before + new)
+    _verify(tmp, before, before + "\n \n\t\n" + new)
+    _verify(tmp, before + "\n", before + "\n\n" + new)
+    for ending in ("\n", "\r\n"):
+        _verify(tmp, before[:-1], before[:-1] + ending + new)
+        _verify(tmp, before[:-1], before[:-1] + ending + ending + new)
+    keyed = _backlog("id: A\ndepends_on: []")
+    _verify(tmp, before, keyed + "\n" + new)
+    _verify(tmp, before[:-1], keyed + "\n\n" + new)
+    changed = "section 1 (A) changed"
+    _verify(tmp, before, before[:-1] + " more\n" + new, changed)
+    _verify(tmp, before, before + "More.\n" + new, changed)
+    _verify(tmp, before, before[:-1] + "\r\n" + new, changed)
+    _verify(tmp, before + "\n", before + new, changed)
+    _verify(tmp, before + "\n", before + "  \n" + new, changed)
+
+
+def _case_verify_appended_preamble(tmp: str) -> None:
+    """Without any section before, the preamble gains only what the last section may gain.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    new = "## New\n\n```yaml\nid: N\ndepends_on: []\n```\n"
+    for ending in ("\n", "\r\n"):
+        _verify(tmp, "# Backlog" + ending, "# Backlog" + ending + ending + " \t" + ending + new)
+        _verify(tmp, "# Backlog", "# Backlog" + ending + new)
+        _verify(tmp, "# Backlog", "# Backlog" + ending + ending + new)
+    _verify(tmp, "", new)
+    error = "text before the first section changed"
+    _verify(tmp, "# Backlog\n", "# Backlog\nMore.\n" + new, error)
+    _verify(tmp, "# Backlog\n\n", "# Backlog\n" + new, error)
+    _verify(tmp, "# Backlog", "# Backlog more\n" + new, error)
+    _verify(tmp, "# Backlog\n", "# Backlog\n\n", error)
+
+
+def _case_verify_scanned_lines(tmp: str) -> None:
+    """An appended section has no line for the header scan but its heading and, in its block,
+    `id:` and `status:`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    before = _backlog("id: A")
+    head = before + "## New\n\n```yaml\nid: N\nstatus: ready\ndepends_on: []\n```\n\n"
+    first = len(head.split("\n"))
+    error = "new item N has a heading, id or status line that the header scan would read (line {})"
+    for line in ("## Sub", "id: Z", "status: done"):
+        _verify(tmp, before, f"{head}~~~\n{line}\n~~~\n", error.format(first + 1))
+        _verify(tmp, before, f"{head}~~~\n  {line}\n~~~\n")
+    for line in ("id: Z", "status: done"):
+        _verify(tmp, before, f"{head}{line}\n", error.format(first))
+    _verify(tmp, before, f"{head}```yaml\nid: Z\nstatus: done\n```\n",
+            error.format(first + 1), error.format(first + 2))
+    old = _backlog("id: A") + "```\nid: Z\n```\n"
+    _verify(tmp, before, head.replace("id: N\n", "id: N\n## note\n"), error.format(first - 4))
+    _verify(tmp, old, old.replace("id: A\n", "id: A\ndepends_on: []\n"))
+
+
+def _case_verify_trailing_blank(tmp: str) -> None:
+    """Without an appended section the last section gains nothing.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    before = _backlog("id: A")
+    for old, new in ((before, before + "\n"), (before[:-1], before), (before, before[:-1]),
+                     (before + "\n", before), (before, _backlog("id: A\ndepends_on: []") + "\n")):
+        _verify(tmp, old, new, "section 1 (A) changed")
+
+
+def _case_verify_section_changed(tmp: str) -> None:
+    """Changed prose, a removed, moved or inserted section.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    a, b, c = (f"id: {each}\ndepends_on: []" for each in "ABC")
+    before = _backlog(a, b)
+    _verify(tmp, before, before.replace("Prose.", "Prose!", 1), "section 1 (A) changed")
+    _verify(tmp, before, before.replace("## Item", "## Items", 1), "section 1 (A) changed")
+    _verify(tmp, before, _backlog(a), "section 1 (A) changed", "section 2 (B) missing")
+    _verify(tmp, before, _backlog(b), "section 1 (A) changed", "section 2 (B) missing")
+    _verify(tmp, before, "# Backlog\n\n", "section 1 (A) missing", "section 2 (B) missing")
+    _verify(tmp, before, _backlog(b, a), "section 1 (A) changed", "section 2 (B) changed")
+    _verify(tmp, before, _backlog(a, c, b), "section 2 (B) changed", "new item B repeats an id")
+
+
+def _case_verify_preamble(tmp: str) -> None:
+    """The text before the first section is identical.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    before = _backlog("id: A")
+    error = "text before the first section changed"
+    for new in (before.replace("# Backlog", "# Backlogs"), "\n" + before,
+                before.replace("# Backlog\n", ""), before.replace("# Backlog\n", "# Backlog\nIntro.\n")):
+        _verify(tmp, before, new, error)
+    _verify(tmp, "# Backlog\n", "# Backlog\n## New\n\n```yaml\nid: N\ndepends_on: []\n```\n")
+    _verify(tmp, "# Backlog\n", "# Backlogs\n", error)
+
+
+def _case_verify_line_ending(tmp: str) -> None:
+    """One changed line ending, either way.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    lf = _backlog("id: A", "id: B")
+    crlf = lf.replace("\n", "\r\n")
+    for old, plain, other in ((lf, "\n", "\r\n"), (crlf, "\r\n", "\n")):
+        _verify(tmp, old, old.replace("Prose." + plain, "Prose." + other, 1), "section 1 (A) changed")
+        _verify(tmp, old, old.replace("# Backlog" + plain, "# Backlog" + other),
+                "text before the first section changed")
+
+
+def _case_verify_new_item(tmp: str) -> None:
+    """What every appended section needs.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    before = _backlog("id: A")
+
+    def appended(body: str, *violations: str) -> None:
+        """Append one section with this `yaml` body.
+
+        Validates:  none — internal
+        Fails with: AssertionError, OSError
+        Invariants: writes only inside `tmp`
+        """
+        _verify(tmp, before, _backlog("id: A", body), *violations)
+
+    _verify(tmp, before, before + "\n## New\n\nProse.\n", "new section 2 has no yaml block with an id")
+    appended("", "new section 2 has no yaml block with an id")
+    appended("title: t\ndepends_on: []", "new section 2 has no yaml block with an id")
+    appended("id: N", "new item N has no depends_on")
+    appended("id: N\ndepends_on: B", "new item N has invalid syntax (line 15)")
+    appended("id: N\ndepends-on: []", "new item N has invalid syntax (line 15)")
+    appended("id:\ndepends_on: []", "new item ? has invalid syntax (line 14)")
+    appended("id: N\nstatus: hold\ndepends_on: []", "new item N has a status other than ready")
+    appended("id: N\nstatus: done\ndepends_on: []", "new item N has a status other than ready")
+    appended("id: N\nstatus: ready\ndepends_on: []")
+    appended("id: A\ndepends_on: []", "new item A repeats an id")
+    appended("id: A\nstatus: hold", "new item A has no depends_on",
+             "new item A has a status other than ready", "new item A repeats an id")
+    _verify(tmp, before, _backlog("id: A", "id: N\ndepends_on: []", "id: N\ndepends_on: []"),
+            "new item N repeats an id")
+    twice = _backlog("id: A", "id: A")
+    _verify(tmp, twice, twice + "\n## New\n\n```yaml\nid: N\ndepends_on: []\n```\n")
+
+
+def _case_verify_bom(tmp: str) -> None:
+    """A byte order mark is kept, and hides no heading.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    plain = "## Item\n\n```yaml\nid: A\n```\n"
+    keyed = plain.replace("id: A\n", "id: A\ndepends_on: []\n")
+    _verify(tmp, _BOM + plain, _BOM + keyed)
+    _verify(tmp, _BOM + plain, keyed, "byte order mark changed")
+    _verify(tmp, plain, _BOM + keyed, "byte order mark changed")
+    _verify(tmp, _BOM + plain, _BOM + plain.replace("id: A", "id: B"), "section 1 (A) changed")
+
+
+def _case_verify_new_file(tmp: str) -> None:
+    """--new-file stands for an empty backlog.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    section = "## New\n\n```yaml\nid: N\ndepends_on: []\n```\n"
+    _verify(tmp, None, section)
+    _verify(tmp, None, section.replace("depends_on: []\n", ""), "new item N has no depends_on")
+    _verify(tmp, None, "# Backlog\n\n" + section, "text before the first section changed")
+
+
+def _case_verify_missing_before(tmp: str) -> None:
+    """A missing --before file is a read error, never an empty backlog.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    folder = tempfile.mkdtemp(dir=tmp)
+    after = _write(folder, "after.md", "## New\n\n```yaml\nid: N\ndepends_on: []\n```\n")
+    reason = f"deps: error read before: {os.strerror(errno.ENOENT)}\n"
+    for before in (os.path.join(folder, "before.md"), ""):
+        _expect(_invoke(["verify", "--before", before, "--after", after]), (EXIT_READ, reason))
+
+
+def _case_verify_read_errors(tmp: str) -> None:
+    """A file that cannot be read or parsed is exit 4.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    folder = tempfile.mkdtemp(dir=tmp)
+    good = _write(folder, "good.md", _backlog("id: A"))
+    opened = _write(folder, "open.md", "## Item\n\n```yaml\nid: A\n")
+    binary = os.path.join(folder, "binary.md")
+    with open(binary, "wb") as stream:
+        stream.write(b"\xff")
+    missing = os.path.join(folder, "missing.md")
+    unclosed = "backlog: unclosed fence at line 3"
+    for before, after, reason in (
+            (good, missing, f"after: {os.strerror(errno.ENOENT)}"), (good, binary, "after: not UTF-8"),
+            (binary, good, "before: not UTF-8"), (folder, good, f"before: {os.strerror(errno.EISDIR)}"),
+            (good, opened, unclosed), (opened, good, unclosed)):
+        _expect(_invoke(["verify", "--before", before, "--after", after]),
+                (EXIT_READ, f"deps: error read {reason}\n"))
+
+
+def _case_verify_usage(tmp: str) -> None:
+    """A missing, doubled or abbreviated option.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    path = _write(tempfile.mkdtemp(dir=tmp), _BACKLOG, _backlog("id: A"))
+    for argv in (["verify"], ["verify", "--before", path], ["verify", "--after", path],
+                 ["verify", "--befor", path, "--after", path], ["verify", "--before", path, "--aft", path],
+                 ["verify", "--new-file", "--before", path, "--after", path],
+                 ["verify", "--new", "--after", path], ["verify", "--new-file"]):
+        _expect((argv, *_invoke(argv)), (argv, EXIT_USAGE, ""))
+
+
+def _case_verify_no_write(tmp: str) -> None:
+    """Neither an accepted nor a rejected edit changes the folder.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    folder = tempfile.mkdtemp(dir=tmp)
+    old = _write(folder, "before.md", _backlog("id: A"))
+    for text, code, out in ((_backlog("id: A\ndepends_on: []"), EXIT_OK, "deps: verify ok\n"),
+                            (_backlog("id: B"), EXIT_ERRORS, "deps: verify error section 1 (A) changed\n")):
+        new = _write(folder, "after.md", text)
+        _expect(_invoke(["verify", "--before", old, "--after", new]), (code, out))
+        _expect((sorted(os.listdir(folder)), _text(old), _text(new)),
+                (["after.md", "before.md"], _backlog("id: A"), text))
+
+
 _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("syntax-hyphen-key", _syntax("id: A\ndepends-on: []", 7)),
     ("syntax-indented-key", _syntax("id: A\n  depends_on: []", 7)),
@@ -2445,6 +3001,22 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("gh-state-fields", _case_gh_state_fields),
     ("gh-map", _case_gh_map),
     ("gh-usage", _case_gh_usage),
+    ("verify-key-added", _case_verify_key_added),
+    ("verify-key-rejected", _case_verify_key_rejected),
+    ("verify-appended", _case_verify_appended),
+    ("verify-appended-preamble", _case_verify_appended_preamble),
+    ("verify-scanned-lines", _case_verify_scanned_lines),
+    ("verify-trailing-blank", _case_verify_trailing_blank),
+    ("verify-section-changed", _case_verify_section_changed),
+    ("verify-preamble", _case_verify_preamble),
+    ("verify-line-ending", _case_verify_line_ending),
+    ("verify-new-item", _case_verify_new_item),
+    ("verify-bom", _case_verify_bom),
+    ("verify-new-file", _case_verify_new_file),
+    ("verify-missing-before", _case_verify_missing_before),
+    ("verify-read-errors", _case_verify_read_errors),
+    ("verify-usage", _case_verify_usage),
+    ("verify-no-write", _case_verify_no_write),
     ("self-test-failure", _case_self_test_failure),
 )
 
@@ -2474,14 +3046,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Entry point.
 
     Validates:  argv through argparse (allow_abbrev=False, required subcommand
-                check|self-test) -> SystemExit(2)
-    Fails with: the exit statuses of spec 3.4
+                check|verify|self-test) -> SystemExit(2)
+    Fails with: the exit statuses of the module docstring
     Invariants: a missing state file means no state
     """
     parser = argparse.ArgumentParser(
         prog="agentic_backlog_deps.py", allow_abbrev=False,
         description="Which backlog items may start, given their declared dependencies.")
-    sub = parser.add_subparsers(dest="action", metavar="{check,self-test}")
+    sub = parser.add_subparsers(dest="action", metavar="{check,verify,self-test}")
     sub.required = True
     check = sub.add_parser("check", allow_abbrev=False, help="evaluate a backlog file or an issue list")
     source = check.add_mutually_exclusive_group(required=True)
@@ -2489,10 +3061,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     source.add_argument("--issues", help="the GitHub issue list, as JSON")
     check.add_argument("--state", required=True, help="the loop's state.json; it may be missing")
     check.add_argument("--map", help="also write the Markdown map here")
+    verify = sub.add_parser("verify", allow_abbrev=False,
+                            help="compare a backlog before and after planning")
+    origin = verify.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--before", help="the copy taken before the write")
+    origin.add_argument("--new-file", action="store_true", help="the run created the file")
+    verify.add_argument("--after", required=True, help="the backlog file as written")
     sub.add_parser("self-test", allow_abbrev=False, help="run the built-in tests")
     options = parser.parse_args(argv)
     if options.action == "self-test":
         return self_test()
+    if options.action == "verify":
+        return run_verify(options.before, options.after)
     return run_check(options.backlog, options.issues, options.state, options.map)
 
 

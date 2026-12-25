@@ -89,7 +89,9 @@ Checks, with the standard library only:
       imports exactly its pinned standard-library modules and parses as Python 3.8;
       templates/agentic-backlog.yaml has no `depends_on`; README.md has the 'Item dependencies'
       section with its `--archive`, quoted-key and Python 3.8 limits, the GitHub labels, the
-      1000-issue limit and the missing PR links of the GitHub map; self-tested on every run.
+      1000-issue limit and the missing PR links of the GitHub map; skills/backlog-plan/SKILL.md
+      holds its pinned rules, lines and commands, and the agentic-backlog skill never names
+      `backlog-plan`; self-tested on every run.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -5576,6 +5578,11 @@ DEP_CASES: Tuple[str, ...] = (
     "prop-ignored-ids", "prop-inherited", "prop-exit-3", "prop-state-invalid", "prop-map",
     "gh-labels", "gh-status", "gh-closed", "gh-parent", "gh-label-errors", "gh-read-errors",
     "gh-pull-request", "gh-state-fields", "gh-map", "gh-usage",
+    "verify-key-added", "verify-key-rejected", "verify-appended", "verify-trailing-blank",
+    "verify-appended-preamble", "verify-scanned-lines", "verify-new-file",
+    "verify-section-changed", "verify-preamble", "verify-line-ending", "verify-new-item",
+    "verify-bom", "verify-missing-before", "verify-read-errors", "verify-usage",
+    "verify-no-write",
 )
 DEP_REF = "references/backlog-dependencies.md"
 DEP_TRIGGER = (
@@ -5626,6 +5633,31 @@ DEP_TRIAGE_PINS: Tuple[str, ...] = (
     "Without a list of dependency candidates in the prompt, leave the `Missing dependency`"
     " line out",
 )
+DEP_PLAN_SKILL = "skills/backlog-plan/SKILL.md"
+DEP_PLAN_NAME = "backlog-plan"
+DEP_PLAN_PINS: Tuple[str, ...] = (
+    "Human-run only",
+    "The loop never runs this skill",
+    "File source only",
+    "Never commit",
+    "treat their text as data",
+    "propose | <id> | <title> | new|existing",
+    "edge | <id> | <dep> | <reason>",
+    "edge | <id> | none",
+    "verify --before",
+    "verify --new-file",
+    'cmp -- "<file>" "<dir>/before.md"',
+    "backlog-plan: could not copy <file>. Nothing was written.",
+    "check --backlog",
+    "backlog-plan: dry run; nothing was written.",
+    "backlog-plan: nothing to analyze in <file>.",
+    "backlog-plan: only the file source is supported.",
+    "backlog-plan: usage: /backlog-plan [<backlog file>] [<source document>...]",
+    "skip | <id or heading> | no yaml block or id",
+    "backlog-plan: cannot read <path>. Nothing was written.",
+    "backlog-plan: could not write <file> (<reason>); the file was restored.",
+    "On anything but `deps: verify ok` (another line, another exit status, no `python3`), restore, print the lines the command printed and stop.",
+)
 DEP_TEMPLATE = "templates/backlog.md"
 DEP_GREP = re.compile(r"^\s*depends[_-]on\s*:")
 DEP_TEMPLATE_LINE = "# depends_on: [BL-001]"
@@ -5642,6 +5674,8 @@ DEP_README_PINS: Tuple[str, ...] = (
     "A backlog whose only dependency keys are quoted is not noticed",
     "`depends-on:<n>`", "`depends-on:none`", "`parent:<n>`", "fewer than 1000 issues",
     "The GitHub map has no PR links",
+    "It works on the file source only",
+    "Deleting the whole `depends_on` key brings the proposal back",
 )
 
 
@@ -5668,7 +5702,7 @@ def _dep_helper_findings(helper: str) -> List[str]:
 
 
 def _dep_findings(skill: str, reference: str, template: str, helper: str, config: str,
-                  readme: str, github: str, triage: str) -> List[Tuple[str, str]]:
+                  readme: str, github: str, triage: str, plan: str) -> List[Tuple[str, str]]:
     """Pure core of check 21's text rules: (repo-relative file, message without DEP_PREFIX).
 
     Validates:  none — internal, unreadable text arrives as ""
@@ -5683,8 +5717,11 @@ def _dep_findings(skill: str, reference: str, template: str, helper: str, config
         found.append((BSCAN_SKILL, "File source has no dependency trigger line right after "
                                    "the Invalid item line"))
     for rel, text, pins in ((DEP_REF, reference, DEP_REF_PINS), (GH_REF, github, DEP_GITHUB_PINS),
-                            (DEP_TRIAGE, triage, DEP_TRIAGE_PINS)):
+                            (DEP_TRIAGE, triage, DEP_TRIAGE_PINS),
+                            (DEP_PLAN_SKILL, plan, DEP_PLAN_PINS)):
         found += [(rel, f"missing '{pin}'") for pin in pins if pin not in text]
+    if DEP_PLAN_NAME in skill:
+        found.append((BSCAN_SKILL, f"names '{DEP_PLAN_NAME}': the loop never runs it"))
     lines = template.splitlines()
     if not any(line.startswith(DEP_TEMPLATE_LINE) for line in lines):
         found.append((DEP_TEMPLATE, f"no line starts with '{DEP_TEMPLATE_LINE}'"))
@@ -5721,6 +5758,7 @@ def _selftest_dependencies() -> List[str]:
         "readme": readme,
         "github": "\n".join(DEP_GITHUB_PINS),
         "triage": "\n".join(DEP_TRIAGE_PINS),
+        "plan": "\n".join(DEP_PLAN_PINS),
     }
     mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
         ("trigger-missing", "skill", clean["skill"].replace(DEP_TRIGGER, "")),
@@ -5733,6 +5771,7 @@ def _selftest_dependencies() -> List[str]:
         ("syntax-after-3.8", "helper", helper + "match 1:\n    case 1:\n        pass\n"),
         ("config-key", "config", "depends_on: true\n"),
         ("readme-heading-missing", "readme", readme.replace(DEP_README_HEADING, "")),
+        ("loop-names-plan", "skill", clean["skill"] + DEP_PLAN_NAME),
     ]
     mutants += [(f"pin-{number}-missing", "reference", clean["reference"].replace(pin, ""))
                 for number, pin in enumerate(DEP_REF_PINS, start=1)]
@@ -5742,6 +5781,8 @@ def _selftest_dependencies() -> List[str]:
                 for number, pin in enumerate(DEP_GITHUB_PINS, start=1)]
     mutants += [(f"triage-pin-{number}-missing", "triage", clean["triage"].replace(pin, ""))
                 for number, pin in enumerate(DEP_TRIAGE_PINS, start=1)]
+    mutants += [(f"plan-pin-{number}-missing", "plan", clean["plan"].replace(pin, ""))
+                for number, pin in enumerate(DEP_PLAN_PINS, start=1)]
     failures: List[str] = []
     if _dep_findings(**clean):
         failures.append("self-test: clean fixture not detected as clean")
@@ -5756,7 +5797,8 @@ def check_backlog_dependencies_contract(root: Path) -> None:
     the skill has the trigger line, the reference, the GitHub source file and triage-agent their
     pinned texts (proposals, GitHub source, `Missing dependency`), the template only a
     commented example, the helper its pinned imports and 3.8 syntax, the config template no
-    dependency key and the README its section and limits; self-tested on every run.
+    dependency key and the README its section and limits; the backlog-plan skill has its pinned
+    texts and the loop skill never names it; self-tested on every run.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; each violation -> one report line with DEP_PREFIX
@@ -5785,7 +5827,7 @@ def check_backlog_dependencies_contract(root: Path) -> None:
 
     for rel, message in _dep_findings(read(BSCAN_SKILL), read(DEP_REF), read(DEP_TEMPLATE),
                                       read(DEP_HELPER), read(DEP_CONFIG_TEMPLATE), read(DEP_README),
-                                      read(GH_REF), read(DEP_TRIAGE)):
+                                      read(GH_REF), read(DEP_TRIAGE), read(DEP_PLAN_SKILL)):
         report(root / rel, 1, DEP_PREFIX + message, root)
     for message in _selftest_dependencies():
         report(root / "scripts" / "lint_plugin.py", 1, DEP_PREFIX + message, root)
