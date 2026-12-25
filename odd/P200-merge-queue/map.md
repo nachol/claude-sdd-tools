@@ -89,7 +89,7 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 | With `merge_queue` on GitHub, only a sticky head is serviced and it is labelled ready when it can be merged | Non-head PRs cost nothing; a clean head is ready without a gate; a held or blocked head is replaced; a malformed `merge_queue` stops the tick | — | delivered | high |
 | O-02 | A head holding a key is updated with `on_update` and gated; an item declaring a held key is skipped; a refused auto-merge puts the head on hold | `on_update` runs on a clean merge; the next eligible item is taken; an unknown key warns | O-01 | delivered | medium |
-| O-03 | Each unit's report records predicted and touched keys and the head's collisions, and `workflow-status` shows the queue | Report lines and status output in eval cases; an undetermined trial merge is recorded as such; a PR-ready event shows only while the PR is labelled ready | O-02 | pending | low |
+| O-03 | Each unit's report records predicted and touched keys and the head's collisions, and `workflow-status` shows the queue | Report lines and status output in eval cases; an undetermined trial merge is recorded as such; a PR-ready event shows only while the PR is labelled ready | O-02 | delivered | low |
 | O-04 | The queue works on GitLab and the config template documents it | Label operation in the forge helper; template keys; a label that cannot be written leaves the queue unchanged | O-02 | pending | low |
 
 ### 4.1 Requirements Traceability
@@ -113,6 +113,7 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 |------|---------|----------|------------|
 | 2026-12-24 | O-01 | A label-based queue needs its own fetch refspec and a no-CI grace period; a `manual-step` event has no closing event | O-03 also filters stale PR-ready events |
 | 2026-12-24 | O-02 | A branch merged up outside the loop keeps its key values, and `gh`'s policy refusal must not fall back to REST | none (the second is its own backlog item) |
+| 2026-12-25 | O-03 | Branch names need a pattern before they reach a command; status queue lines on GitLab need labels and base branches from the forge helper; a head stopped as `blocked` before the REST merge never gets `queue:hold` | none (the first two belong to O-04; the third is a separate item to decide) |
 
 ## 6. Decision Log
 
@@ -139,6 +140,9 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | D-19 | deliver/O-02 | Gate 1 | Approved with two edits (D-18 and two fixture facts) | advisor-reviewed | No split |
 | D-20 | deliver/O-02 | Branch merged up elsewhere (J-12) | `on_update` runs without a merge | advisor-reviewed | SC-2 |
 | D-21 | deliver/O-02 | `gh` refuses on branch policy | Refused; the REST form does not run | advisor-reviewed | A bypass token could merge an unreviewed PR |
+| D-22 | deliver/O-03 | Gate 1 | Approved after one change request: every declared behaviour graded or dropped; queue lines not provided on gitlab.com until O-04 | advisor-reviewed | No split, no runway conflict; shared keys of waiting PRs left out (R-5) |
+| D-23 | deliver/O-03 | Scoped review (14 findings) | Fix all in one pass: each fix is exercised by an existing tick or narrows the claim; no split | advisor-reviewed | No new untested condition |
+| D-24 | deliver/O-03 | SC-5 without `conflict_keys` | No key lines are written when no key is configured (nothing to measure) | advisor-reviewed | Deviation from SC-5 "every unit" |
 
 ## 7. Open Questions for the Requester
 

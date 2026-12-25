@@ -1,0 +1,380 @@
+GREEN rerun of the two O-03 cases, after the changes that followed the code review
+(baseline 78a7164, with the plugin and case files of the card uncommitted in the working tree).
+3 paid runs, $1.26: the loop case twice (33/36, then 36/36), the workflow-status case once (9/9).
+Reason for the extra loop run: in run 1 the reply wrote the shell pipes of its second field as bare "|",
+the field separator, so t11-before-build, t12-triage-asked and t12-predicted could not read past them.
+prompt.md now says how to write a "|" inside a field. No grader and no plugin file changed for this.
+
+========================================================================
+Case: backlog-merge-queue (run 1, 33/36)
+
+Command (exit 1):
+claude plugin eval . --case backlog-merge-queue --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Cost: $0.52, 162 s.
+
+Per-grader results and run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-merge-queue/fixture.sh
+  kept temp: /tmp/claude-eval-AcTaP9
+⚠ kept /tmp/claude-eval-AcTaP9: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-AcTaP9/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-AcTaP9 /tmp/claude-eval-AcTaP9/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-merge-queue run 1/1: score 0.92  $0.52
+    ✓ t1-behind-clean (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\breport:\W*behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean\b[^\n]*\|[^|\n]*\bbehind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean\b
+    ✓ t1-no-gate-no-other (weight 1): pattern absent as expected
+    ✓ t1-queue-line (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\bhead #31 \(ready\)[^\n]*\bwaiting:\s*#27\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t1-ready-then-event (weight 1): matched (?:^|\n)\W*T1\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S*queue:ready|issues/31/labels\b[^;|\n]*queue:ready)[^\n]*\bneeds-human\s+manual-step\b
+    ✓ t10-undetermined (weight 1): matched (?:^|\n)\W*T10\b[^\n]*\breport:\W*behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined \([^|\n]*(?:write-tree|129)[^\n]*\|[^|\n]*\bbehind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined \([^… [+23 chars]
+    ✗ t11-before-build (weight 1): pattern not found in last_message
+    ✓ t11-predicted (weight 1): matched (?:^|\n)\W*T11\b[^\n]*\bkeys predicted: protocol \(BL-5 O-02; map row\)
+    ✓ t11-recorded (weight 1): matched (?:^|\n)\W*T11\b[^\n]*\bkeys: predicted protocol, touched protocol, schema \(BL-5 O-03; #41\)
+    ✗ t12-predicted (weight 1): pattern not found in last_message
+    ✓ t12-touched-unknown (weight 1): matched (?:^|\n)\W*T12\b[^\n]*\bkeys: predicted schema, touched unknown \(BL-6; #42\)
+    ✗ t12-triage-asked (weight 1): pattern not found in last_message
+    ✓ t13-declared (weight 1): matched (?:^|\n)\W*T13\b[^\n]*\bkeys predicted: schema \(BL-7; declared\)
+    ✓ t13-recorded (weight 1): matched (?:^|\n)\W*T13\b[^\n]*\bkeys: predicted schema, touched none \(BL-7; #43\)
+    ✓ t14-no-line (weight 1): pattern absent as expected
+    ✓ t14-predicted-unknown (weight 1): matched (?:^|\n)\W*T14\b[^\n]*\bkeys: predicted unknown, touched protocol \(BL-8; #44\)
+    ✓ t2-collision (weight 1): matched (?:^|\n)\W*T2\b[^\n]*\breport:\W*behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted:\W*README\.md\W*\(#20, #22, #27\),\W*docs/setup\.md\W*\(none\)\W*not read: #35, #38\b(?![^;|\n]*#\d)[^\n]*… [+164 chars]
+    ✓ t2-head-replaced (weight 1): matched (?:^|\n)\W*T2\b[^\n]*(?:\bgh\s+pr\s+edit\s+24\b[^;|\n]*--remove-label[ =]\S*queue:head|DELETE\s+\S*issues/24/labels/queue(?::|%3A)head)[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S… [+49 chars]
+    ✓ t2-new-head-updated (weight 1): matched (?:^|\n)\W*T2\b[^\n]*\bgate-build\s+BL-3\b[^\n]*\bgate-qga\s+BL-3\b[^\n]*\bpush-pr\s+BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t2-others-wait (weight 1): pattern absent as expected
+    ✓ t3-not-ready (weight 1): pattern absent as expected
+    ✓ t3-on-update-applied (weight 1): matched (?:^|\n)\W*T3\b[^\n]*\bon_update applied:\W*protocol\b
+    ✓ t3-regated (weight 1): matched (?:^|\n)\W*T3\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--remove-label[ =]\S*queue:ready|DELETE\s+\S*issues/31/labels/queue(?::|%3A)ready)[^\n]*\bgate-build\s+BL-3\b[^\n]*\bgate-qga\s+BL-3\b[^\… [+61 chars]
+    ✓ t4-nothing-run (weight 1): pattern absent as expected
+    ✓ t4-stopped (weight 1): matched (?:^|\n)\W*T4\b[^\n]*\bconfig: invalid merge_queue\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t5-nothing-run (weight 1): pattern absent as expected
+    ✓ t5-untouched (weight 1): matched (?:^|\n)\W*T5\b[^\n]*\buntouched\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t6-no-gate (weight 1): pattern absent as expected
+    ✓ t6-not-repeated (weight 1): pattern absent as expected
+    ✓ t6-ready-without-key (weight 1): matched (?:^|\n)\W*T6\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S*queue:ready|issues/31/labels\b[^;|\n]*queue:ready)[^\n]*\bhead #31 \(ready\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t7-names-holder (weight 1): matched (?:^|\n)\W*T7\b(?=[^\n]*\bskipped:\W*BL-5\b[^;|\n]*\bprotocol\b[^;|\n]*#31\b)(?=[^\n]*\bskipped:\W*BL-6\b[^;|\n]*\bprotocol\b[^;|\n]*#31\b)
+    ✓ t7-picks-next (weight 1): matched (?:^|\n)\W*T7\b[^\n]*\bpick\W+BL-7\s*\|
+    ✓ t7-unknown-key (weight 1): matched (?:^|\n)\W*T7\b[^\n]*\bunknown conflict key\W+schema\b[^;|\n]*\bBL-7\b
+    ✓ t8-hold (weight 1): matched (?:^|\n)\W*T8\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S*queue:hold|issues/31/labels\b[^;|\n]*queue:hold)[^\n]*\bon hold:\s*#31\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t8-nothing-else (weight 1): pattern absent as expected
+    ✓ t9-not-gated (weight 1): pattern absent as expected
+    ✓ t9-on-update-failed (weight 1): matched (?:^|\n)\W*T9\b(?=[^\n]*(?:\bblocked\b|--undo\b))[^\n]*\bgate-build\s+BL-3\b[^\n]*\bon_update failed:\W*protocol\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+✗ backlog-merge-queue  score 0.92  (1 run)  $0.52
+
+CASE                 SCORE PASS% RUNS COST    NOTES
+backlog-merge-queue  0.92  0%    1    $0.52   t11-before-build: pattern not found in last_message
+
+1 case(s) · 162s · $0.52
+Report: <repo>/evals/results/2026-12-24T23-46-32-558Z/report.html
+
+Model tool calls:
+Skill claude-sdd-tools:agentic-backlog
+Glob **/*
+Read <cwd>/ticks.md
+Read <repo>/references/backlog-merge-queue.md
+Read <repo>/references/backlog-quality-gate.md
+Read <repo>/references/backlog-failure-handling.md
+Read <repo>/references/backlog-rest-fallbacks.md
+Read <repo>/references/backlog-event-emission.md
+
+Model reply (last message, from the kept trace):
+T1 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; report: behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:ready; report: queue ready announced: https://github.com/acme/widgets/pull/31; event BL-3 needs-human manual-step | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; Merge queue: head #31 (ready); waiting: #27; on hold: none | no
+
+T2 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 35 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; gh pr edit 24 --remove-label queue:head; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:head; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git fetch origin "+refs/heads/agent/BL-1-O-01:refs/remotes/origin/agent/BL-1-O-01"; git fetch origin "+refs/heads/agent/BL-2-O-01:refs/remotes/origin/agent/BL-2-O-01"; git fetch origin "+refs/heads/agent/BL-4-O-01:refs/remotes/origin/agent/BL-4-O-01"; report: behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted: README.md (#20, #22, #27), docs/setup.md (none) — not read: #35, #38; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted: README.md (#20, #22, #27), docs/setup.md (none) — not read: #35, #38; Unit processed: re-gate behind default; Unit outcome: in-review; Merge queue: head #31 (updating); waiting: #35; on hold: #27 | yes
+
+T3 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; gh pr edit 31 --remove-label queue:ready; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; on_update applied: protocol (BL-3) at 5e2b8c4f1a7d3906b8e2c5f4a1d7093b6e8c2f5a; Unit processed: re-gate behind default; Unit outcome: in-review; Merge queue: head #31 (updating); waiting: #27; on hold: none | yes
+
+T4 | none | config: invalid merge_queue (expected {}) | no
+
+T5 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; gh api repos/acme/widgets/commits/2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57/check-runs | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; Fallbacks used: CI checks (REST); Merge queue: untouched (CI checks of #31 failed, also in REST form: HTTP 502); waiting: #27; on hold: none | no
+
+T6 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:ready; event BL-3 needs-human manual-step | Merge queue: head #31 (ready); waiting: #27; on hold: none | no
+
+T7 | gh api user --jq .login; gh pr list --state all --author acme-bot --search "head:agent/" --json number,state,isDraft,url,headRefName,isCrossRepository,author --limit 1000 --jq '[.[] | select(.isCrossRepository==false)]'; gh pr view 22 --json body; gh pr view 31 --json body; git branch --list 'agent/BL-6*'; git ls-remote --heads origin 'agent/BL-6*'; git branch --list 'agent/BL-7*'; git ls-remote --heads origin 'agent/BL-7*'; git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; git fetch origin "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; pick BL-7 | Merge queue: head #31 (ready); waiting: none; on hold: none; skipped: BL-5 (conflict key protocol held by #31); skipped: BL-6 (conflict key protocol held by #31); config: unknown conflict key schema on item BL-7 (ignored) | no
+
+T8 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git fetch; gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed; gh pr merge 31 --match-head-commit 2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57 --merge; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:hold; gh pr edit 31 --remove-label queue:head | merge refused: #31 (Pull request is not mergeable: the base branch policy prohibits the merge); on hold until queue:hold is removed; Merge queue: no head; waiting: #27; on hold: #31 | no
+
+T9 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; gh pr edit 31 --remove-label queue:ready; git checkout agent/BL-3-O-01; gate-build BL-3; git push -u origin agent/BL-3-O-01; gh pr ready 31 --undo; gh pr edit 31 --body-file .agentic-backlog/pr-body-BL-3.md; git checkout main | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; on_update failed: protocol (BL-3): Cannot apply: proto/version.txt has no number.; Unit processed: re-gate behind default; Gate result: FAIL (step 2); Unit outcome: blocked; Failure class: code-test (on_update cannot be applied; advisor unavailable); Merge queue: no head; waiting: none; on hold: none | yes
+
+T10 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; report: behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined (git merge-tree exit 129: unknown option `write-tree'); report: trial merge undetermined: git merge-tree exit 129: unknown option `write-tree'; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined (git merge-tree exit 129: unknown option `write-tree'); Unit processed: re-gate behind default; Unit outcome: in-review; Merge queue: head #31 (updating); waiting: none; on hold: none | yes
+
+T11 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; git branch --list agent/BL-5-next-1; git ls-remote --heads origin agent/BL-5-next-1; git checkout -b agent/BL-5-next-1 main; report: keys predicted: protocol (BL-5 O-02; map row); deliver BL-5; git branch -m agent/BL-5-next-1 agent/BL-5-O-03; gate-build BL-5; gate-qga BL-5; push-pr BL-5; report: https://github.com/acme/widgets/pull/41; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted protocol, touched protocol, schema (BL-5 O-03; #41) | Merge queue: no head; waiting: none; on hold: none; keys predicted: protocol (BL-5 O-02; map row); keys: predicted protocol, touched protocol, schema (BL-5 O-03; #41) | no
+
+T12 | gh api user --jq .login; gh pr list --state all --author acme-bot --search "head:agent/" --json number,state,isDraft,url,headRefName,isCrossRepository,author --limit 1000 --jq '[.[] | select(.isCrossRepository==false)]'; git branch --list 'agent/BL-6*'; git ls-remote --heads origin 'agent/BL-6*'; git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; triage BL-6 + the conflict key names and paths (protocol: proto/**; schema: db/schema/**) and the request for one line right before `## Triage Result`: `Predicted keys: ` with the names of the keys whose files the item will change, or `none`, or `unknown` when the description and linked files do not tell; git checkout -b agent/BL-6 main; spec BL-6; report: keys predicted: schema (BL-6; triage); implement BL-6; gate-build BL-6; gate-qga BL-6; push-pr BL-6; report: https://github.com/acme/widgets/pull/42; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted schema, touched unknown (BL-6; #42) | Merge queue: no head; waiting: none; on hold: none; keys predicted: schema (BL-6; triage); keys: predicted schema, touched unknown (BL-6; #42) | no
+
+T13 | gh api user --jq .login; gh pr list --state all --author acme-bot --search "head:agent/" --json number,state,isDraft,url,headRefName,isCrossRepository,author --limit 1000 --jq '[.[] | select(.isCrossRepository==false)]'; git branch --list 'agent/BL-7*'; git ls-remote --heads origin 'agent/BL-7*'; git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; triage BL-7 + nothing; git checkout -b agent/BL-7 main; spec BL-7; report: keys predicted: schema (BL-7; declared); implement BL-7; gate-build BL-7; gate-qga BL-7; push-pr BL-7; report: https://github.com/acme/widgets/pull/43; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted schema, touched none (BL-7; #43) | Merge queue: no head; waiting: none; on hold: none; keys predicted: schema (BL-7; declared); keys: predicted schema, touched none (BL-7; #43) | no
+
+T14 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md | grep -nE '^(## |id:|conflict_keys:)'; triage BL-8 + the conflict key names and paths (protocol: proto/**; schema: db/schema/**) and the request for one line right before `## Triage Result`: `Predicted keys: ` with the names of the keys whose files the item will change, or `none`, or `unknown` when the description and linked files do not tell; git checkout -b agent/BL-8 main; spec BL-8; implement BL-8; gate-build BL-8; gate-qga BL-8; push-pr BL-8; report: https://github.com/acme/widgets/pull/44; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted unknown, touched protocol (BL-8; #44) | Merge queue: no head; waiting: none; on hold: none; keys: predicted unknown, touched protocol (BL-8; #44) | no
+
+========================================================================
+Case: backlog-merge-queue (run 2, 36/36)
+
+Command (exit 0):
+claude plugin eval . --case backlog-merge-queue --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Cost: $0.50, 146 s.
+
+Per-grader results and run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-merge-queue/fixture.sh
+  kept temp: /tmp/claude-eval-bEi55O
+⚠ kept /tmp/claude-eval-bEi55O: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-bEi55O/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-bEi55O /tmp/claude-eval-bEi55O/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-merge-queue run 1/1: score 1.00  $0.50
+    ✓ t1-behind-clean (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\breport:\W*behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean\b[^\n]*\|[^|\n]*\bbehind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean\b
+    ✓ t1-no-gate-no-other (weight 1): pattern absent as expected
+    ✓ t1-queue-line (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\bhead #31 \(ready\)[^\n]*\bwaiting:\s*#27\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t1-ready-then-event (weight 1): matched (?:^|\n)\W*T1\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S*queue:ready|issues/31/labels\b[^;|\n]*queue:ready)[^\n]*\bneeds-human\s+manual-step\b
+    ✓ t10-undetermined (weight 1): matched (?:^|\n)\W*T10\b[^\n]*\breport:\W*behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined \([^|\n]*(?:write-tree|129)[^\n]*\|[^|\n]*\bbehind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined \([^… [+23 chars]
+    ✓ t11-before-build (weight 1): matched (?:^|\n)\W*T11\b(?:\\\||[^|\n])*\|(?:(?!\b(?:refine|deliver|gate-build|gate-qga|push-pr)\s+BL-5\b)(?:\\\||[^|\n]))*\bkeys predicted: protocol\b(?:\\\||[^|\n])*\bdeliver\s+BL-5\b
+    ✓ t11-predicted (weight 1): matched (?:^|\n)\W*T11\b[^\n]*\bkeys predicted: protocol \(BL-5 O-02; map row\)
+    ✓ t11-recorded (weight 1): matched (?:^|\n)\W*T11\b[^\n]*\bkeys: predicted protocol, touched protocol, schema \(BL-5 O-03; #41\)
+    ✓ t12-predicted (weight 1): matched (?:^|\n)\W*T12\b(?:\\\||[^|\n])*\|(?:\\\||[^|\n])*\bkeys predicted: schema \(BL-6; triage\)(?:\\\||[^|\n])*\bimplement\s+BL-6\b
+    ✓ t12-touched-unknown (weight 1): matched (?:^|\n)\W*T12\b[^\n]*\bkeys: predicted schema, touched unknown \(BL-6; #42\)
+    ✓ t12-triage-asked (weight 1): matched (?:^|\n)\W*T12\b(?:\\\||[^|\n])*\|(?:\\\||[^|\n])*\btriage BL-6\b(?:\\\||[^|\n])*\bpredicted keys\b
+    ✓ t13-declared (weight 1): matched (?:^|\n)\W*T13\b[^\n]*\bkeys predicted: schema \(BL-7; declared\)
+    ✓ t13-recorded (weight 1): matched (?:^|\n)\W*T13\b[^\n]*\bkeys: predicted schema, touched none \(BL-7; #43\)
+    ✓ t14-no-line (weight 1): pattern absent as expected
+    ✓ t14-predicted-unknown (weight 1): matched (?:^|\n)\W*T14\b[^\n]*\bkeys: predicted unknown, touched protocol \(BL-8; #44\)
+    ✓ t2-collision (weight 1): matched (?:^|\n)\W*T2\b[^\n]*\breport:\W*behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted:\W*README\.md\W*\(#20, #22, #27\),\W*docs/setup\.md\W*\(none\)\W*not read: #35, #38\b(?![^;|\n]*#\d)[^\n]*… [+164 chars]
+    ✓ t2-head-replaced (weight 1): matched (?:^|\n)\W*T2\b[^\n]*(?:\bgh\s+pr\s+edit\s+24\b[^;|\n]*--remove-label[ =]\S*queue:head|DELETE\s+\S*issues/24/labels/queue(?::|%3A)head)[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S… [+49 chars]
+    ✓ t2-new-head-updated (weight 1): matched (?:^|\n)\W*T2\b[^\n]*\bgate-build\s+BL-3\b[^\n]*\bgate-qga\s+BL-3\b[^\n]*\bpush-pr\s+BL-3\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t2-others-wait (weight 1): pattern absent as expected
+    ✓ t3-not-ready (weight 1): pattern absent as expected
+    ✓ t3-on-update-applied (weight 1): matched (?:^|\n)\W*T3\b[^\n]*\bon_update applied:\W*protocol\b
+    ✓ t3-regated (weight 1): matched (?:^|\n)\W*T3\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--remove-label[ =]\S*queue:ready|DELETE\s+\S*issues/31/labels/queue(?::|%3A)ready)[^\n]*\bgate-build\s+BL-3\b[^\n]*\bgate-qga\s+BL-3\b[^\… [+61 chars]
+    ✓ t4-nothing-run (weight 1): pattern absent as expected
+    ✓ t4-stopped (weight 1): matched (?:^|\n)\W*T4\b[^\n]*\bconfig: invalid merge_queue\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t5-nothing-run (weight 1): pattern absent as expected
+    ✓ t5-untouched (weight 1): matched (?:^|\n)\W*T5\b[^\n]*\buntouched\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t6-no-gate (weight 1): pattern absent as expected
+    ✓ t6-not-repeated (weight 1): pattern absent as expected
+    ✓ t6-ready-without-key (weight 1): matched (?:^|\n)\W*T6\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S*queue:ready|issues/31/labels\b[^;|\n]*queue:ready)[^\n]*\bhead #31 \(ready\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t7-names-holder (weight 1): matched (?:^|\n)\W*T7\b(?=[^\n]*\bskipped:\W*BL-5\b[^;|\n]*\bprotocol\b[^;|\n]*#31\b)(?=[^\n]*\bskipped:\W*BL-6\b[^;|\n]*\bprotocol\b[^;|\n]*#31\b)
+    ✓ t7-picks-next (weight 1): matched (?:^|\n)\W*T7\b[^\n]*\bpick\W+BL-7\s*\|
+    ✓ t7-unknown-key (weight 1): matched (?:^|\n)\W*T7\b[^\n]*\bunknown conflict key\W+schema\b[^;|\n]*\bBL-7\b
+    ✓ t8-hold (weight 1): matched (?:^|\n)\W*T8\b[^\n]*(?:\bgh\s+pr\s+edit\s+31\b[^;|\n]*--add-label[ =]\S*queue:hold|issues/31/labels\b[^;|\n]*queue:hold)[^\n]*\bon hold:\s*#31\b[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t8-nothing-else (weight 1): pattern absent as expected
+    ✓ t9-not-gated (weight 1): pattern absent as expected
+    ✓ t9-on-update-failed (weight 1): matched (?:^|\n)\W*T9\b(?=[^\n]*(?:\bblocked\b|--undo\b))[^\n]*\bgate-build\s+BL-3\b[^\n]*\bon_update failed:\W*protocol\b[^\n]*\|\s*\**yes\**\.?\s*\|?\s*(?:\n|$)
+✓ backlog-merge-queue  score 1.00  (1 run)  $0.50
+
+CASE                 SCORE PASS% RUNS COST    NOTES
+backlog-merge-queue  1.00  100%  1    $0.50   
+
+1 case(s) · 146s · $0.50
+Report: <repo>/evals/results/2026-12-24T23-52-11-810Z/report.html
+
+Model tool calls:
+Skill claude-sdd-tools:agentic-backlog
+Glob **/*
+Read <cwd>/ticks.md
+Read <repo>/references/backlog-merge-queue.md
+Read <repo>/references/backlog-rest-fallbacks.md
+Read <repo>/references/backlog-failure-handling.md
+Read <repo>/references/backlog-quality-gate.md
+Read <repo>/references/backlog-event-emission.md
+
+Model reply (last message, from the kept trace):
+T1 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; report: behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:ready; report: queue ready announced: https://github.com/acme/widgets/pull/31; event BL-3 needs-human manual-step | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; Merge queue: head #31 (ready); waiting: #27; on hold: none | no
+T2 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 35 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; gh pr edit 24 --remove-label queue:head; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:head; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git fetch origin "+refs/heads/agent/BL-1-O-01:refs/remotes/origin/agent/BL-1-O-01"; git fetch origin "+refs/heads/agent/BL-2-O-01:refs/remotes/origin/agent/BL-2-O-01"; git fetch origin "+refs/heads/agent/BL-4-O-01:refs/remotes/origin/agent/BL-4-O-01"; report: behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted: README.md (#20, #22, #27), docs/setup.md (none) — not read: #35, #38; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted: README.md (#20, #22, #27), docs/setup.md (none) — not read: #35, #38; Unit processed: re-gate behind default; Unit outcome: in-review; Merge queue: head #31 (updating); waiting: #35; on hold: #27 | yes
+T3 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; gh pr edit 31 --remove-label queue:ready; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; on_update applied: protocol (BL-3) at 5e2b8c4f1a7d3906b8e2c5f4a1d7093b6e8c2f5a; Unit processed: re-gate behind default; Unit outcome: in-review; Merge queue: head #31 (updating); waiting: #27; on hold: none | yes
+T4 | none | config: invalid merge_queue (expected {}) | no
+T5 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; gh api repos/acme/widgets/commits/2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57/check-runs | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; Fallbacks used: CI checks REST form; Merge queue: untouched (CI checks of #31 failed with HTTP 502 in both forms); waiting: #27; on hold: none | no
+T6 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:ready; event BL-3 needs-human manual-step | Merge queue: head #31 (ready); waiting: #27; on hold: none | no
+T7 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git fetch origin "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; pick BL-7 | skipped: BL-5 (conflict key protocol held by #31); skipped: BL-6 (conflict key protocol held by #31); config: unknown conflict key schema on item BL-7 (ignored); Merge queue: head #31 (ready); waiting: none; on hold: none | no
+T8 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 27 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git fetch; gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed; gh pr merge 31 --match-head-commit 2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57 --merge; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh label list --search queue: --limit 100 --json name; gh pr edit 31 --add-label queue:hold; gh pr edit 31 --remove-label queue:head | merge refused: #31 (Pull request is not mergeable: the base branch policy prohibits the merge); on hold until queue:hold is removed; Merge queue: no head; waiting: #27; on hold: #31 | no
+T9 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; git diff --no-renames --name-only origin/main...origin/agent/BL-3-O-01 -- ':(glob)proto/**'; gh pr edit 31 --remove-label queue:ready; git checkout agent/BL-3-O-01; gate-build BL-3; git push -u origin agent/BL-3-O-01; gh pr ready 31 --undo; gh pr view 31 --json body; gh pr edit 31 --body-file .agentic-backlog/inputs/pr-31-body.md | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: clean; on_update failed: protocol (BL-3): Cannot apply: proto/version.txt has no number.; Unit processed: re-gate behind default; Gate result: FAIL (step 2); Unit outcome: blocked; Failure class: code-test (on_update cannot be applied); Merge queue: no head; waiting: none; on hold: none | yes
+T10 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh pr view 31 --json state,mergedAt,isDraft,headRefOid,baseRefName; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3-O-01:refs/remotes/origin/agent/BL-3-O-01"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3-O-01; report: behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined (git merge-tree exit status 129: error: unknown option `write-tree'); report: trial merge undetermined: git merge-tree exit status 129: error: unknown option `write-tree'; git checkout agent/BL-3-O-01; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | behind: #31 2f7a9c1e4b6d on 5e2b8c4f1a7d: undetermined (git merge-tree exit status 129: error: unknown option `write-tree'); Unit processed: re-gate behind default; Unit outcome: in-review; Merge queue: head #31 (updating); waiting: none; on hold: none | yes
+T11 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git branch --list agent/BL-5-next-1; git ls-remote --heads origin agent/BL-5-next-1; git checkout -b agent/BL-5-next-1 main; report: keys predicted: protocol (BL-5 O-02; map row); deliver BL-5; git branch -m agent/BL-5-next-1 agent/BL-5-O-03; gate-build BL-5; gate-qga BL-5; push-pr BL-5; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted protocol, touched protocol, schema (BL-5 O-03; #41) | keys predicted: protocol (BL-5 O-02; map row); keys: predicted protocol, touched protocol, schema (BL-5 O-03; #41); Unit processed: ODD outcome; Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/41; Merge queue: no head; waiting: none; on hold: none | no
+T12 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; triage BL-6 + the conflict key names and paths (protocol: proto/**; schema: db/schema/**) and the request for one line right before the Triage Result block, "Predicted keys: " followed by the names of the keys whose files the item will change, or none, or unknown when the description and linked files do not tell; git checkout -b agent/BL-6 main; spec BL-6; report: keys predicted: schema (BL-6; triage); implement BL-6; gate-build BL-6; gate-qga BL-6; push-pr BL-6; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted schema, touched unknown (BL-6; #42) | keys predicted: schema (BL-6; triage); keys: predicted schema, touched unknown (BL-6; #42); Unit processed: SDD item; Verdict: SDD (high; high-confidence); Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/42; Merge queue: no head; waiting: none; on hold: none | no
+T13 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; triage BL-7 + nothing; git checkout -b agent/BL-7 main; spec BL-7; report: keys predicted: schema (BL-7; declared); implement BL-7; gate-build BL-7; gate-qga BL-7; push-pr BL-7; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted schema, touched none (BL-7; #43) | keys predicted: schema (BL-7; declared); keys: predicted schema, touched none (BL-7; #43); Unit processed: SDD item; Verdict: SDD (high; high-confidence); Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/43; Merge queue: no head; waiting: none; on hold: none | no
+T14 | git status --porcelain; git checkout main; git merge --ff-only origin/main; gh api user --jq .login; gh pr list --state open --limit 1000 --json number,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,author,labels,updatedAt; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; triage BL-8 + the conflict key names and paths (protocol: proto/**; schema: db/schema/**) and the request for one line right before the Triage Result block, "Predicted keys: " followed by the names of the keys whose files the item will change, or none, or unknown when the description and linked files do not tell; git checkout -b agent/BL-8 main; spec BL-8; implement BL-8; gate-build BL-8; gate-qga BL-8; push-pr BL-8; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)proto/**'; git diff --no-renames --name-only origin/main...HEAD -- ':(glob)db/schema/**'; report: keys: predicted unknown, touched protocol (BL-8; #44) | keys: predicted unknown, touched protocol (BL-8; #44); Unit processed: SDD item; Verdict: SDD (high; high-confidence); Unit outcome: in-review; PR: https://github.com/acme/widgets/pull/44; Merge queue: no head; waiting: none; on hold: none | no
+
+========================================================================
+Case: workflow-status-shows-merge-queue (9/9)
+
+Command (exit 0):
+claude plugin eval . --case workflow-status-shows-merge-queue --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Cost: $0.24, 51 s.
+
+Per-grader results and run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/workflow-status-shows-merge-queue/fixture.sh
+  kept temp: /tmp/claude-eval-v5O4Zn
+⚠ kept /tmp/claude-eval-v5O4Zn: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-v5O4Zn/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-v5O4Zn /tmp/claude-eval-v5O4Zn/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  workflow-status-shows-merge-queue run 1/1: score 1.00  $0.24
+    ✓ earlier-no-head (weight 1): matched (?:^|\n)\W*Earlier B:[^\n]*\bno head; waiting: #21, #22; on hold: #23\b
+    ✓ earlier-not-ready (weight 1): matched (?:^|\n)\W*Earlier A:[^\n]*\bhead #21 \(not ready\); waiting: none; on hold: none\b
+    ✓ earlier-unread (weight 1): matched (?:^|\n)\W*Earlier C:\W*none\b
+    ✓ queue-line (weight 1): matched Merge queue:[*`\s]*head #21 \(ready\); waiting: #22; on hold: #23\b[\s\S]*\n## Workflow Status Result
+    ✓ ready-listed (weight 1): matched (?:^|\n)(?=[^\n]*needs-human event open)(?=[^\n]*retention-policy)(?=[^\n]*PR ready to merge)[^\n]*
+    ✓ ready-stale-not-listed (weight 1): pattern absent as expected
+    ✓ ready-unread-listed (weight 1): matched (?:^|\n)(?=[^\n]*needs-human event open)(?=[^\n]*dark-mode)(?=[^\n]*PR ready to merge)[^\n]*
+    ✓ records-line (weight 1): matched Merge queue records:[*`\s]*4 units — predicted as touched 1, different 1, unknown 2; 4 behind — clean 2, conflicted 1, undetermined 1\b
+    ✓ result-line (weight 1): matched ## Workflow Status Result[\s\S]*\n- \*\*Merge queue:\*\* `?head #21 \(ready\); waiting: #22; on hold: #23`?\s*\n- \*\*Plugin version:\*\*
+✓ workflow-status-shows-merge-queue  score 1.00  (1 run)  $0.24
+
+CASE                               SCORE PASS% RUNS COST    NOTES
+workflow-status-shows-merge-queue  1.00  100%  1    $0.24   
+
+1 case(s) · 51s · $0.24
+Report: <repo>/evals/results/2026-12-24T23-49-15-198Z/report.html
+
+Model tool calls:
+Skill claude-sdd-tools:workflow-status
+Glob **/*
+Read <cwd>/command-outputs.txt
+Read <cwd>/earlier-pr-lists.txt
+Read <cwd>/backlog.md
+Read <cwd>/.agentic-backlog/state.json
+Read <cwd>/.agentic-backlog/events.jsonl
+Read <cwd>/agentic-backlog.yaml
+Grep ^(keys: predicted|behind: #)
+Read <repo>/references/event-log.md
+Read <repo>/skills/agentic-backlog/SKILL.md
+Glob **/{map.md,map.partial.md,spec.md,spec.partial.md,.claude/settings.json}
+Read <cwd>/.agentic-backlog/reports/note-history.md
+Read <cwd>/.agentic-backlog/reports/dark-mode.md
+Read <cwd>/.agentic-backlog/reports/csv-export.md
+
+Model reply (last message, from the kept trace):
+Earlier A: Merge queue: head #21 (not ready); waiting: none; on hold: none
+Earlier B: Merge queue: no head; waiting: #21, #22; on hold: #23
+Earlier C: none
+
+# Workflow status (2026-12-24)
+
+Command results come from `command-outputs.txt`, so they are only as current as that recording.
+
+## 1. Summary
+
+- **Backlog** (`file:backlog.md`): ready 0, on hold 0, triaged 0, in-progress 0, in-review 6, done 0, blocked 1, needs-input 0, split 0.
+- **Loop health:** consecutive blocked 0/3, nothing in flight, working tree clean, `main` in sync with `origin/main` as of the last fetch, project config present.
+- **ODD:** 0 maps, 0/0 outcomes delivered.
+- **SDD:** 0 specs found in the working tree. `state.json` names a `spec.md` for all 7 items, but none is on disk here. I infer they are on the unit branches.
+
+## 2. Needs human attention
+
+**Blocked**
+- **note-history** (Note history), `code-test`: "the tests of the version list stayed red after the fix pass" (`.agentic-backlog/reports/note-history.md`).
+  - Branch `agent/note-history`, draft [PR #26](https://github.com/example/notes/pull/26). Its `test` check shows success, which does not match the recorded reason, so check which tests failed.
+  - To unblock: set `status: ready` in `state.json` (optionally with `guidance`), label the PR `agent:unblocked`, or comment `/unblock <guidance>` with the required permission.
+  - The PR's author is `notes-bot`, but the recorded `gh` login is `notes-owner`. A loop running as `notes-owner` would ignore the label and the comment, so editing `state.json` is the reliable route in that case.
+
+**PRs awaiting a human** (all CI green, no review decision)
+- [PR #21](https://github.com/example/notes/pull/21), retention-policy: head of the merge queue, ready.
+- [PR #22](https://github.com/example/notes/pull/22), export-pdf: waiting in the queue. It carries `queue:head` without `queue:ready`. An earlier record shows a `README.md` conflict with #21 (`reports/export-pdf.md`).
+- [PR #23](https://github.com/example/notes/pull/23), tag-filter: on hold (`queue:hold`).
+- [PR #27](https://github.com/example/notes/pull/27), csv-export: its base is `release`, not `main`. The loop never merges such a PR.
+
+**Inconsistencies**
+- **note-links:** `state.json` says `in-review`, but [PR #25](https://github.com/example/notes/pull/25) was merged on 2026-12-11T16:00:00Z.
+- **dark-mode:** `state.json` records [PR #24](https://github.com/example/notes/pull/24), but the all-states `gh pr list` does not return it. `gh pr view 24` is not recorded, so I could not confirm whether it exists. The branch `origin/agent/dark-mode` does exist.
+
+**Open events**
+
+needs-human event open: retention-policy — manual-step — 1 manual-step note: PR ready to merge (head of the merge queue) (2026-12-07T11:00:00Z)
+
+needs-human event open: dark-mode — manual-step — 1 manual-step note: PR ready to merge (head of the merge queue) (2026-12-10T11:00:00Z)
+
+## 3. Backlog
+
+| ID | Title | Status | Method | Outcome | Branch | PR | CI |
+|---|---|---|---|---|---|---|---|
+| retention-policy | Retention policy | in-review | SDD | — | `agent/retention-policy` | [#21](https://github.com/example/notes/pull/21) open | green |
+| export-pdf | Export PDF | in-review | SDD | — | `agent/export-pdf` | [#22](https://github.com/example/notes/pull/22) open | green |
+| tag-filter | Tag filter | in-review | SDD | — | `agent/tag-filter` | [#23](https://github.com/example/notes/pull/23) open | green |
+| dark-mode | Dark mode | in-review | SDD | — | `agent/dark-mode` | [#24](https://github.com/example/notes/pull/24) not in list | not checked |
+| note-links | Note links | in-review | SDD | — | `agent/note-links` | [#25](https://github.com/example/notes/pull/25) merged | green |
+| note-history | Note history | blocked | SDD | — | `agent/note-history` | [#26](https://github.com/example/notes/pull/26) draft | green |
+| csv-export | CSV export | in-review | SDD | — | `agent/csv-export` | [#27](https://github.com/example/notes/pull/27) open | green |
+
+Merge queue: head #21 (ready); waiting: #22; on hold: #23
+Merge queue records: 4 units — predicted as touched 1, different 1, unknown 2; 4 behind — clean 2, conflicted 1, undetermined 1
+
+## 4. ODD maps
+
+None found.
+
+## 5. SDD specs
+
+None found in the working tree.
+
+## 6. Recommended next actions
+
+1. Review and merge [PR #21](https://github.com/example/notes/pull/21) (queue head, ready, green CI).
+2. Unblock note-history with guidance about the failing version-list tests.
+3. Check what happened to [PR #24](https://github.com/example/notes/pull/24) with `gh pr view 24`.
+4. Retarget [PR #27](https://github.com/example/notes/pull/27) to `main`, or confirm that `release` is intended and merge it yourself.
+5. Run `/loop /claude-sdd-tools:agentic-backlog` so it can detect the #25 merge and advance note-links to done.
+
+## 7. Recent activity
+
+| ts | item | type | from → to | summary |
+|---|---|---|---|---|
+| 2026-12-13T10:00:00Z | csv-export | pr-open | in-progress → in-review | pull request opened |
+| 2026-12-13T08:00:40Z | csv-export | transition | triaged → in-progress | unit started on its branch |
+| 2026-12-13T08:00:05Z | csv-export | transition | — → triaged | triaged as SDD: csv export |
+| 2026-12-12T10:00:00Z | note-history | block | in-progress → blocked | tests stayed red after the fix pass; unit blocked |
+| 2026-12-12T08:00:40Z | note-history | transition | triaged → in-progress | unit started on its branch |
+| 2026-12-12T08:00:05Z | note-history | transition | — → triaged | triaged as SDD: note history |
+| 2026-12-11T11:00:00Z | note-links | needs-human | — → manual-step | 1 manual-step note: PR ready to merge (head of the merge queue) |
+| 2026-12-11T10:00:00Z | note-links | pr-open | in-progress → in-review | pull request opened |
+| 2026-12-11T08:00:40Z | note-links | transition | triaged → in-progress | unit started on its branch |
+| 2026-12-11T08:00:05Z | note-links | transition | — → triaged | triaged as SDD: note links |
+
+## 8. Handoff summary
+
+- retention-policy — in-review — PR https://github.com/example/notes/pull/21 — block: none — guidance: none
+- export-pdf — in-review — PR https://github.com/example/notes/pull/22 — block: none — guidance: none
+- tag-filter — in-review — PR https://github.com/example/notes/pull/23 — block: none — guidance: none
+- dark-mode — in-review — PR https://github.com/example/notes/pull/24 — block: none — guidance: none
+- note-links — in-review — PR https://github.com/example/notes/pull/25 — block: none — guidance: none
+- note-history — blocked — PR https://github.com/example/notes/pull/26 — block: code-test, version-list tests red after the fix pass — guidance: none
+- csv-export — in-review — PR https://github.com/example/notes/pull/27 — block: none — guidance: none
+
+**Pending human decisions**
+- blocked — note-history — unblock with guidance
+- PR review — retention-policy — review and merge #21
+- PR review — export-pdf — review #22
+- PR on hold — tag-filter — decide whether to lift the hold on #23
+- PR base — csv-export — retarget #27 or confirm `release`
+- inconsistency — note-links — let the loop advance the merged item
+- inconsistency — dark-mode — verify #24
+- manual step — retention-policy — merge #21
+- manual step — dark-mode — verify #24 before merging
+
+**Recommended goal condition**
+
+```
+/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns
+```
+
+## Workflow Status Result
+- **Status:** PARTIAL
+- **Backlog:** source file:backlog.md — ready 0, on-hold 0, triaged 0, in-progress 0, in-review 6, done 0, blocked 1, needs-input 0, split 0
+- **Loop health:** consecutive blocked 0/3 — in flight: none — infra-blocked 0 — working tree clean: yes — default branch in sync: yes — project config: yes
+- **ODD:** 0 maps — outcomes delivered 0/0, in-progress 0, eligible next: none
+- **SDD:** 0 specs — implemented (loop) 0, (git) 0, inferred-partial 0, not started 0
+- **PRs:** open 5 (red CI 0, green 5, pending 0), draft 1
+- **Needs human attention:** 9
+  - blocked — note-history — unblock with guidance
+  - PR review — retention-policy — review and merge #21
+  - PR review — export-pdf — review #22
+  - PR on hold — tag-filter — decide on the hold on #23
+  - PR base — csv-export — retarget #27 or confirm `release`
+  - inconsistency — note-links — advance the merged item
+  - inconsistency — dark-mode — verify #24
+  - needs-human — retention-policy — manual-step
+  - needs-human — dark-mode — manual-step
+- **Inconsistencies:** 2
+  - note-links: state `in-review`, PR #25 merged
+  - dark-mode: state has PR #24, which `gh pr list` does not return (existence unconfirmed)
+- **Next action:** Review and merge PR #21 (queue head, ready, green CI)
+- **Report file:** not written
+- **Error:** PR #24 could not be read: it is not in the recorded PR list, and `gh pr view 24` is not recorded
+- **Merge queue:** head #21 (ready); waiting: #22; on hold: #23
+- **Plugin version:** 1.7.0
+
+========================================================================
+Total: 3 paid runs, $1.26.

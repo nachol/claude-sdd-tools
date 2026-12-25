@@ -52,7 +52,7 @@ This replaces the walk over the `in-review` items. Take the PRs oldest first, th
    A PR closed without merge is not a member either.
 3. **Clean the labels**, before a head is chosen. Remove `queue:head` and `queue:ready` from every open loop PR that is not a member. When several members have `queue:head`, keep it on the oldest one only. Remove a label only from a PR that has it.
 4. **Head.** The member that has `queue:head` stays the head, even when an older member exists. When no member has it, the oldest member becomes the head: add `queue:head` to it. Then remove `queue:ready` from any other member that has it. With no member there is no head.
-5. **Service the head only**, in this same tick, as below. For every other member, run nothing: no trial merge, no CI read, no gate, no fix pass, no push, no merge. Only [Items that wait for a key](#items-that-wait-for-a-key) may read its diff, after this step.
+5. **Service the head only**, in this same tick, as below. For every other member, run nothing: no trial merge, no CI read, no gate, no fix pass, no push, no merge. Only the [record of a conflicted head](#records), and [Items that wait for a key](#items-that-wait-for-a-key) after this step, may read its diff.
 
 **The queue stays untouched** when "Open PRs", the read of the loop's login, or any read of the head (its "PR state", its CI, `git fetch`, the keys it holds) fails past its REST form, when `origin/<default>` or the head's branch does not resolve after the fetch, or when a `queue:head` label cannot be added or removed. Then change no label from that point on, service no PR and never pick another head in its place. This is not a unit and not an `infra` failure: it takes precedence over the rule of `references/backlog-rest-fallbacks.md` that a failed fallback is `infra`, `infra_attempts` does not change, and the item stays `in-review`. Give the reason in the `Merge queue` line and continue with Step 1b.
 
@@ -69,7 +69,7 @@ Every time the head is serviced, also after a `/goal` wait, first run `git fetch
 | No CI, no `queue:ready` yet, and the PR's `updatedAt` is less than 600 seconds old: the checks of a push may not exist yet | Nothing. Not a unit | `waiting-ci` |
 | CI green without `--auto-merge`, or no CI | **Ready.** The branch is left as it is, also when it is behind: no merge-in, no gate. Add `queue:ready` if it is not there. Not a unit | `ready` |
 
-An undetermined trial merge also gets its `trial merge undetermined: <reason>` line in the item's report. A head that becomes `blocked` in this step is replaced by the next tick.
+Before a row is applied, a head that is behind gets its `behind:` line ([Records](#records)). An undetermined trial merge also gets its `trial merge undetermined: <reason>` line in the item's report. A head that becomes `blocked` in this step is replaced by the next tick.
 
 **Ready event.** Only when this tick added `queue:ready`, the write succeeded and the item's report has no line `queue ready announced: <PR url>`, add that line to the report and append one event with the helper of the [Event log](../skills/agentic-backlog/SKILL.md#event-log): `--item <id> --type needs-human --from - --to manual-step --ref <PR url> --clip`, summary `1 manual-step note: PR ready to merge (head of the merge queue)`. This is in addition to the `manual-step` cases of the emission points. A head that already had the label, or was announced before, gets no new event.
 
@@ -116,9 +116,34 @@ A unit that would open a new PR does not start while a member holds a key that i
 - A skipped item keeps its state. Put one line for it in the tick report: `skipped: <item id> (conflict key <name> held by #<n>)`, or `skipped: <item id> (conflict key <name>: the keys of #<n> could not be read)`, or `skipped: <item id> (conflict key <name>: the open PRs could not be read)`.
 - When every item is skipped, the tick ends in Step 4 as `WAITING_EXTERNAL`, and these lines say which PR it waits for.
 
+## Records
+
+These lines measure whether independence can be predicted. Put each one in the tick report and in the item's report, exactly in the form shown. In the item's report each one is a line of its own that starts at the first column: `workflow-status` searches for them there.
+
+The two key lines are written only when `conflict_keys` has at least one key.
+
+**Predicted keys**, before stage `deliver`, or before stage `implement` of an SDD item: `keys predicted: <keys> (<unit>; <source>)`. `<keys>` is a list of names separated by `, `, or `none`, or `unknown`. `<unit>` is the item id, followed by the outcome id when the map already has it; in a `keys:` line, by the id of the delivered outcome. Take the first source that applies:
+
+1. `declared`: the item declares at least one key of `conflict_keys` (see [Keys a branch holds](#keys-a-branch-holds)). The keys are the declared ones.
+2. `triage`: a new item (Step 3). Add to the prompt of `triage-agent` the names and `paths` of `conflict_keys`, and ask for one more line, right before its `## Triage Result` block: `Predicted keys: ` and the names of the keys whose files the item will change, or `none`, or `unknown` when the description and the linked files do not tell. Only an answer that is `none`, `unknown` or names of `conflict_keys` counts; without one, write no `keys predicted:` line.
+3. `map row`: a later ODD outcome (Step 2). Judge the same from the row of the next eligible outcome in the map.
+
+**Touched keys**, at the `pr-open` event of a delivered unit: `keys: predicted <keys>, touched <keys> (<unit>; #<n>)`. The predicted keys are those of the latest `keys predicted:` line after the report's latest `Unit merged:` line, whatever its `<unit>`, or `unknown` when there is none. The touched keys are only those **matched by the diff**, with `HEAD` of the unit's branch as `<tip>`, or `unknown` when the diff cannot be read.
+
+**Head behind**, each time [Servicing the head](#servicing-the-head) finds it behind: one of these lines, unless the item's report already has a `behind:` line with the same `<head>` and `<default>`, the first 12 characters of the commits of `origin/<branch>` and `origin/<default>`.
+
+- `behind: #<n> <head> on <default>: clean`
+- `behind: #<n> <head> on <default>: conflicted: <path> (<PRs>), <path> (<PRs>)`, followed by ` — not read: #<m>, …` when an open PR could not be read
+- `behind: #<n> <head> on <default>: undetermined (<reason>)`
+
+`<PRs>` are the PRs that touched the conflicted path, merged or open, lowest number first and separated by `, `, or `none`:
+
+- **Merged.** Run `git log --first-parent -m --no-renames --name-only --format='%h %s' origin/<branch>..origin/<default>` once and take the commits that list the path (a path filter in the command would drop merge commits) and have a PR number in the subject: `Merge pull request #<m>`, or `(#<m>)` at its end.
+- **Open.** For every other open loop PR of "Open PRs", members or not, whose head branch matches `^agent/[A-Za-z0-9._/-]+$`, run the fetch of [Items that wait for a key](#items-that-wait-for-a-key) and `git diff --no-renames --name-only origin/<default>...origin/<its branch>`. When one of the two fails, or the head branch does not match, the PR goes under `not read`: never put any other branch name in a command.
+
 ## The rest of the tick
 
-- **Steps 1b, 2, 3 and triage** are unchanged, except for [Items that wait for a key](#items-that-wait-for-a-key). A tick whose head is `waiting-ci`, `ready` or untouched has not used its unit, so they run.
+- **Steps 1b, 2, 3 and triage** are unchanged, except for [Items that wait for a key](#items-that-wait-for-a-key) and the key lines of [Records](#records). A tick whose head is `waiting-ci`, `ready` or untouched has not used its unit, so they run.
 - **Step 4** is unchanged: while any item is `in-review`, the tick ends `WAITING_EXTERNAL`, not `IDLE`.
 - **Waiting.** Under `/goal`, the bounded wait of [Pacing](../skills/agentic-backlog/SKILL.md#pacing) watches the head only: its CI while it is `waiting-ci`, its merge while it is `ready`. With no head, it polls the state of the oldest `in-review` PR that is still open. With an untouched queue, or a head that is `waiting-ci` with no CI, it sleeps `ci.watch_timeout_s` once, polling nothing: a poll over a failing read returns at once and the loop would spin. The 270-second pace likewise counts only a CI run of the head.
 - **Result.** Add this line to the [Result](../skills/agentic-backlog/SKILL.md#result) block, right before `Plugin version`, which stays the last one:
