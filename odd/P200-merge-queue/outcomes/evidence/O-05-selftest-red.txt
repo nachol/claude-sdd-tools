@@ -1,0 +1,493 @@
+RED self-test and lint for O-05, before any implementation (baseline e25dad3 plus the uncommitted test files).
+All 49 new cases (loop-open-*, label-add-*) fail; the other 422 pass.
+
+========================================================================
+Command: python3 -I -B scripts/agentic_forge_selftest.py .
+
+detect-gitlab-https: ok
+detect-gitlab-https-credentials: ok
+detect-gitlab-scp: ok
+detect-gitlab-ssh-port: ok
+detect-gitlab-nested: ok
+detect-gitlab-dot-git: ok
+detect-gitlab-trailing-slash: ok
+detect-github-https: ok
+detect-github-scp: ok
+detect-local-no-origin: ok
+detect-local-path: ok
+detect-local-relative: ok
+detect-local-file: ok
+detect-rest-other-host: ok
+detect-rest-gitlab: ok
+detect-other-gh-ok: ok
+detect-other-underscore-alias: ok
+detect-foreign-gh-unknown: ok
+detect-foreign-lookalike: ok
+detect-other-gh-transient: ok
+detect-other-gh-hangs: ok
+detect-other-gh-missing: ok
+detect-other-loopback: ok
+detect-other-loopback-ipv6: ok
+detect-other-odd-alias: ok
+login-ok: ok
+login-unavailable: ok
+login-401: ok
+login-403: ok
+login-404: ok
+login-500: ok
+login-503: ok
+login-no-status: ok
+login-hang: ok
+create-new: ok
+create-draft: ok
+create-existing: ok
+create-post-500-found: ok
+create-post-500-missing: ok
+create-post-409-found: ok
+create-post-409-missing: ok
+create-post-hang-found: ok
+body-roundtrip: ok
+body-null-description: ok
+body-quick-action: ok
+body-quick-action-create: ok
+body-invalid-empty: ok
+body-invalid-blank: ok
+body-invalid-non-utf8: ok
+body-invalid-oversized: ok
+body-invalid-oversized-escaped: ok
+body-invalid-missing: ok
+branch-two-pages: ok
+branch-loop-only: ok
+branch-invalid-not-json: ok
+branch-invalid-not-a-list: ok
+branch-invalid-missing-iid: ok
+branch-invalid-missing-state: ok
+branch-invalid-missing-draft: ok
+branch-invalid-missing-web-url: ok
+branch-invalid-missing-source-branch: ok
+branch-invalid-missing-sha: ok
+branch-invalid-missing-source-project-id: ok
+branch-invalid-missing-target-project-id: ok
+branch-invalid-missing-author: ok
+branch-invalid-missing-merged-at: ok
+branch-invalid-unknown-state: ok
+branch-invalid-field-type: ok
+branch-invalid-page-2-500: ok
+branch-deleted-fork: ok
+body-quick-action-carriage-return: ok
+branch-invalid-too-many-pages: ok
+state-open: ok
+state-draft: ok
+state-locked: ok
+state-merged: ok
+state-closed: ok
+state-401: ok
+state-404: ok
+state-500: ok
+state-hang: ok
+state-invalid-missing-iid: ok
+state-invalid-missing-state: ok
+state-invalid-missing-draft: ok
+state-invalid-missing-web-url: ok
+state-invalid-missing-source-branch: ok
+state-invalid-missing-sha: ok
+state-invalid-missing-source-project-id: ok
+state-invalid-missing-target-project-id: ok
+state-invalid-missing-author: ok
+state-invalid-missing-merged-at: ok
+state-invalid-unknown-state: ok
+state-invalid-number-missing: ok
+state-invalid-number-zero: ok
+state-invalid-number-text: ok
+loop-two-pages: ok
+loop-empty: ok
+loop-only: ok
+loop-invalid-page-2-500: ok
+loop-invalid-not-json: ok
+loop-invalid-not-a-list: ok
+loop-invalid-missing-iid: ok
+loop-invalid-missing-state: ok
+loop-invalid-missing-draft: ok
+loop-invalid-missing-web-url: ok
+loop-invalid-missing-source-branch: ok
+loop-invalid-missing-sha: ok
+loop-invalid-missing-source-project-id: ok
+loop-invalid-missing-target-project-id: ok
+loop-invalid-missing-author: ok
+loop-invalid-missing-merged-at: ok
+loop-invalid-unknown-state: ok
+loop-invalid-field-type: ok
+loop-invalid-too-many-pages: ok
+ci-green: ok
+ci-green-no-created-at: ok
+ci-pending-created: ok
+ci-pending-waiting-for-resource: ok
+ci-pending-preparing: ok
+ci-pending-waiting-for-callback: ok
+ci-pending-pending: ok
+ci-pending-running: ok
+ci-pending-canceling: ok
+ci-pending-scheduled: ok
+ci-none-skipped: ok
+ci-none-manual: ok
+ci-none-no-pipeline: ok
+ci-red-failed: ok
+ci-red-canceled: ok
+ci-stale-green: ok
+ci-stale-red: ok
+ci-head-moved: ok
+ci-jobs-two-pages: ok
+ci-kind-infra: ok
+ci-kind-script-failure: ok
+ci-kind-job-timeout: ok
+ci-kind-server-timeout: ok
+ci-kind-runner-configuration: ok
+ci-kind-unknown-reason: ok
+ci-kind-null-reason: ok
+ci-kind-missing-reason: ok
+ci-kind-unprintable-reason: ok
+ci-kind-mix: ok
+ci-kind-failed-no-job: ok
+ci-kind-canceled-no-job: ok
+ci-kind-job-name: ok
+ci-invalid-401: ok
+ci-invalid-404: ok
+ci-invalid-500: ok
+ci-invalid-hang: ok
+ci-invalid-no-head-pipeline-field: ok
+ci-invalid-unknown-status: ok
+ci-invalid-mr-sha: ok
+ci-invalid-pipeline-not-object: ok
+ci-invalid-pipeline-missing-id: ok
+ci-invalid-pipeline-missing-sha: ok
+ci-invalid-pipeline-missing-status: ok
+ci-invalid-pipeline-missing-web-url: ok
+ci-invalid-pipeline-type-id: ok
+ci-invalid-pipeline-type-created-at: ok
+ci-invalid-job-missing-id: ok
+ci-invalid-job-missing-name: ok
+ci-invalid-job-missing-status: ok
+ci-invalid-job-missing-allow-failure: ok
+ci-invalid-job-type-id: ok
+ci-invalid-job-type-allow-failure: ok
+ci-invalid-job-type-failure-reason: ok
+ci-invalid-jobs-not-a-list: ok
+ci-invalid-jobs-page-2-500: ok
+ci-invalid-too-many-pages: ok
+ci-invalid-number-missing: ok
+rerun-invalid-number-missing: ok
+ci-invalid-number-zero: ok
+rerun-invalid-number-zero: ok
+ci-invalid-number-text: ok
+rerun-invalid-number-text: ok
+ci-invalid-number-too-large: ok
+rerun-invalid-number-too-large: ok
+ci-invalid-head-missing: ok
+rerun-invalid-head-missing: ok
+ci-invalid-head-short: ok
+rerun-invalid-head-short: ok
+ci-invalid-head-length: ok
+rerun-invalid-head-length: ok
+ci-invalid-head-uppercase: ok
+rerun-invalid-head-uppercase: ok
+ci-invalid-head-not-hex: ok
+rerun-invalid-head-not-hex: ok
+log-invalid-job-missing: ok
+log-invalid-job-zero: ok
+log-invalid-job-text: ok
+log-invalid-job-negative: ok
+log-invalid-job-too-large: ok
+log-large: ok
+log-short: ok
+log-empty: ok
+log-json-text: ok
+log-large-job-id: ok
+log-cut-partial-line: ok
+log-redact-before-cut: ok
+log-missing: ok
+log-401: ok
+log-403: ok
+log-500: ok
+log-hang: ok
+log-hang-after-output: ok
+rerun-failed: ok
+rerun-canceled: ok
+rerun-403: ok
+rerun-409: ok
+rerun-500: ok
+rerun-503: ok
+rerun-hang: ok
+rerun-green: ok
+rerun-pending: ok
+rerun-none: ok
+rerun-other-commit: ok
+rerun-head-moved: ok
+merge-ok: ok
+merge-head-moved: ok
+merge-conflict-409: ok
+merge-already: ok
+merge-already-other-head: ok
+merge-gate-locked: ok
+merge-gate-closed: ok
+merge-gate-pipeline-running: ok
+merge-gate-pipeline-pending: ok
+merge-gate-pipeline-manual: ok
+merge-gate-pipeline-skipped: ok
+merge-gate-pipeline-failed: ok
+merge-gate-pipeline-canceled: ok
+merge-gate-other-commit: ok
+merge-gate-no-pipeline: ok
+merge-gate-draft: ok
+merge-gate-draft-red: ok
+merge-gate-status-unchecked: ok
+merge-gate-status-checking: ok
+merge-gate-status-preparing: ok
+merge-gate-status-approvals-syncing: ok
+merge-gate-status-ci-still-running: ok
+merge-gate-status-conflict: ok
+merge-gate-status-need-rebase: ok
+merge-gate-status-not-approved: ok
+merge-gate-status-discussions-not-resolved: ok
+merge-gate-status-ci-must-pass: ok
+merge-gate-status-draft-status: ok
+merge-gate-status-example-new-status: ok
+merge-gate-status-empty: ok
+merge-gate-status-unprintable: ok
+merge-gate-status-too-long: ok
+merge-ambiguous-hang-open: ok
+merge-ambiguous-500-merged: ok
+merge-ambiguous-500-open: ok
+merge-ambiguous-500-gate: ok
+merge-ambiguous-429-open: ok
+merge-ambiguous-not-json-merged: ok
+merge-ambiguous-not-json-open: ok
+merge-ambiguous-200-open: ok
+merge-refused-405-merged: ok
+merge-refused-405-open: ok
+merge-refused-405-gate: ok
+merge-refused-422-merged: ok
+merge-refused-422-open: ok
+merge-refused-422-gate: ok
+merge-conflict-409-lagging: ok
+merge-denied-401: ok
+merge-denied-403: ok
+merge-invalid-merge-400: ok
+merge-invalid-merge-404: ok
+merge-invalid-reread-404: ok
+merge-invalid-read-401: ok
+merge-invalid-read-404: ok
+merge-invalid-read-500: ok
+merge-invalid-status-missing: ok
+merge-invalid-status-null: ok
+merge-invalid-status-type: ok
+merge-invalid-no-head-pipeline-field: ok
+merge-invalid-number-missing: ok
+merge-invalid-number-zero: ok
+merge-invalid-number-text: ok
+merge-invalid-number-too-large: ok
+merge-invalid-head-missing: ok
+merge-invalid-head-short: ok
+merge-invalid-head-length: ok
+merge-invalid-head-uppercase: ok
+merge-invalid-head-not-hex: ok
+merge-invalid-no-base: ok
+merge-gate-other-target: ok
+draft-on: ok
+draft-off: ok
+draft-off-all-prefixes: ok
+draft-on-long-title: ok
+draft-already-draft: ok
+draft-already-ready: ok
+draft-not-open-closed: ok
+draft-not-open-merged: ok
+draft-foreign-fork-draft: ok
+draft-foreign-fork-ready: ok
+comments-foreign-fork: ok
+label-foreign-fork: ok
+draft-foreign-author-draft: ok
+draft-foreign-author-ready: ok
+comments-foreign-author: ok
+label-foreign-author: ok
+draft-invalid-read-401: ok
+draft-invalid-read-404: ok
+draft-invalid-read-500: ok
+draft-invalid-mr-missing-iid: ok
+draft-invalid-title-missing: ok
+draft-invalid-title-type: ok
+draft-invalid-blank-title: ok
+draft-invalid-write-403: ok
+draft-invalid-write-500: ok
+draft-invalid-write-no-effect: ok
+draft-invalid-write-answer: ok
+draft-invalid-number-missing: ok
+draft-invalid-ready-number-missing: ok
+comments-invalid-number-missing: ok
+label-invalid-number-missing: ok
+draft-invalid-number-zero: ok
+draft-invalid-ready-number-zero: ok
+comments-invalid-number-zero: ok
+label-invalid-number-zero: ok
+draft-invalid-number-text: ok
+draft-invalid-ready-number-text: ok
+comments-invalid-number-text: ok
+label-invalid-number-text: ok
+draft-invalid-number-too-large: ok
+draft-invalid-ready-number-too-large: ok
+comments-invalid-number-too-large: ok
+label-invalid-number-too-large: ok
+comments-invalid-since-date-only: ok
+comments-invalid-since-no-zone: ok
+comments-invalid-since-offset: ok
+comments-invalid-since-fraction: ok
+comments-invalid-since-impossible: ok
+comments-invalid-since-text: ok
+comments-invalid-since-empty: ok
+comments-trusted-level-30: ok
+comments-trusted-level-40: ok
+comments-trusted-level-50: ok
+comments-trusted-newest: ok
+comments-trusted-same-time: ok
+comments-trusted-first-line: ok
+comments-trusted-fraction: ok
+comments-trusted-offset: ok
+comments-trusted-second-page: ok
+comments-trusted-twentieth-author: ok
+comments-ignored-non-member: ok
+comments-ignored-level-5: ok
+comments-ignored-level-20: ok
+comments-ignored-level-25: ok
+comments-ignored-level-29: ok
+comments-ignored-once-per-author: ok
+comments-ignored-system: ok
+comments-ignored-at-since: ok
+comments-ignored-at-since-fraction: ok
+comments-ignored-before-since: ok
+comments-ignored-before-since-offset: ok
+comments-ignored-edited: ok
+comments-ignored-plain-text: ok
+comments-ignored-longer-word: ok
+comments-ignored-second-line: ok
+comments-ignored-newer-untrusted: ok
+comments-ignored-no-since: ok
+comments-ignored-not-open: ok
+comments-invalid-read-500: ok
+comments-invalid-labels-missing: ok
+comments-invalid-labels-type: ok
+comments-invalid-label-type: ok
+comments-invalid-page-2-500: ok
+comments-invalid-not-json: ok
+comments-invalid-not-a-list: ok
+comments-invalid-too-many-pages: ok
+comments-invalid-hang: ok
+comments-invalid-note-missing-system: ok
+comments-invalid-note-missing-body: ok
+comments-invalid-note-missing-created-at: ok
+comments-invalid-note-missing-author: ok
+comments-invalid-note-system: ok
+comments-invalid-note-body: ok
+comments-invalid-note-author-id: ok
+comments-invalid-note-author-username: ok
+comments-invalid-note-time-no-offset: ok
+comments-invalid-note-time-impossible: ok
+comments-invalid-note-time-text: ok
+comments-invalid-member-401: ok
+comments-invalid-member-403: ok
+comments-invalid-member-500: ok
+comments-invalid-member-other-id: ok
+comments-invalid-member-no-level: ok
+comments-invalid-member-level-type: ok
+comments-invalid-too-many-authors: ok
+label-remove: ok
+label-remove-absent: ok
+label-invalid-read-404: ok
+label-invalid-labels-missing: ok
+label-invalid-remove-write-403: ok
+label-invalid-remove-write-500: ok
+label-invalid-remove-write-no-effect: ok
+label-invalid-remove-write-answer: ok
+label-create-new: ok
+label-create-exists: ok
+label-invalid-create-401: ok
+label-invalid-create-403: ok
+label-invalid-create-500: ok
+label-invalid-create-other-name: ok
+label-invalid-create-answer: ok
+label-invalid-name-empty: ok
+label-invalid-label-empty: ok
+label-invalid-name-blank: ok
+label-invalid-label-blank: ok
+label-invalid-name-comma: ok
+label-invalid-label-comma: ok
+label-invalid-name-dash: ok
+label-invalid-label-dash: ok
+label-invalid-name-too-long: ok
+label-invalid-label-too-long: ok
+label-invalid-name-missing: ok
+label-invalid-label-missing: ok
+loop-open-two-pages: FAILED exit 2 (stderr 'forge: cli: usage (invalid arguments)\n')
+loop-open-filter: FAILED exit 2 (stderr 'forge: cli: usage (invalid arguments)\n')
+loop-open-empty: FAILED exit 2 (stderr 'forge: cli: usage (invalid arguments)\n')
+loop-open-invalid-page-2-401: FAILED exit status: expected 1, got 2
+loop-open-invalid-page-2-403: FAILED exit status: expected 1, got 2
+loop-open-invalid-page-2-404: FAILED exit status: expected 1, got 2
+loop-open-invalid-page-2-500: FAILED exit status: expected 1, got 2
+loop-open-invalid-not-json: FAILED exit status: expected 1, got 2
+loop-open-invalid-not-a-list: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-iid: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-state: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-draft: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-web-url: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-source-branch: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-sha: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-source-project-id: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-target-project-id: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-author: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-merged-at: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-target-branch: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-labels: FAILED exit status: expected 1, got 2
+loop-open-invalid-missing-updated-at: FAILED exit status: expected 1, got 2
+loop-open-invalid-label-type: FAILED exit status: expected 1, got 2
+loop-open-invalid-labels-not-a-list: FAILED exit status: expected 1, got 2
+loop-open-invalid-target-type: FAILED exit status: expected 1, got 2
+loop-open-invalid-updated-not-a-time: FAILED exit status: expected 1, got 2
+loop-open-invalid-unknown-state: FAILED exit status: expected 1, got 2
+loop-open-invalid-too-many-pages: FAILED exit status: expected 1, got 2
+loop-open-invalid-extra-option: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-new: FAILED exit 2 (stderr 'forge: cli: usage (invalid arguments)\n')
+label-add-present: FAILED exit 2 (stderr 'forge: cli: usage (invalid arguments)\n')
+label-add-foreign-fork: FAILED exit status: expected 1, got 2
+label-add-foreign-author: FAILED exit status: expected 1, got 2
+label-add-invalid-read-404: FAILED exit status: expected 1, got 2
+label-add-invalid-labels-missing: FAILED exit status: expected 1, got 2
+label-add-invalid-write-403: FAILED exit status: expected 1, got 2
+label-add-invalid-write-500: FAILED exit status: expected 1, got 2
+label-add-invalid-write-no-effect: FAILED exit status: expected 1, got 2
+label-add-invalid-write-answer: FAILED exit status: expected 1, got 2
+label-add-invalid-number-missing: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-number-zero: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-number-text: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-number-too-large: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-label-empty: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-label-blank: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-label-comma: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-label-dash: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-label-too-long: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+label-add-invalid-label-missing: FAILED stderr is not one usage line: 'forge: cli: usage (invalid arguments)\n'
+log-newline-only-last: ok
+comments-note-internal-hidden: ok
+cases: 471; ok: 422; failed: 49
+exit 1
+
+========================================================================
+Command: python3 -I scripts/lint_plugin.py
+
+scripts/agentic_forge_selftest.py:1: forge contract: self-test failed (exit 1): loop-open-two-pages: FAILED exit 2 (stderr 'forge: cli: usage (invalid arguments)\n')
+templates/agentic-backlog.yaml:1: merge-queue template contract: no line '#   merge_queue: {}'
+templates/agentic-backlog.yaml:1: merge-queue template contract: no line '#   conflict_keys:'
+templates/agentic-backlog.yaml:1: merge-queue template contract: no line '#     protocol:'
+templates/agentic-backlog.yaml:1: merge-queue template contract: no line '#       paths: ["proto/**"]'
+templates/agentic-backlog.yaml:1: merge-queue template contract: no line '#       on_update: "Set the protocol number to the next one after the default branch's."'
+templates/agentic-backlog.yaml:1: merge-queue template contract: no line '# Reserved for later versions (ignored now): max_parallel, gate_steps, routing'
+templates/agentic-backlog.yaml:1: merge-queue template contract: a reserved line still names conflict_keys
+lint_plugin: 8 problem(s); plugin version 1.7.0
+exit 1

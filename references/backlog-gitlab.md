@@ -67,6 +67,8 @@ The helper's line is one of:
 | PR body | `pr-body --number '<n>'` |
 | Edit PR body | `pr-edit-body --number '<n>' --body-file '<file>'` |
 | PR labels and comments | `pr-comments --number '<n>' --since '<blocked_at>'`, without `--since` when the item has no `blocked_at` (`labels`, `comments`) |
+| Open PRs (only with `merge_queue`) | `open-prs` (newest first; the fields of "PR for a branch", plus `baseRefName`, `labels` with only the `queue:` ones, and `updatedAt`; only MRs of the same project on `agent/` branches, of every author) |
+| Add a label to a PR (only with `merge_queue`) | `pr-label --number '<n>' --label '<label>'` (`"changed": false`: it is there already) |
 | Labels on a PR | `pr-unlabel --number '<n>' --label '<label>'` |
 | Collaborator permission | none: `permission` of the note that `pr-comments` printed |
 | CI checks | `ci-state --number '<n>' --head '<sha>'` (`state`, `reason`, `pipeline`, `kind`, `failedJobs`); the log of a failed job: `ci-log --job '<id>'` |
@@ -150,8 +152,8 @@ A failed operation exits 1 with one line, `forge: <operation>: <class>`. After t
 | Class | What the loop does |
 |-------|--------------------|
 | `auth` | As `gh` not authenticated in [Git policy](../skills/agentic-backlog/SKILL.md#git-policy--scoped-exception) |
-| `permission` | Report "not permitted"; for "Create PR" it is an `infra` failure; for "Rerun failed CI jobs", the skill's "The rerun is not permitted" bullet; for "Merge", as a `blocked` result with "not permitted", not counted in `infra_attempts`; for `pr-draft`, `pr-ready`, `pr-comments`, `pr-unlabel` and `label-create`, see [Blocked items](#blocked-items) |
-| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads, the reads of [In-review MRs](#in-review-mrs), `pr-merge` (see **Merges**) and `pr-draft`, `pr-ready`, `pr-comments`, `pr-unlabel` and `label-create` (see [Blocked items](#blocked-items)) |
+| `permission` | Report "not permitted"; for "Create PR" it is an `infra` failure; for "Rerun failed CI jobs", the skill's "The rerun is not permitted" bullet; for "Merge", as a `blocked` result with "not permitted", not counted in `infra_attempts`; for `pr-draft`, `pr-ready`, `pr-comments`, `pr-unlabel` and `label-create`, see [Blocked items](#blocked-items); for `open-prs` and `pr-label`, [On GitLab](backlog-merge-queue.md#on-gitlab) |
+| `transient`, `rejected`, `not-found`, `unavailable` | An [`infra` failure](../skills/agentic-backlog/SKILL.md#infra-failures), except for the trust reads, the reads of [In-review MRs](#in-review-mrs), `pr-merge` (see **Merges**) and `pr-draft`, `pr-ready`, `pr-comments`, `pr-unlabel` and `label-create` (see [Blocked items](#blocked-items)), and `open-prs` and `pr-label` (see [On GitLab](backlog-merge-queue.md#on-gitlab)) |
 | `unsupported (host <host>)` | End the tick `STOPPED` with the helper's line: `origin` is no longer on `gitlab.com` |
 
 Exit 2 (`forge: <operation>: usage (<text>)`) means a wrong argument or body file, and no call was made: correct it (for example a shorter title) and run the operation again once.

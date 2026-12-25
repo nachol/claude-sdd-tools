@@ -103,4 +103,18 @@ inflight:
 #       method: DELETE
 #       path: "repos/{o}/{r}/pulls/{n}/ready"
 
-# Reserved for later versions (ignored now): max_parallel, conflict_keys, gate_steps, routing
+# Merge queue. Off when merge_queue is unset; the only valid value is {}. The loop then keeps one PR,
+# the head, ready to merge, on github.com and gitlab.com, and the other PRs wait. Labels: queue:head
+# and queue:ready are set by the loop; put queue:hold on a PR to keep it out of the queue.
+# conflict_keys (optional, read only with merge_queue set) names resources that two PRs may not
+# change independently. Name: a-z, 0-9 and -. Exactly two fields: paths, a list of
+# repository-relative globs with no leading / or : and no .. segment, and on_update, what an agent
+# does when the default branch is merged into a branch that holds the key. An invalid value of
+# either key stops the loop at tick start.
+#   merge_queue: {}
+#   conflict_keys:
+#     protocol:
+#       paths: ["proto/**"]
+#       on_update: "Set the protocol number to the next one after the default branch's."
+
+# Reserved for later versions (ignored now): max_parallel, gate_steps, routing

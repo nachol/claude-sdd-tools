@@ -90,7 +90,9 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | O-01 | With `merge_queue` on GitHub, only a sticky head is serviced and it is labelled ready when it can be merged | Non-head PRs cost nothing; a clean head is ready without a gate; a held or blocked head is replaced; a malformed `merge_queue` stops the tick | — | delivered | high |
 | O-02 | A head holding a key is updated with `on_update` and gated; an item declaring a held key is skipped; a refused auto-merge puts the head on hold | `on_update` runs on a clean merge; the next eligible item is taken; an unknown key warns | O-01 | delivered | medium |
 | O-03 | Each unit's report records predicted and touched keys and the head's collisions, and `workflow-status` shows the queue | Report lines and status output in eval cases; an undetermined trial merge is recorded as such; a PR-ready event shows only while the PR is labelled ready | O-02 | delivered | low |
-| O-04 | The queue works on GitLab and the config template documents it | Label operation in the forge helper; template keys; a label that cannot be written leaves the queue unchanged | O-02 | pending | low |
+| O-04 | The queue works on GitLab and the config template documents it (split into O-05, O-06) | Label operation in the forge helper; template keys; a label that cannot be written leaves the queue unchanged | O-02 | dropped | low |
+| O-05 | With `merge_queue` set on gitlab.com the loop keeps one sticky head MR, labels it and services only it, and the config template documents the keys | A green head is labelled ready; a failed open-MR read or label write leaves the queue unchanged; a refused merge holds the head; template keys pinned by lint | O-02 | delivered | medium |
+| O-06 | On gitlab.com `workflow-status` shows the queue and its records, and a `behind:` record names the merged MRs | Queue and Result lines; stale PR-ready events hidden; a failed read gives `PARTIAL`; merged MR numbers from the merge commit body | O-03, O-05 | pending | low |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
@@ -100,12 +102,12 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | SC-3 | Held or blocked head replaced | O-01 |
 | SC-4 | Skip on a held key | O-02 |
 | SC-5 | Predicted and touched keys | O-03 |
-| SC-6 | Unchanged without the key | O-01, O-02, O-03, O-04 |
+| SC-6 | Unchanged without the key | O-01, O-02, O-03, O-05, O-06 |
 | SC-7 | No growth | O-01 |
 | Item | Unreadable head leaves the queue untouched; ready label removed when no longer ready | O-01 |
 | Item | Refused auto-merge puts the hold label; unknown key on an item warns | O-02 |
 | Item | Collision records of the head | O-03 |
-| GitLab | Both providers | O-04 |
+| GitLab | Both providers | O-05, O-06 |
 
 ## 5. Learnings Log
 
@@ -114,6 +116,8 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | 2026-12-24 | O-01 | A label-based queue needs its own fetch refspec and a no-CI grace period; a `manual-step` event has no closing event | O-03 also filters stale PR-ready events |
 | 2026-12-24 | O-02 | A branch merged up outside the loop keeps its key values, and `gh`'s policy refusal must not fall back to REST | none (the second is its own backlog item) |
 | 2026-12-25 | O-03 | Branch names need a pattern before they reach a command; status queue lines on GitLab need labels and base branches from the forge helper; a head stopped as `blocked` before the REST merge never gets `queue:hold` | none (the first two belong to O-04; the third is a separate item to decide) |
+| 2026-12-25 | O-04 | Too big for one card: about 11 criteria and 5 steps | Split into O-05 and O-06 |
+| 2026-12-25 | O-05 | On GitLab a push does not move an MR's `updated_at`; a `queue:hold` set during a `/goal` wait did not stop an auto-merge on either provider | Both fixed in O-05; O-06 is unchanged |
 
 ## 6. Decision Log
 
@@ -143,6 +147,12 @@ The loop keeps at most one PR ready to merge, the person only merges, and no col
 | D-22 | deliver/O-03 | Gate 1 | Approved after one change request: every declared behaviour graded or dropped; queue lines not provided on gitlab.com until O-04 | advisor-reviewed | No split, no runway conflict; shared keys of waiting PRs left out (R-5) |
 | D-23 | deliver/O-03 | Scoped review (14 findings) | Fix all in one pass: each fix is exercised by an existing tick or narrows the claim; no split | advisor-reviewed | No new untested condition |
 | D-24 | deliver/O-03 | SC-5 without `conflict_keys` | No key lines are written when no key is configured (nothing to measure) | advisor-reviewed | Deviation from SC-5 "every unit" |
+| D-25 | deliver/O-04 | Split | O-05 (queue on GitLab and template) and O-06 (`workflow-status`, merged MRs) | advisor-reviewed | Both full-suite paths stay in O-05 |
+| D-26 | deliver/O-05 | Which merge results hold the head | Every `blocked` result while the head is not behind; `waiting` and `permission` change no label | advisor-reviewed | As the GitHub refusal |
+| D-27 | deliver/O-05 | Pipeline state `none` | Counts as no CI: ready after the grace period, never merged by the loop | advisor-reviewed | One meaning with D-10 |
+| D-28 | deliver/O-05 | Pipeline pending on another commit | Waiting, never ready; documented as a limit | advisor-reviewed | No ready report without a green result |
+| D-29 | deliver/O-05 | D-26 narrowed by the card (J-3) | Only named holding reasons put the head on hold; an unknown reason changes no label | advisor-reviewed | Some `blocked` results clear without a decision on this MR |
+| D-30 | deliver/O-05 | Gate 1 | Card approved with four changes: AC-3 matches T2, a merged non-head MR in T1, a positive grader for T9, `CLAUDE.md` names the template check | advisor-reviewed | No frozen file pins the old warning; a ready head with no CI is not re-timed by the existing table |
 
 ## 7. Open Questions for the Requester
 

@@ -8,9 +8,8 @@ With the queue on, the loop keeps one PR, the **head**, ready to merge, and the 
 
 Check right after reading the config, in this order:
 
-1. **Provider.** When the [provider](../skills/agentic-backlog/SKILL.md#provider) is GitLab, put the line `config: merge_queue is not supported on gitlab.com yet (treated as unset)` in the tick report and run the tick as if `merge_queue` were unset: nothing below applies.
-2. **`merge_queue`** must be an empty mapping, `{}`. Anything else (no value, `true`, a list, a mapping with any field) ends the tick `STOPPED` with stop reason `config: invalid merge_queue (expected {})`.
-3. **`conflict_keys`** may be absent. When present, it must be a mapping. Each name matches `[a-z0-9-]+`, and each value is a mapping with exactly two fields: `paths`, a non-empty list of non-empty strings, each a repository-relative glob that does not start with `/` or `:` and has no `..` segment (matched as a git `:(glob)` pathspec), and `on_update`, a non-empty string. Anything else ends the tick `STOPPED` with stop reason `config: invalid conflict_keys (<name or "not a mapping">: <reason>)`. With the queue on, `conflict_keys` is not an ignored reserved key.
+1. **`merge_queue`** must be an empty mapping, `{}`. Anything else (no value, `true`, a list, a mapping with any field) ends the tick `STOPPED` with stop reason `config: invalid merge_queue (expected {})`.
+2. **`conflict_keys`** may be absent. When present, it must be a mapping. Each name matches `[a-z0-9-]+`, and each value is a mapping with exactly two fields: `paths`, a non-empty list of non-empty strings, each a repository-relative glob that does not start with `/` or `:` and has no `..` segment (matched as a git `:(glob)` pathspec), and `on_update`, a non-empty string. Anything else ends the tick `STOPPED` with stop reason `config: invalid conflict_keys (<name or "not a mapping">: <reason>)`. With the queue on, `conflict_keys` is not an ignored reserved key.
 
 An invalid config never runs as if the queue were off: no PR is serviced and no unit runs until a human fixes it.
 
@@ -18,7 +17,7 @@ What the keys do is in [Conflict keys](#conflict-keys).
 
 ## Operations
 
-These GitHub operations are added to the [Remote operations](../skills/agentic-backlog/SKILL.md#remote-operations) of this skill, with the same rules: the primary form, then the REST form once; with `remote.mode: rest`, the REST form only.
+These GitHub operations are added to the [Remote operations](../skills/agentic-backlog/SKILL.md#remote-operations) of this skill, with the same rules: the primary form, then the REST form once; with `remote.mode: rest`, the REST form only. On gitlab.com, [On GitLab](#on-gitlab) applies instead.
 
 | Operation | Primary | REST form |
 |-----------|---------|-----------|
@@ -39,6 +38,18 @@ Before the first label it adds in a tick, the loop runs "List labels" and create
 
 A failed label operation is reported in the tick report. It is never an `infra` failure, whatever `references/backlog-rest-fallbacks.md` says about a failed fallback, never counted in `infra_attempts` and never queued in `pending_sync`: the next tick derives the labels again. Removing a label that is not on the PR counts as done.
 
+### On GitLab
+
+On gitlab.com every operation of this file uses its row in the [Operations](backlog-gitlab.md#operations) table of `references/backlog-gitlab.md`, `gh` is never run, and `#<n>` is the MR number. In addition:
+
+- **Labels.** "Remove a label from a PR" is the row "Labels on a PR" there. "List labels" has no GitLab form: before the first label that it adds in a tick, the loop runs `label-create` for each of the three.
+- **Failures.** When `open-prs` fails, or `pr-label` or `pr-unlabel` on a `queue:` label, with any class but `auth`, it is a failed read or a failed label operation as this file describes them, never an `infra` failure. The helper's line is the reason.
+- **Missing MR.** When "PR state" says `OPEN` for an `in-review` item and its MR is not in `open-prs`, the open-MR read counts as failed: the queue stays untouched, with the reason `open MR #<n> missing from open-prs`.
+- **In-review MRs.** Of the rules in [In-review MRs](backlog-gitlab.md#in-review-mrs), those for `MERGED` and `CLOSED` apply to every `in-review` item, and those for `OPEN` to the head only.
+- **CI.** The `state` of `ci-state` selects the row of [Servicing the head](#servicing-the-head). `none` is "no CI" there, whatever its `reason`: such a head can become ready, and the loop never merges it, also with `--auto-merge`. `pending` is "CI pending", also with the reason `other-commit`. The tick report names the `reason` of a head that is `none` or `other-commit`. A push does not move `updatedAt` on GitLab: there the 600 seconds of a head with no CI count from the later of `updatedAt` and the committer date of the head (`git log -1 --format=%cI origin/<branch>`, after the fetch).
+- **Refused merge.** In place of the two cases of **Refused merge**, the merge of the head is refused when `pr-merge` prints `"result": "blocked"` with one of these reasons: `not_approved`, `requested_changes`, `discussions_not_resolved`, `merge_request_blocked`, `security_policy_violations`, `jira_association_missing`, `title_regex`, `locked_paths`, `locked_lfs_files`, `refused`. The `reason` is the `<message>`, and the rest of that paragraph applies, the new fetch and ancestor check included. Any other `blocked` reason, a `waiting` result and `forge: pr-merge: permission` are not a refusal: change no label. The head stays the head, with the state `ready`, and the report names the reason, or "not permitted".
+- **Waiting.** The two watches of [Provider](backlog-gitlab.md#provider) run on the head only: the CI watch while it is `waiting-ci` with a `pending` CI, the merge watch while it is `ready`. With no head or an untouched queue, the **Waiting** bullet of [The rest of the tick](#the-rest-of-the-tick) applies as written.
+
 ## Step 1 with the queue
 
 This replaces the walk over the `in-review` items. Take the PRs oldest first, that is, by PR number.
@@ -58,7 +69,7 @@ This replaces the walk over the `in-review` items. Take the PRs oldest first, th
 
 ### Servicing the head
 
-Every time the head is serviced, also after a `/goal` wait, first run `git fetch origin "+refs/heads/<default>:refs/remotes/origin/<default>" "+refs/heads/<branch>:refs/remotes/origin/<branch>"` (a plain `git fetch` in a single-branch clone never creates the head's ref), then `git rev-parse --verify --quiet` on `origin/<default>` and on `origin/<branch>` (a ref that does not resolve leaves the queue untouched, as above), then `git merge-base --is-ancestor origin/<default> origin/<branch>`: exit 0 means up to date; exit 1 means **behind**, and only then run the trial merge of the "Conflicts with the default branch" bullet, with its definitions of conflicted, clean and undetermined. Any other exit status counts as behind with an undetermined trial merge. When the head is behind, the trial merge is clean and `conflict_keys` has at least one key, read the [keys it holds](#keys-a-branch-holds) before changing any label (in the other cases the gate reads them). Then take the first row that applies:
+After a `/goal` wait, first run "Open PRs" again and apply items 2 to 4 of [Step 1 with the queue](#step-1-with-the-queue): a PR that is no longer a member is neither serviced nor merged, and a failed read leaves the queue untouched. Every time the head is serviced, also after a `/goal` wait, first run `git fetch origin "+refs/heads/<default>:refs/remotes/origin/<default>" "+refs/heads/<branch>:refs/remotes/origin/<branch>"` (a plain `git fetch` in a single-branch clone never creates the head's ref), then `git rev-parse --verify --quiet` on `origin/<default>` and on `origin/<branch>` (a ref that does not resolve leaves the queue untouched, as above), then `git merge-base --is-ancestor origin/<default> origin/<branch>`: exit 0 means up to date; exit 1 means **behind**, and only then run the trial merge of the "Conflicts with the default branch" bullet, with its definitions of conflicted, clean and undetermined. Any other exit status counts as behind with an undetermined trial merge. When the head is behind, the trial merge is clean and `conflict_keys` has at least one key, read the [keys it holds](#keys-a-branch-holds) before changing any label (in the other cases the gate reads them). Then take the first row that applies:
 
 | Head | What the loop does | State |
 |------|--------------------|-------|
