@@ -84,7 +84,10 @@ def _git(folder: str, *args: str, stdout: Optional[IO[bytes]] = None) -> str: ..
 def parse_request(text: str) -> Tuple[int, List[Candidate]]: ...
 def select_lines(limit: int, candidates: List[Candidate]) -> List[str]: ...
 def worktrees(repo: str) -> List[Worktree]: ...            # git worktree list --porcelain
+def _require_own_worktree(repo: str, folder: str) -> None: ...   # git in `folder` acts on that worktree
 def _dirty(folder: str) -> List[Tuple[str, str]]: ...      # (XY, path) of git status
+def _hidden_git(folder: str) -> bool: ...                  # a .git below the root, outside ignored folders
+def _require_saveable(folder: str, entries: List[Tuple[str, str]]) -> None: ...
 def _patch_applies(folder: str, patch: str) -> bool: ...
 def save_patch(folder: str, branch: str, salvage: str) -> Optional[str]: ...
 def run_select() -> int: ...
@@ -109,8 +112,9 @@ release  --repo <root> --branch <b> --salvage <dir>
   Fails with: bad argument -> exit 2; the worktree listing fails -> exit 4 and
               "release: error <branch> (<reason>)"; anything that fails after the worktree was
               found -> exit 3 and "release: kept <branch> (<reason>)"
-  Invariants: no --force and no clean -x; reset and clean run only after the patch was written and
-              verified; the main checkout is never changed; nothing but ignored files is deleted that
+  Invariants: no --force and no clean -x; _require_saveable() refuses before the index changes; reset
+              and clean run only after save_patch() returned (a verified patch, or nothing staged);
+              the main checkout is never changed; nothing but ignored files is deleted that
               is not in a verified patch; when git refuses the removal after a patch was written, the
               kept line's reason names that patch
 
@@ -136,17 +140,17 @@ Internal functions: `Validates: none — internal, inputs validated by run_* or 
 - **`run_release`**, in order:
   1. No record with the branch → `release: none <branch>`, exit 0. It is the main record → `release: main <branch>`, exit 0.
   2. If the worktree's folder is missing (a prunable record), skip to 4: `git worktree remove` accepts that (tried with git 2.53).
-  3. `_dirty` runs `git status --porcelain -z --untracked-files=all --no-renames --ignore-submodules=none`. When it lists something, call `save_patch`, then `git reset --hard -q HEAD` and `git clean -fdq` in the worktree.
+  3. `_require_own_worktree` refuses a folder where git would act on another working tree. `_dirty` runs `git status --porcelain -z --untracked-files=all --no-renames --ignore-submodules=none`. `_require_saveable` then refuses, also when nothing is listed and before anything changes the index: a file hidden from `git status`, a submodule folder with content, a `.git` below the root outside ignored folders, and staged content that differs from the working tree. When `_dirty` listed something, call `save_patch`, then `git reset --hard -q HEAD` and `git clean -fdq` in the worktree.
   4. `git worktree unlock <path>` if locked, then `git worktree remove <path>`, both from `--repo`.
   5. Delete the branch `worktree-<basename of path>` with `git branch -d` when `git show-ref --verify --quiet refs/heads/<name>` finds it and it is not `<branch>`. A refusal changes neither the output nor the exit status: the branch holds commits that are nowhere else.
   6. `release: removed <branch>`, plus ` (saved <patch>)` when a patch was written.
 - **`save_patch`**, with the worktree's own index, as the loop's Salvage-and-restore does:
-  1. `git add -A`. A failure (for example a nested repository without a commit) → kept. Then, if `git diff --cached --raw --no-renames HEAD` has an entry with mode `160000` (a nested repository with a commit, or a moved submodule) → kept, before anything is reset: the patch would hold only its commit id.
-  2. Create the salvage folder, open `<dir>/<branch with "/" as "-">-<YYYYMMDDTHHMMSSZ>.patch` with mode `xb` (an existing file → kept), and write to it `git diff --cached --binary --full-index --no-renames --no-ext-diff --no-textconv --no-color --no-relative --submodule=short --src-prefix=a/ --dst-prefix=b/ HEAD`.
+  1. A salvage folder inside the worktree → kept. `git add -A`. A failure (for example a nested repository without a commit) → kept. Then, if `git diff --cached --raw --no-renames --ignore-submodules=none HEAD` has an entry with mode `160000` (a nested repository with a commit, or a moved submodule) → kept, before anything is reset: the patch would hold only its commit id.
+  2. Create the salvage folder, open `<dir>/<branch with "/" as "-">-<YYYYMMDDTHHMMSSZ>.patch` with mode `xb` (an existing file → kept), and write to it `git diff --cached --binary --full-index --no-renames --unified=3 --no-ext-diff --no-textconv --no-color --no-relative --submodule=short --src-prefix=a/ --dst-prefix=b/ HEAD`.
   3. Run `_dirty` again. An entry `??`, or one whose second status letter is not a space, means that the patch does not hold the current content (a file changed meanwhile, or a nested repository has files of its own) → kept with `(changed while saving)`.
   4. Empty patch: nothing staged → remove the file and return `None` (only file times or line endings differed); something staged → kept.
   5. `_patch_applies`: `git apply --check -R --cached --whitespace=nowarn <patch>`. Failure → remove the patch and keep the worktree, `(patch not verified)`.
-- A worktree with an initialized submodule or a nested repository is refused by `git worktree remove` without `--force`, so it ends as `release: kept`. Do not work around it.
+- A worktree with a submodule folder that has content, or with a nested repository outside ignored folders, ends as `release: kept`: the helper refuses it, before `git worktree remove` is reached. Do not work around it.
 - **`run_status`**, in order:
   1. The last non-empty line of the hand-off file, stripped, equals `DONE_LINE` → `worker: done <branch>`. A missing hand-off file is not an error; it is not done.
   2. "Recent" means `abs(now - t) < stale_after`, so a file time in the future does not keep a worker alive for ever.
@@ -158,14 +162,16 @@ Internal functions: `Validates: none — internal, inputs validated by run_* or 
 
 ```python
 "select-free", "select-conflict", "select-full", "select-order-of-reasons",
-"select-first-unreadable", "select-later-unreadable", "select-empty", "select-invalid",
-"release-none", "release-main", "release-clean", "release-dirty", "release-restores-from-patch",
-"release-locked", "release-ignored", "release-missing-folder", "release-nested-repo",
-"release-bad-patch", "release-changed", "release-placeholder", "release-placeholder-unmerged",
-"release-git-error", "release-usage",
-"status-done", "status-running-handoff", "status-running-branch", "status-running-worktree",
-"status-stale", "status-missing-handoff", "status-future-time", "status-git-error", "status-usage",
-"self-test-failure",
+"select-first-unreadable", "select-later-unreadable", "select-printable", "select-empty",
+"select-invalid", "release-none", "release-main", "release-clean", "release-dirty",
+"release-restores-from-patch", "release-zero-context", "release-locked", "release-ignored",
+"release-missing-folder", "release-nested-repo", "release-hidden-file", "release-sparse",
+"release-index-only", "release-submodule-folder", "release-hidden-git-folder",
+"release-unusual-names", "release-bad-patch", "release-changed", "release-placeholder",
+"release-placeholder-unmerged", "release-git-error", "release-usage", "status-done",
+"status-running-handoff", "status-running-branch", "status-running-worktree",
+"status-stale", "status-missing-handoff", "status-future-time", "status-git-error",
+"status-usage", "self-test-failure",
 ```
 
 - `release-dirty` has a changed tracked file, a new file, a binary file and a staged change. `release-restores-from-patch` applies the patch to a checkout of the branch and compares contents. `release-nested-repo` covers a nested repository without a commit and one with a clean commit, next to another changed file. `release-nested-repo`, `release-bad-patch` (replace `_patch_applies` in-process) and `release-changed` assert exit 3 and that the user's files are still there. `select-invalid` includes `"max": true`, `"max": 0`, a duplicate id and broken JSON.
@@ -236,7 +242,7 @@ HOOK_RULE4_IDS = {"B-files-backlog", "B-files-config", "A-files-other", "A-files
 - The jump goes straight to `main`, which has the state file, so the loop ends there and cannot jump twice.
 - Update the docstrings that describe the rule: the module docstring ("Rule 4 applies to …": add the worktree sentence; ".git pointer file" is still not read by rule 4), `_guarded_file`, and the rule-4 part of `check_hook_contract` ("two block, two allow" → name the worktree fixtures) and of the lint's module docstring if it states the same.
 - **Fixtures.** Copy `B-files-backlog.json`. Add to `staged_files`: `.claude/worktrees/agent-w/.git` = `gitdir: elsewhere\n`, `.claude/worktrees/agent-w/backlog.md` = the same text as `backlog.md`, `.claude/worktrees/agent-w/agentic-backlog.yaml` = `version: 1\n`, `.claude/worktrees/agent-w/src/app.py` = `x = 1\n`. The targets are `.claude/worktrees/agent-w/backlog.md` (`block`), `.claude/worktrees/agent-w/agentic-backlog.yaml` (`block`, a `Write` payload like `B-files-config`) and `.claude/worktrees/agent-w/src/app.py` (`allow`). Set `id`, `expected` and `note`. The harness stages them with `git add -A -f`, which accepts this `.git` file (tried), and needs no change.
-- **Edge runner** `files_hook_contract.py`: no existing row changes (its `.claude/worktrees/w/` rows stay `ALLOW`, because `w` is not a harness worktree). Add rows for `.claude/worktrees/agent-w/`: `loop-worktree-backlog` and `loop-worktree-config` (`BLOCK`), and `ALLOW` rows that differ from a blocked one in one fact: `loop-worktree-clone-backlog` (`.claude/worktrees/agent-c/`, whose `.git` is a folder), `worktree-elsewhere-backlog` (`work/agent-w/`, `.git` a file), `worktree-nested-repo-backlog` (`.claude/worktrees/agent-w/sub/`, with its own `.git` file), `worktree-own-files` (`.claude/worktrees/agent-w/.agentic-backlog/inputs/BL-1.md`). Add their files to `build`. The state group without a state file and the group with an empty `inflight` also get an `agent-w` backlog row with `ALLOW`.
+- **Edge runner** `files_hook_contract.py`: no existing row changes (its `.claude/worktrees/w/` rows stay `ALLOW`, because `w` is not a harness worktree). Add rows for `.claude/worktrees/agent-w/`: `loop-worktree-backlog` and `loop-worktree-config` (`BLOCK`), and `ALLOW` rows that differ from a blocked one in one fact: `loop-worktree-clone-backlog` (`.claude/worktrees/agent-c/`, whose `.git` is a folder), `worktree-elsewhere-backlog` (`work/agent-w/`, `.git` a file), `worktree-deeper-backlog` (`work/trees/agent-w/`, `.git` a file), `worktree-nested-repo-backlog` (`.claude/worktrees/agent-w/sub/`, with its own `.git` file), `worktree-own-files` (`.claude/worktrees/agent-w/.agentic-backlog/inputs/BL-1.md`). Add their files to `build`. The state group without a state file and the group with an empty `inflight` also get an `agent-w` backlog row with `ALLOW`.
 - The fixtures above use the folder `agent-w` in place of `w`.
 - A person's own worktree under `.claude/worktrees/` keeps today's behaviour unless its folder name starts with `agent-`, which is the name the harness gives sub-agent worktrees.
 
@@ -293,7 +299,7 @@ new: (removed; references/backlog-github-source.md already says it, in the bulle
 
 The first two would be false once workers exist. Add nothing else to this file. If the size is above the ceiling, shorten the new row's last words; never raise `CORE_CEILING_BYTES`.
 
-### B. `references/backlog-parallel.md` — full text
+### B. `references/backlog-parallel.md` — full text (as on the branch, after the review fixes)
 
 ````markdown
 # Parallel delivery
@@ -313,9 +319,11 @@ It replaces these rules by name:
 
 Select after Step 1 and Step 1b, when neither used the tick's unit.
 
-1. The candidates are the items that Step 2 may take, in order, then those that Step 3 may take, in order, under the unchanged rules for eligibility, dependencies, keys held by a member of the merge queue, and `status`.
+1. The candidates are the items that Step 2 may take, in order, then those that Step 3 may take, in order, under the unchanged rules for eligibility, dependencies, keys held by a member of the merge queue, and `status`. The Step 3 candidates start with each item of state `triaged` that has no `branch`, no map in `artifacts` and no `inflight` entry: a session died between its triage and its branch. Such an item needs no `deps: eligible` line, as it passed that check before its triage. It is not triaged again: it goes on at Step 3 item 2 with its stored Triage Result (`triage`). A stored `NEEDS_INPUT` or `SPLIT` verdict is handled as item 4 below handles a new one, so it does not end the tick.
+
+   When the dependency check of `references/backlog-dependencies.md`, run first by Step 3, fails, add no Step 3 candidate, copy its lines as that file says, and still deliver the Step 2 candidates. End `STOPPED`, with the stop reason that file gives, only when there is none.
 2. Read the conflict keys that each candidate declares, as the "Declared" bullets of [Keys a branch holds](backlog-merge-queue.md#keys-a-branch-holds) say, with or without `merge_queue`. Names are compared as written, also those that the config does not have. A declaration that could not be read is `null`; no declaration is `[]`.
-3. Run the helper with `max` = `max_parallel`:
+3. Run the helper with `max` = `max_parallel`. Each `id` is a JSON string, an issue number too (`"12"`):
 
    ```bash
    timeout 60 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_parallel.py" select <<'EOF'
@@ -332,31 +340,32 @@ A batch of one unit runs as today, without a worker. When `select` exits with a 
 ## Launch
 
 1. Make sure that `.claude/worktrees/` is in `.git/info/exclude`.
-2. For each unit, in order: choose the branch name (`agent/<id>` or `agent/<id>-next-<n>`), create it with `git branch --no-track <branch> origin/<default>` (`<default>` when there is no remote), set the item fields that Step 2 item 1 or Step 3 sets, write the input file, create an empty hand-off file `.agentic-backlog/workers/<id>.md`, and write the `inflight` entry. Persist it before the launch.
+2. For each unit, in order: choose the branch name (`agent/<id>` or `agent/<id>-next-<n>`), create it with `git branch --no-track <branch> origin/<default>` (`<default>` when there is no remote), set the item fields that Step 2 item 1 or Step 3 sets, write the input file, create an empty hand-off file `.agentic-backlog/workers/<id>.md`, and write the `inflight` entry. Persist it before the launch. At each launch and relaunch, `touch` the hand-off file just before the Agent call, so that `status` sees a fresh time.
 3. Launch the workers in one message, one `general-purpose` agent per unit, each with `isolation: "worktree"`.
 4. The brief of a worker holds:
    - the absolute paths of the main checkout, the input file and the hand-off file, and the branch;
    - first command: `git switch <branch>`; if it fails, stop, and write nothing but that error to the hand-off file;
-   - the stages to run, in order, each with the Skill tool in its own thread: `agentic-spec` with `--then plan`, then `agentic-implement` on its plan; or `agentic-odd-map`, then `agentic-odd-deliver <map path> --next`; for a later outcome, the refine first when `refine_pending` or `guidance` is non-empty (give both texts). After a `BLOCKED` spec or map, or a refine that leaves no eligible outcome, run no further stage;
-   - after each stage, append its Result block to the hand-off file as the skill printed it, with a Bash heredoc, and then make one stage commit with the message of [Stage commits](../skills/agentic-backlog/SKILL.md#stage-commits);
-   - run every build, lint and test command under the gate lock, in the form that [Project config](../skills/agentic-backlog/SKILL.md#project-config) gives (unless `locks.gate` is `false`), with the absolute path of the lock file, and pass this on to the role agents;
+   - the stages to run, in order, each with the Skill tool in its own thread: `agentic-spec` with `--then plan`, then `agentic-implement` on its plan; or, for a new ODD item, `agentic-odd-map <input file> --out odd/<id>/ --then none`, then `agentic-odd-deliver <map path> --next`, with the map path from the `Map:` field of the map Result; for a later outcome, `agentic-odd-deliver <map path> --next`, with the refine `agentic-odd-map <map path> --then none` first when `refine_pending` or `guidance` is non-empty (give both texts). Never leave out `--then none`: without it the map skill delivers an outcome itself. After a `BLOCKED` spec or map, or a refine that leaves no eligible outcome, run no further stage;
+   - in every Result block, write paths relative to the repository root;
+   - after each stage, append its Result block to the hand-off file as the skill printed it, with a quoted Bash heredoc (`<<'HANDOFF_END'`; take another delimiter if the block has that line), and then make one stage commit with the message of [Stage commits](../skills/agentic-backlog/SKILL.md#stage-commits);
+   - run every build, lint and test command under the gate lock, in the form that [Project config](../skills/agentic-backlog/SKILL.md#project-config) gives (unless `locks.gate` is `false`), with the absolute path of the lock file; the `locks.commands` rules apply too, whatever `locks.gate` is, so give their `match` and `lock` pairs and `locks.wait_s`. Start a locked command with `run_in_background` and wait for it, because the lock wait can be longer than the Bash tool's 600 s limit. Exit status 75 or a lock timeout is never a test failure. Pass all of this on to the role agents;
    - when no stage is left, also after `BLOCKED` or `PARTIAL`, append `worker: done` as the last line;
    - use absolute paths, because a `cd` does not persist between Bash calls;
    - The worker must not push, fetch, open a PR, launch `quality-gate-agent`, or write the state, the event log, the dependency map (`.agentic-backlog/map.md`), the backlog file or `agentic-backlog.yaml`. The delivery skills update the ODD outcome map in the worktree as they do today.
-5. If the harness refuses `isolation: "worktree"`, launch no worker. Keep the first unit and undo the others: remove their `inflight` entries, delete their new branches (`git branch -d`), remove the state entry of an item that was new, and return an ODD item to `triaged`. Remove `worker` and `handoff` from the first entry, deliver that unit as today, and report `parallel: isolation unavailable`.
+5. If the harness refuses `isolation: "worktree"`, launch no worker. Keep the first unit and undo the others: remove their `inflight` entries, delete their new branches (`git branch -d`), remove the state entry of an item that was new, SDD or ODD (GitHub source: also its `agent:*` label), and return an ODD item that already had a map to `triaged`. Delete every hand-off file of the batch. Remove `worker` and `handoff` from the first entry, check out its existing branch, deliver that unit as today, and report `parallel: isolation unavailable`.
 
 ## Waiting
 
 When the Agent calls return with the workers finished, go on with [Worker entries at tick start](#worker-entries-at-tick-start) at once. When they run in the background:
 
 - Under `/loop`, end the tick `WAITING_BACKGROUND` with one `ScheduleWakeup` of at most 900 seconds. The completion notification of a worker, or the wakeup, starts the next tick with the same arguments.
-- Under `/goal` or in a single tick, wait inside the turn with one bounded Bash command that polls `status` every 30 seconds until no worker is `running`, for at most `ci.watch_timeout_s`. Workers still running then: end the turn `WAITING_BACKGROUND`.
+- Under `/goal` or in a single tick, wait inside the turn with one bounded Bash command, run with the Bash tool's timeout set to 600000 ms, that polls `status` every 30 seconds until no worker is `running`, for at most `ci.watch_timeout_s`. Workers still running then: end the turn `WAITING_BACKGROUND`.
 
 Refresh `heartbeat_at` of each running entry before the tick ends and after such a wait.
 
 ## Worker entries at tick start
 
-The owner check of tick-start step 3 comes first and is unchanged for an owner that is another live process: `STOPPED`. For the other entries with `"worker": true`, run from the repository root, right after reading this file:
+The owner check of tick-start step 3 comes first and is unchanged for an owner that is another live process: `STOPPED`. For the other entries with `"worker": true`, first finish an interrupted branch rename as step 5.1 of `references/backlog-inflight-reconciliation.md` says (no `branch` but a `prev_branch`: `git branch -m <prev_branch> <branch>`), before any `status` or `release`. Then run from the repository root, right after reading this file:
 
 ```bash
 timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_parallel.py" status --handoff "<handoff>" --branch "<branch>" --repo "<root>" --stale-after <s>
@@ -370,15 +379,19 @@ timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_parallel.py" st
 | `worker: running <branch>` | Leave it. Never treat a running worker of this session as dead | Dead |
 | `worker: stale <branch>` | Stop the agent if it is still listed, then dead. If it cannot be stopped, leave it for the next tick | Dead |
 
-A worker whose agent has ended (its completion notification came, or its Agent call returned) without `worker: done` is dead, whatever `status` prints.
+When the owner is this session, a worker is running only while its agent is listed as running. A worker with no such agent, or whose agent has ended (its completion notification came, or its Agent call returned), without `worker: done` is dead, whatever `status` prints.
 
-**A dead worker.** Run `release` ([Post-delivery](#post-delivery) item 1) and take ownership of the entry. Then infer the next stage from the commits of the branch, with the list of tick-start step 6. A branch that already has a delivery commit is ready for post-delivery. Otherwise increment `relaunches` and launch a worker again for the stages that are left, with the same hand-off file, after tick-start steps 4, 7 and 8. When `relaunches` would exceed 2, do not relaunch: the unit is an `infra` failure with cause "worker died 3 times" and that stage as `failed_stage`, handled in post-delivery.
+After the old owner of each entry has been judged, set `owner` to this tick's values and `heartbeat_at` to now on every entry that this tick takes over, and persist before acting on any of them.
+
+**A dead worker.** A dead worker can leave `index.lock` in its worktree. When the branch has a worktree and no `git` process is running (`pgrep -x git` finds nothing), remove the file that `git -C <worktree> rev-parse --git-path index.lock` names, if it exists; otherwise leave it, and `release` may keep the worktree. Run `release` ([Post-delivery](#post-delivery) item 1). Then infer the next stage from the commits of the branch, with the list of tick-start step 6, except when the branch has no commit and `artifacts` has a map: the stage is then `refine` when `refine_pending` or `guidance` is non-empty, else `deliver`, never `map`. A branch that already has a delivery commit is ready for post-delivery. Otherwise increment `relaunches` and launch a worker again for the stages that are left, with the same hand-off file, after tick-start steps 4, 7 and 8. When `relaunches` would exceed 2, do not relaunch: the unit is an `infra` failure with cause "worker died 3 times" and that stage as `failed_stage`, handled in post-delivery.
 
 **While a worker runs**, the tick does only this section, the relaunch of a dead worker included: no Step of the Tick algorithm, no new unit, no PR. Refresh the heartbeats and wait as in [Waiting](#waiting).
 
 **When no worker runs**, first reconcile an entry without `"worker": true` with the unchanged rules of step 5 (its unit is part of the batch: do not end the tick there), then run post-delivery for the others.
 
 ## Post-delivery
+
+A path taken from a hand-off file can start with `…/.claude/worktrees/agent-*/`: strip that prefix before you record it or pass it on, to a relaunched worker too.
 
 Run tick-start steps 4, 7 and 8 first. Then, for each unit, in item order, on its own:
 
@@ -389,13 +402,16 @@ Run tick-start steps 4, 7 and 8 first. Then, for each unit, in item order, on it
    ```
 
    Exit 0 (`release: removed`, `release: none` or `release: main`): go on, and record the line, with the patch path if it has one, in the report. Any other exit status (3 is `release: kept <branch> (<reason>)`) blocks the unit as `infra` with that line as the cause and leaves the worktree. Never remove a worktree in another way, and never with `--force`.
+
+   For a unit blocked in this way, set `failed_stage` from the commits of its branch: `gate-build` when it has a delivery commit, else the stage that [a dead worker](#worker-entries-at-tick-start) would run next. Put the line and the worktree path (from `git worktree list`) in the report. Its hand-off file stays. When a human unblocks it, Step 1b runs `release` before it checks out the branch. On `release: kept`, set the item `blocked` again with `blocked_at` now, report that line, and take the next unblocked item. Otherwise, while the hand-off file exists, do item 2 below and delete the file after that write. Then, for `failed_stage: gate-build`, go on with items 3 and 4 instead of relaunching it, so that an ODD unit gets its `outcome` and its branch name; relaunch any other stage as Step 1b says.
 2. Check out the branch in the main checkout; if git refuses, block the unit as `infra`. Copy the Result blocks of the hand-off file into the item's report, record `artifacts` from the Spec or Map Result, clear `refine_pending` and `guidance` after a refine that is not `BLOCKED`, and append the `stage-end` and `decision` events of each stage.
-3. Apply the unchanged rules for the way the delivery ended:
+3. Apply the first case that fits the way the delivery ended:
+   - a worker that died more than 2 times: block the unit as `infra` at once, with no gate and no retry, remove its entry (with `worker` and `handoff`) and delete its hand-off file;
    - a spec or map `BLOCKED`: an artifact block, with no retry and no fix pass;
    - a refine that leaves no eligible outcome: Step 2 item 3 (the refine PR or `needs-input`);
    - otherwise: for ODD the `outcome`, `refine_pending` and rename rules of Step 2 item 5, then gate steps 1–3, [Failure handling](../skills/agentic-backlog/SKILL.md#failure-handling), and [Push and PR](../skills/agentic-backlog/SKILL.md#push-and-pr). A hand-off file with `worker: done` and no delivery Result fails gate step 1. A dead worker's delivery commit without a Result follows step 5.3.
 
-   When the entry moves on to its next stage, remove `worker` and `handoff` from it in the same write, and delete the hand-off file only after that write. A retry of a stage then runs in the main checkout, as today.
+   When the entry moves on to its next stage, remove `worker` and `handoff` from it in the same write, and delete the hand-off file only after that write. A retry of a stage then runs in the main checkout, as today. A unit that ends without moving to a next stage (a spec or map `BLOCKED`, a `needs-input`) has its hand-off file deleted in the same way, after the write that ends it; a unit that item 1 or the checkout of item 2 blocked as `infra` keeps it, because its Results are not in the report yet.
 4. Return to the default branch.
 
 A unit that ends `blocked` does not stop the next one. `consecutive_blocked` counts each unit, and the circuit breaker is checked after the last unit. The PRs of a batch are merged by later ticks under Step 1, one per tick.
@@ -428,22 +444,22 @@ Insert after the merge-queue example, and change the Reserved line:
 ```markdown
 #### Parallel delivery (optional)
 
-With `max_parallel: <n>` above 1, one tick may deliver up to `<n>` units at the same time: SDD items, or the next outcome of different ODD items. Each unit is delivered by a sub-agent in its own git worktree under `.claude/worktrees/`. The batch is then the tick's one unit of work. When the sub-agents end, the loop takes the units one at a time into the main checkout and runs the usual gate, push and PR. Two items that declare the same conflict key (`conflict_keys: [<name>]` in the item's `yaml` block, or a `conflict-key:<name>` label on its issue) are not put in the same batch; `merge_queue` is not needed for this. With one free unit, or with `max_parallel` unset or 1, the tick runs as before. Full rules: [`references/backlog-parallel.md`](references/backlog-parallel.md).
+With `max_parallel: <n>` above 1, one tick may deliver up to `<n>` units at the same time: SDD items, or the next outcome of different ODD items. Each unit of a batch (two or more units) is delivered by a sub-agent in its own git worktree under `.claude/worktrees/`. The batch is then the tick's one unit of work. When the sub-agents end, the loop takes the units one at a time into the main checkout and applies the usual rules for the way its delivery ended: a finished delivery goes through the gate, push and PR. Two items that declare the same conflict key (`conflict_keys: [<name>]` in the item's `yaml` block, or a `conflict-key:<name>` label on its issue) are not put in the same batch; `merge_queue` is not needed for this. With one free unit, or with `max_parallel` unset or 1 and no worker left from an earlier tick, the tick runs as before. When the harness refuses a worktree for the sub-agents, the tick delivers only the first unit, as before. Full rules: [`references/backlog-parallel.md`](references/backlog-parallel.md).
 
-While the sub-agents run in the background, a tick ends `WAITING_BACKGROUND`. If the session dies, the next tick saves uncommitted work of each worktree to `.agentic-backlog/salvage/` before it removes the worktree, and starts the unit again from its last commit, at most twice.
+While the sub-agents run in the background, a tick under `/loop` ends `WAITING_BACKGROUND`; under `/goal` or in a single tick the loop waits inside the turn, and ends `WAITING_BACKGROUND` only when sub-agents still run after `ci.watch_timeout_s`. If the session dies, the next tick applies the usual rules for the way its delivery ended to a unit whose sub-agent had finished. For another unit it saves uncommitted work of the worktree to `.agentic-backlog/salvage/` before it removes the worktree and, unless the branch already has a delivery commit, starts the unit again from its last commit, at most twice.
 
 Limits:
 
 - Only delivery runs in parallel. Triage, the gate, the push and merges run one at a time.
 - Only declared conflict keys are read. Two items that change the same files without declaring a key can still collide; the gate or a later merge-in of the default branch resolves that.
-- Ignored files of a worktree are removed with it.
-- A worktree with a nested repository or an initialized submodule is not removed: the unit is blocked `infra` and a person looks at it.
+- Ignored files of a worktree are removed with it. This includes files that only an uncommitted ignore rule of the worker ignores; they are not in the saved patch.
+- A worktree whose work a patch cannot hold is not removed: a file hidden from `git status`, staged content that differs from the working tree, a submodule folder with content, or a nested repository outside the ignored folders. The unit is blocked `infra` and a person looks at it.
 - No end-to-end eval runs a batch.
 ```
 
 - The paragraph that starts `` `WAITING_BACKGROUND` is reserved for background stages `` → `` `WAITING_BACKGROUND` means that parallel workers still run ([Parallel delivery](#parallel-delivery-optional)). Goal conditions should not end on it. `` and, in the Result fields, `` `WAITING_BACKGROUND` (reserved) `` → `` `WAITING_BACKGROUND` ``.
 - Responsibilities bullet `One unit of work per tick; never waits for human input` → `One unit of work per tick (one batch with max_parallel above 1); never waits for human input`, with `max_parallel` in backticks.
-- `### Hook`, after the sentence that ends `is rejected too.`: `In a sub-agent worktree under .claude/worktrees/agent-<id>/ the same two files are guarded.`, with the path in backticks.
+- `### Hook`, after the sentence that ends `is rejected too.`: `In a sub-agent worktree under .claude/worktrees/agent-<id>/ the same two files are guarded. Other worktrees under a repository are not.`, with the path in backticks.
 - `## Testing the Plugin`, Lint bullet: name the parallel contract in the same style as the others; add the three `…-files-worktree-…` ids of Step 1.2 to its rule-4 fixture list; make its merge-queue template text name `max_parallel` as well as `conflict_keys` for the Reserved line. `## Plugin Structure`, scripts: add `agentic_parallel.py`.
 
 ### E. `skills/workflow-status/SKILL.md`
@@ -512,6 +528,12 @@ PAR_REF_PINS: Tuple[str, ...] = (
     'no Step of the Tick algorithm, no new unit, no PR',
     'release --repo "<root>" --branch "<branch>" --salvage "<root>/.agentic-backlog/salvage"',
     'Never remove a worktree in another way, and never with `--force`.',
+    '`agentic-odd-map <input file> --out odd/<id>/ --then none`',
+    '`agentic-odd-map <map path> --then none`',
+    'the stage is then `refine` when `refine_pending` or `guidance` is non-empty, else `deliver`, never `map`',
+    'set `owner` to this tick\'s values and `heartbeat_at` to now on every entry that this tick takes over',
+    'Step 1b runs `release` before it checks out the branch',
+    'block the unit as `infra` at once, with no gate and no retry',
     'then gate steps 1–3',
     'delete the hand-off file only after that write',
     'A unit that ends `blocked` does not stop the next one.',
@@ -537,7 +559,7 @@ check_parallel_contract(root)
 
 ### G. `CLAUDE.md`, the Lint bullet
 
-- Check 18: `rule 4 has its fixtures (two blocked, two allowed)` → `rule 4 has its fixtures (the backlog file and the config blocked, in the main checkout and in a sub-agent worktree under .claude/worktrees/; another file and an idle loop allowed)`, with the path in backticks.
+- Check 18: `rule 4 has its fixtures (two blocked, two allowed)` → `rule 4 has its fixtures (the backlog file and the config blocked, in the main checkout and in a sub-agent worktree under .claude/worktrees/agent-*/; another file and an idle loop allowed)`, with the path in backticks.
 - Merge-queue template contract: the Reserved line is `without conflict_keys and max_parallel`, and no Reserved line names either; keep the backticks of the current text.
 - Add before `, and the merge-queue template contract`: ``, and the parallel contract (check 22: `scripts/agentic_parallel.py self-test` passes from a temporary directory with its named cases; the `max_parallel` row of `skills/agentic-backlog/SKILL.md` is pinned whole, right after the `merge_queue` row, and is the only place there that names `references/backlog-parallel.md`; that reference carries its pinned selection, launch, waiting, recovery and post-delivery rules; no Reserved line names `max_parallel`; the template has the commented example; README has the `Parallel delivery` section with its limits; `skills/workflow-status/SKILL.md` accepts several `inflight` entries; the helper imports exactly its pinned standard-library modules and parses as Python 3.8; self-tested)``
 
@@ -560,7 +582,8 @@ inflight entry of a worker (.agentic-backlog/state.json)
 hand-off file (.agentic-backlog/workers/<id>.md)
   Validates:  done only when its last non-empty line is "worker: done"
   Fails with: done without a delivery Result -> gate step 1 fails; never done -> dead worker rules
-  Invariants: appended by one worker; deleted by the coordinator after its content is in the report
+  Invariants: appended by one worker; deleted by the coordinator after its content is in the report, or
+              when isolation is unavailable and no worker was launched
 
 _par_findings, _selftest_parallel
   Validates:  none — internal, texts read by check_parallel_contract (unreadable text arrives as "")
@@ -570,7 +593,7 @@ _par_findings, _selftest_parallel
 
 **Implementation Notes:**
 
-- The reference text in B was linted on a scratch copy together with A (anchors and links resolve). Use it as written. If you change a sentence that is a pin, change both.
+- The reference text in B is the file on the branch; its anchors and links resolve. If you change a sentence that is a pin, change both.
 - Extract the pins with a script, or copy them exactly: a pin is a verbatim substring on one line of B.
 - `_selftest_parallel` follows `_selftest_dependencies`: a clean fixture gives no finding; the mutants are one per pin, plus row missing, row moved, row changed (`Above 1` → `Set`), reference named twice in the skill, a Reserved line of each of the three files that names the key, template line missing, README row and heading missing, import added, import removed, 3.8 syntax.
 - `_selftest_merge_queue_template` gets one `reserved-names-<key>` mutant per entry of `MQT_KEYS`.

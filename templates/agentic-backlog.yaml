@@ -117,4 +117,10 @@ inflight:
 #       paths: ["proto/**"]
 #       on_update: "Set the protocol number to the next one after the default branch's."
 
-# Reserved for later versions (ignored now): max_parallel, gate_steps, routing
+# Parallel delivery. The largest number of units that one tick delivers at the same time: an integer
+# of 1 or more. 1 is the default. Only delivery runs in parallel. Two items that declare the same
+# conflict key (conflict_keys: [<name>] in the item's yaml block, or a conflict-key:<name> label on
+# its issue) are not put in the same batch.
+#   max_parallel: 2
+
+# Reserved for later versions (ignored now): gate_steps, routing

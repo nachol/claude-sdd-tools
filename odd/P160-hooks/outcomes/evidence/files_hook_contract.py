@@ -82,6 +82,18 @@ def build(repo: Path) -> None:
         ".claude/worktrees/w/src/app.py": "x = 1\n",
         ".claude/worktrees/w/.git": "gitdir: elsewhere\n",
         ".claude/worktrees/w/backlog.md": item("BL-1"),
+        ".claude/worktrees/agent-w/.git": "gitdir: elsewhere\n",
+        ".claude/worktrees/agent-w/backlog.md": item("BL-1"),
+        ".claude/worktrees/agent-w/agentic-backlog.yaml": "version: 1\n",
+        ".claude/worktrees/agent-w/.agentic-backlog/inputs/BL-1.md": item("BL-1"),
+        ".claude/worktrees/agent-w/sub/.git": "gitdir: elsewhere\n",
+        ".claude/worktrees/agent-w/sub/backlog.md": item("BL-1"),
+        ".claude/worktrees/agent-c/.git/HEAD": "ref: refs/heads/main\n",
+        ".claude/worktrees/agent-c/backlog.md": item("BL-1"),
+        "work/agent-w/.git": "gitdir: elsewhere\n",
+        "work/agent-w/backlog.md": item("BL-1"),
+        "work/trees/agent-w/.git": "gitdir: elsewhere\n",
+        "work/trees/agent-w/backlog.md": item("BL-1"),
     }
     for rel, text in files.items():
         path = repo / rel
@@ -143,6 +155,16 @@ def groups(repo: Path, empty_bin: Path):
         row("other-source", "src/app.py", ALLOW, "Edit"),
         row("other-worktree-config", ".claude/worktrees/w/agentic-backlog.yaml", ALLOW),
         row("other-worktree-source", f"{r}/.claude/worktrees/w/src/app.py", ALLOW),
+        row("loop-worktree-backlog", f"{r}/.claude/worktrees/agent-w/backlog.md", BLOCK, "Edit"),
+        row("loop-worktree-config", ".claude/worktrees/agent-w/agentic-backlog.yaml", BLOCK),
+        row("loop-worktree-clone-backlog", f"{r}/.claude/worktrees/agent-c/backlog.md",
+            ALLOW, "Edit"),
+        row("worktree-elsewhere-backlog", f"{r}/work/agent-w/backlog.md", ALLOW, "Edit"),
+        row("worktree-deeper-backlog", f"{r}/work/trees/agent-w/backlog.md", ALLOW, "Edit"),
+        row("worktree-nested-repo-backlog", f"{r}/.claude/worktrees/agent-w/sub/backlog.md",
+            ALLOW, "Edit"),
+        row("worktree-own-files", f"{r}/.claude/worktrees/agent-w/.agentic-backlog/inputs/BL-1.md",
+            ALLOW, "Edit"),
         ("other-bash", {"tool_name": "Bash", "cwd": r,
                         "tool_input": {"command": "sed -i s/a/b/ backlog.md"}}, ALLOW, None),
         # The odd file_path rows: each is backlog-write-* with one fact changed.
@@ -177,13 +199,17 @@ def groups(repo: Path, empty_bin: Path):
     yield blocked("heartbeat-under-bound", [entry(7000)])
     yield blocked("second-entry", [entry(pid=dead_pid, pid_start=dead_start), entry()])
 
-    yield state([]), both("idle-empty-inflight", ALLOW)
+    def in_worktree(prefix):
+        return row(f"{prefix}-worktree-backlog", f"{r}/.claude/worktrees/agent-w/backlog.md",
+                   ALLOW, "Edit")
+
+    yield state([]), both("idle-empty-inflight", ALLOW) + [in_worktree("idle-empty-inflight")]
     yield state([entry(pid=dead_pid, pid_start=dead_start)]), both("idle-owner-gone", ALLOW)
     yield state([entry(pid_start="Mon Jan  1 00:00:00 2001")]), both("idle-pid-reused", ALLOW)
     yield state([entry(7200)]), both("idle-heartbeat-7200", ALLOW)
     yield state([entry(90000)]), both("idle-heartbeat-old", ALLOW)
     yield state([entry(-28800)]), both("idle-heartbeat-future", ALLOW)
-    yield None, both("idle-no-state", ALLOW)
+    yield None, both("idle-no-state", ALLOW) + [in_worktree("idle-no-state")]
 
     def without(key, part=None):
         made = entry()

@@ -74,7 +74,7 @@ The delivery skills, the gate, both providers and both sources are reused unchan
 |------|--------|
 | `references/backlog-parallel.md` | new: every rule of this spec that the loop follows |
 | `scripts/agentic_parallel.py` | new: `select`, `release`, `status`, `self-test` |
-| `scripts/loop_guard.py`, `scripts/loop_guard_selftest.py` | rule 4 covers loop worktrees |
+| `scripts/loop_guard.py`, `odd/P160-hooks/outcomes/evidence/files_hook_contract.py`, `hooks/fixtures/cases/` | rule 4 covers loop worktrees |
 | `skills/agentic-backlog/SKILL.md` | one `max_parallel` row in the Project config table (it is the trigger), the Reserved line without `max_parallel` and `conflict_keys`, a cut that pays for the rest |
 | `skills/workflow-status/SKILL.md` | several `inflight` entries; a `worker` entry |
 | `templates/agentic-backlog.yaml` | commented `max_parallel` example, Reserved line |
@@ -90,7 +90,7 @@ Hand-off file: the worker appends each delivery Result block as the skill prints
 
 ### 3.3 Error Model
 
-`scripts/agentic_parallel.py` exit status: 0 done; 2 usage or invalid input; 3 `release` kept the worktree; 4 a git command or a file read failed.
+`scripts/agentic_parallel.py` exit status: 0 done; 2 usage or invalid input; 3 `release` kept the worktree; 4 a git command or a file read failed (`release` answers 3 once it has found the worktree).
 
 ### 3.4 Primary API
 
@@ -101,9 +101,9 @@ python3 -I -B ".../agentic_parallel.py" status --handoff <file> --branch <b> --r
 python3 -I -B ".../agentic_parallel.py" self-test
 ```
 
-- `select` input: `{"max": <int ≥ 1>, "candidates": [{"id": "<id>", "keys": ["<name>", …] | null}, …]}`. It prints one line per candidate, in order: `parallel: run <id>`, or `parallel: wait <id> (full)`, `parallel: wait <id> (conflict key <k> with <id>)`, `parallel: wait <id> (keys unreadable)`. The first candidate always runs. `keys: null` means unreadable: such a unit runs only as the first one, and then alone.
-- `release` finds the worktree of the branch. No worktree prints `release: none <branch>`; the main checkout prints `release: main <branch>`; both exit 0 and change nothing. With uncommitted changes (tracked or untracked, not ignored) it writes `<dir>/<branch with / as ->-<UTC>.patch`, checks it with `git apply --check -R --cached`, and only then restores the worktree with `git reset --hard HEAD` and `git clean -fd` inside it. It unlocks a locked worktree, runs `git worktree remove` without `--force`, and then deletes the harness's placeholder branch `worktree-<worktree folder name>` with `git branch -d` when it exists. It prints `release: removed <branch>`, plus ` (saved <patch>)` when it wrote one, or `release: kept <branch> (<reason>)` with exit 3. Ignored files are removed with the worktree.
-- `status` prints `worker: done <branch>` when the hand-off file's last non-empty line is `worker: done`; `worker: stale <branch>` when neither the hand-off file, the worktree's files nor the branch head changed for `--stale-after` seconds; `worker: running <branch>` otherwise.
+- `select` input: `{"max": <int ≥ 1>, "candidates": [{"id": "<id>", "keys": ["<name>", …] | null}, …]}`; every `id` is a JSON string, issue numbers included. It prints one line per candidate, in order: `parallel: run <id>`, or `parallel: wait <id> (full)`, `parallel: wait <id> (conflict key <k> with <id>)`, `parallel: wait <id> (keys unreadable)`. The first candidate always runs. `keys: null` means unreadable: such a unit runs only as the first one, and then alone.
+- `release` finds the worktree of the branch. No worktree prints `release: none <branch>`; the main checkout prints `release: main <branch>`; both exit 0 and change nothing. With uncommitted changes (tracked or untracked, not ignored) it writes `<dir>/<branch with / as ->-<UTC>.patch`, checks it with `git apply --check -R --cached`, and only then restores the worktree with `git reset --hard HEAD` and `git clean -fd` inside it. It unlocks a locked worktree, runs `git worktree remove` without `--force`, and then deletes the harness's placeholder branch `worktree-<worktree folder name>` with `git branch -d` when it exists. It prints `release: removed <branch>`, plus ` (saved <patch>)` when it wrote one, or `release: kept <branch> (<reason>)` with exit 3. Ignored files are removed with the worktree. It keeps the worktree (exit 3), before touching the index, when it cannot save what is there: a file hidden from git status, staged content that differs from the working tree, a submodule folder or a nested repository.
+- `status` prints `worker: done <branch>` when the hand-off file's last non-empty line is `worker: done`; `worker: stale <branch>` when neither the hand-off file, the worktree's files nor the branch head changed for `--stale-after` seconds; `worker: running <branch>` otherwise; `worker: error <branch> (<reason>)` with exit 4 when it cannot read what it needs.
 
 ### 3.5 Configuration
 
@@ -131,38 +131,43 @@ N/A — the loop has no configuration log line.
 
 **Selection** happens after Step 1 and Step 1b, when neither used the unit.
 
-1. Candidates are the Step 2 items in order, then the Step 3 items in order, under today's eligibility, dependency, merge-queue key and `status` rules.
+1. Candidates are the Step 2 items in order, then the Step 3 items in order, under today's eligibility, dependency, merge-queue key and `status` rules. The Step 3 candidates start with each `triaged` item without a branch, map or `inflight` entry (a session died during selection): it needs no `deps: eligible` line and goes on from its stored Triage Result; a stored `NEEDS_INPUT` or `SPLIT` verdict is handled like a new one and does not end the tick. When the dependency check (`backlog-dependencies.md`) fails, no Step 3 candidate is added and the Step 2 ones are still delivered; the tick ends `STOPPED` only when there is none.
 2. Keys are the declared ones, so selection needs no triage. The loop runs `select` over the candidates and triages only new items that got `run`. A `NEEDS_INPUT` or `SPLIT` verdict is persisted, frees its slot and does not end the selection: `select` runs again without that candidate. A waiting candidate is not triaged, gets no state entry and gets its helper line in the tick report.
 3. A batch of one unit runs as today, without a worker.
 
 **Launch.**
 
 1. The coordinator ensures `.claude/worktrees/` is in `.git/info/exclude`.
-2. For each unit, in order: it chooses the branch name (`agent/<id>` or `agent/<id>-next-<n>`), creates it with `git branch <branch> origin/<default>` (`<default>` when there is no remote), sets the item `in-progress`, writes the input file, creates an empty hand-off file, and writes the `inflight` entry.
+2. For each unit, in order: it chooses the branch name (`agent/<id>` or `agent/<id>-next-<n>`), creates it with `git branch --no-track <branch> origin/<default>` (`<default>` when there is no remote), sets the item `in-progress`, writes the input file, creates an empty hand-off file, and writes the `inflight` entry.
 3. It launches all workers in one message, each with `isolation: "worktree"`.
-4. The brief of a worker holds: the absolute paths of the main checkout, the input file and the hand-off file; the branch; the instruction to run `git switch <branch>` first and to stop if it fails; the stages to run with the Skill tool in its own thread; one stage commit per stage with the skill's stage messages; every build, lint and test command under the gate lock; append each Result block to the hand-off file and end it with `worker: done`. The worker MUST NOT push, fetch, open a PR, launch `quality-gate-agent`, or write the state, the event log, the map, the backlog file or `agentic-backlog.yaml`.
-5. If the harness refuses `isolation: "worktree"`, the loop launches no worker. It keeps the first unit and undoes the others: it deletes their new branches and `inflight` entries, removes the state entry of an item that was new (it is triaged again later), and returns an ODD item to `triaged`. It delivers the first unit as today and reports `parallel: isolation unavailable`.
+4. The brief of a worker holds: the absolute paths of the main checkout, the input file and the hand-off file; the branch; the instruction to run `git switch <branch>` first and to stop if it fails; the stages to run with the Skill tool in its own thread, with `--then none` on every `agentic-odd-map` call (new item: `<input file> --out odd/<id>/ --then none`; refine: `<map path> --then none`; then `agentic-odd-deliver <map path> --next`); repository-relative paths in every Result block; one stage commit per stage with the skill's stage messages; every build, lint and test command under the gate lock and the `locks.commands` rules, locked commands in the background, a lock timeout never counting as a test failure; append each Result block to the hand-off file with a quoted heredoc and end it with `worker: done`. The worker MUST NOT push, fetch, open a PR, launch `quality-gate-agent`, or write the state, the event log, the dependency map, the backlog file or `agentic-backlog.yaml` (an ODD unit's own `map.md` is part of its delivery).
+5. If the harness refuses `isolation: "worktree"`, the loop launches no worker. It keeps the first unit and undoes the others: it deletes their new branches and `inflight` entries, removes the state entry of an item that was new, SDD or ODD (GitHub source: also its `agent:*` label; it is triaged again later), returns an ODD item that already had a map to `triaged`, and deletes all hand-off files. It checks out the existing branch of the first unit, delivers it as today and reports `parallel: isolation unavailable`.
 
 **Waiting.** When the Agent calls return inline, the coordinator goes on at once. When they run in the background:
 
 - under `/loop`, the tick ends `WAITING_BACKGROUND` with one fallback `ScheduleWakeup` of at most 900 seconds, and refreshes `heartbeat_at` of each running entry; a worker's completion notification or the wakeup resumes it;
-- under `/goal` or a single tick, it waits inside the turn, polling `status`, bounded by `ci.watch_timeout_s` per turn.
+- under `/goal` or a single tick, it waits inside the turn, polling `status` (Bash timeout 600000 ms), bounded by `ci.watch_timeout_s` per turn.
 
 **Worker entries at tick start.** These rules replace the live-owner decision and step 5 for an entry with `worker: true`.
+
+The coordinator touches a hand-off file at each launch and relaunch. It first finishes an interrupted branch rename (tick-start step 5.1) for worker entries, before `status` or `release`. After judging the old owner, it rewrites `owner` and `heartbeat_at` on every entry it takes over and persists before acting. A same-session entry with no listed running agent is dead unless `done`.
 
 `--stale-after` is the larger of `inflight.stale_after_s` and `locks.wait_s` + 3600, so a worker that waits for the gate lock is not stale.
 
 1. Owner is another live process → `STOPPED`, as today.
 2. Owner is this session → `status` decides: `done` → post-delivery; `running` → leave it; `stale` → stop the agent if it is still listed, then treat it as dead.
 3. Owner process is dead → `status` `done` → post-delivery; otherwise dead.
-4. A dead worker: `release`, then infer the next stage from the branch's commits with the orphan rule of tick-start step 6. A branch that already has a delivery commit goes to post-delivery. Otherwise increment `relaunches` and launch a worker again. More than 2 relaunches → `infra` failure of that unit.
-5. While any worker entry is `running`, the tick does only that: it refreshes heartbeats and ends `WAITING_BACKGROUND`. It starts no other unit and services no PR.
+4. A dead worker: remove its worktree's `index.lock` when no `git` process is running, `release`, then infer the next stage from the branch's commits with the orphan rule of tick-start step 6; with no commit and a map in `artifacts` the stage is `refine` when `refine_pending` or `guidance` is set, else `deliver`, never `map`. A branch that already has a delivery commit goes to post-delivery. Otherwise increment `relaunches` and launch a worker again. More than 2 relaunches → `infra` failure of that unit.
+5. While any worker entry is `running`, the tick starts no other unit and services no PR: it relaunches dead workers, refreshes heartbeats and waits (`WAITING_BACKGROUND` under `/loop`, inside the turn under `/goal` or a single tick).
+
+Any path taken from a hand-off file has a `.../.claude/worktrees/agent-*/` prefix stripped before it is recorded or passed on, to a relaunched worker too.
 
 **Post-delivery**, when no worker is running. For each unit, in item order, on its own:
 
-1. `release` its branch. `release: kept` blocks the unit as `infra` and leaves the worktree.
-2. Check out the branch in the main checkout. Copy the Result blocks from the hand-off file into the item's report, record `artifacts` from the Spec or Map Result, and emit each stage's `stage-end` and decision events. Delete the hand-off file.
+1. `release` its branch. `release: kept` blocks the unit as `infra` and leaves the worktree; `failed_stage` is set from the commits (`gate-build` when a delivery commit exists) and the report names the worktree. When the item is unblocked, Step 1b runs `release` before the checkout and leaves it `blocked` if the worktree is still kept; otherwise it does step 2 below once, deletes the hand-off file, and for `gate-build` goes on with steps 3 and 4 instead of relaunching the stage.
+2. Check out the branch in the main checkout. Copy the Result blocks from the hand-off file into the item's report, record `artifacts` from the Spec or Map Result, and emit each stage's `stage-end` and decision events. Delete the hand-off file after the write that moves the unit on or ends it; a unit blocked as `infra` keeps it.
 3. Apply today's rules for the way the delivery ended:
+   - a worker that died more than 2 times → blocked `infra`, with no gate and no retry; its entry and hand-off file are removed;
    - a spec or map `BLOCKED` → an artifact block, with no retry and no fix pass;
    - a refine that leaves no eligible outcome → Step 2 item 3 (refine PR or `needs-input`);
    - a delivery Result, or none → ODD outcome, `refine_pending` and rename (Step 2 item 5), gate steps 1–3, failure handling, push and PR, events.

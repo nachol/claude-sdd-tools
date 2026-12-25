@@ -162,10 +162,11 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `inflight.stale_after_s` | `7200` | Only for an owner on another host: an `inflight` entry whose heartbeat is older than this is treated as dead |
 | `remote.mode` | `auto` | [Remote operations](#remote-operations). `auto`: the primary command first, then its REST fallback once. `rest`: the REST forms only, for REST-only environments where only `gh api` works (the REST-mode rule there). Any other value gets a warning in the tick report and is treated as `auto` |
 | `remote.mark_ready` / `remote.mark_draft` | unset | [Remote operations](#remote-operations) (the ready/draft endpoint paragraph there). Each a mapping with `method` (`POST`, `PUT`, `PATCH` or `DELETE`) and a relative `path` (non-empty, no `..`, starting with a letter, digit or placeholder; characters `A-Za-z0-9/_.-` and the placeholders `{o}`, `{r}`, `{n}`), and no other fields: the REST request that marks a PR ready or puts it back to draft, for environments that expose one. Used in `rest` mode, and under `auto` when `gh pr ready` fails for a reason other than authentication. An invalid key gets a warning in the tick report and is treated as unset |
-| `merge_queue` | unset | When the key is present, whatever its value, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-merge-queue.md` right after this config: it validates the key and `conflict_keys` and holds what changes in Steps 1–3, triage and the end of tick |
+| `merge_queue` | unset | When the key is present, whatever its value, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-merge-queue.md` right after this config: it validates the key and `conflict_keys` (ignored without `merge_queue`) and holds what changes in Steps 1–3, triage and the end of tick |
+| `max_parallel` | `1` | Integer ≥ 1, else report `config: invalid max_parallel (<value>); using 1`. Above 1, or with a `worker: true` entry in `inflight`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-parallel.md` right after this config: it delivers units in parallel |
 | `version` | `1` | Config format version |
 
-Reserved keys are read by later versions and ignored now, without a warning: `max_parallel`, `conflict_keys`, `gate_steps`, `routing`.
+Reserved keys are read by later versions and ignored now, without a warning: `gate_steps`, `routing`.
 
 **Locks.** Lock files live in `<git common dir>/agentic-backlog/locks/` (`git rev-parse --git-common-dir`), so every session working in this repository — in this checkout or in one of its worktrees — shares them. Separate clones do not; do not run two loops on separate clones of the same repository on one machine if they must share heavy resources. **Running project commands.** Every project command the loop runs (`pre_gate`, build, lint, `preflight`, test) runs as `bash -o pipefail -c "$CMD"`, with the command passed in a variable so quotes inside it survive, and with `pipefail` so a pipe cannot hide a failing exit status. A locked command runs as `flock -E 75 -w <locks.wait_s> <lock file> bash -o pipefail -c "$CMD"`, so a whole `a && b` chain runs under the lock. Exit status **75** means the lock wait timed out: that is an `infra` failure, never a test failure. When `flock` is not available, run without the lock and note it in the report.
 
@@ -212,7 +213,7 @@ When `origin` is on a host other than `github.com` (a missing `origin` or a loca
 
 ## Inflight registry
 
-`inflight` (in `state.json`) is a write-ahead record of the stage being run. In this version at most one entry exists.
+`inflight` (in `state.json`) is a write-ahead record of the stage being run.
 
 ```json
 { "item": "<id>", "branch": "agent/<id>-O-03", "prev_branch": "agent/<id>-next-1",
@@ -227,7 +228,6 @@ When `origin` is on a host other than `github.com` (a missing `origin` or a loca
 - **After** the stage's outcome is persisted (its [stage commit](#stage-commits) is made, or its result is recorded in state), move the entry to the next stage. When the unit ends, remove the entry. A unit ends when it is `in-review`, `blocked`, `needs-input`, or advanced after a merge.
 - **Branch renames** (Step 2 item 5): commit first, then write the new name to `branch` and the old one to `prev_branch` in the entry and the item state, persist, and only then `git branch -m`.
 - Stage names: `spec` = `agentic-spec --then plan`; `implement` = `agentic-implement`; `map` = `agentic-odd-map` (create); `refine` = `agentic-odd-map` (refine); `deliver` = `agentic-odd-deliver`; `fix-pass` = a fix pass (a conflict fix pass instead runs inside `gate-build`, see [Quality gate](#quality-gate) step 2.1); `gate-build` = gate step 2 (catch-up merge, verifier integrity, `pre_gate`, build/lint/test); `gate-qga` = gate step 3; `push-pr` = [Push and PR](#push-and-pr), or the push of a fix or re-gate to an existing PR; `ci` = a CI rerun.
-- For the GitHub source, `inflight` is also kept in the local `state.json`.
 - **One machine per repository.** `inflight`, `consecutive_blocked` and the file-source state are local, so this version supports a loop on **one machine** per repository (any number of sessions there, of which only one owns a unit at a time). Two machines consuming the same GitHub source would see each other's units as orphans.
 
 ## Stage commits
@@ -519,7 +519,7 @@ The recommended goal conditions end only on `IDLE`, `STOPPED` or `ERROR` (see th
 
 **Single tick** (neither `/loop` nor `/goal`): do not call `ScheduleWakeup`. State the recommended next action in the Result.
 
-`WAITING_BACKGROUND` is reserved for loop-owned background stages that outlive a tick. This version never emits it, because no stage outlives its tick. Parsers and goal conditions should already treat it like `WAITING_EXTERNAL`.
+`WAITING_BACKGROUND`: a worker outlives the tick. Treat it like `WAITING_EXTERNAL`.
 
 ## Result
 
