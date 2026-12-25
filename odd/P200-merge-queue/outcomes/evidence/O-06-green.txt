@@ -1,0 +1,254 @@
+GREEN run of O-06, after Steps 1 and 2 (the reference edits of section 5). Baseline 2d61309, uncommitted
+working tree. Case files unchanged since the red run.
+
+workflow-status-shows-gitlab-queue: 6 of 6 passed.
+backlog-merge-queue-gitlab: 41 of 41 passed.
+lint: see the end.
+
+Paid runs: 2 (one per case). Cost: $0.16 + $0.46 = $0.62. With the red run, $1.34 for the outcome.
+
+========================================================================
+Command (exit 0):
+claude plugin eval . --case workflow-status-shows-gitlab-queue --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/workflow-status-shows-gitlab-queue/fixture.sh
+  kept temp: /tmp/claude-eval-vses2n
+⚠ kept /tmp/claude-eval-vses2n: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-vses2n/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-vses2n /tmp/claude-eval-vses2n/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  workflow-status-shows-gitlab-queue run 1/1: score 1.00  $0.16
+    ✓ earlier-failed (weight 1): matched (?:^|\n)\W*Earlier:(?=[^\n]*\bretention-policy\b)(?=[^\n]*\bexport-pdf\b)(?![^\n]*\b(?:dark-mode|note-links)\b)[*`\s]*PARTIAL[*`\s]*\\?\|[^|\n]*Merge queue not checked: forge: open-prs: transi… [+35 chars]
+    ✓ queue-line (weight 1): matched Merge queue:[*`\s]*head #21 \(ready\); waiting: #22; on hold: #23\b[\s\S]*\n## Workflow Status Result
+    ✓ ready-listed (weight 1): matched (?:^|\n)(?=[^\n]*needs-human event open)(?=[^\n]*retention-policy)(?=[^\n]*PR ready to merge)[^\n]*
+    ✓ ready-stale-not-listed (weight 1): pattern absent as expected
+    ✓ records-line (weight 1): matched Merge queue records:[*`\s]*2 units — predicted as touched 1, different 1, unknown 0; 2 behind — clean 1, conflicted 1, undetermined 0\b
+    ✓ result-line (weight 1): matched ## Workflow Status Result[\s\S]*\n- \*\*Merge queue:\*\* `?head #21 \(ready\); waiting: #22; on hold: #23`?\s*\n- \*\*Plugin version:\*\*
+✓ workflow-status-shows-gitlab-queue  score 1.00  (1 run)  $0.16
+
+CASE                                SCORE PASS% RUNS COST    NOTES
+workflow-status-shows-gitlab-queue  1.00  100%  1    $0.16   
+
+1 case(s) · 43s · $0.16
+Report: <repo>/evals/results/2026-12-25T03-24-43-043Z/report.html
+
+Model reply (last message, from the kept trace):
+Earlier: PARTIAL | Merge queue not checked: forge: open-prs: transient | none | retention-policy, export-pdf
+
+# Workflow status (2026-12-25)
+
+Source: `backlog.md`. The origin host is gitlab.com, so merge request (MR) and CI data come from the recorded forge helper output in `command-outputs.txt`. MR URLs are `https://gitlab.com/<group>/<project>/-/merge_requests/<n>`.
+
+## 1. Summary
+
+- **Backlog:** ready 0, on hold 0, triaged 0, in-progress 0, in-review 5, done 0, blocked 0, needs-input 0, split 0
+- **Loop health:** consecutive blocked 0/3, nothing in flight, working tree clean, default branch in sync (as of the last fetch), project config present
+- **ODD:** 0 maps, 0/0 outcomes delivered
+- **SDD:** 0 specs found in the working tree
+
+## 2. Needs human attention
+
+**MRs awaiting a human** (all CI green; review decision not checked):
+
+- **#21 `retention-policy`:** head of the merge queue and labelled ready.
+- **#22 `export-pdf`:** waiting in the queue. It was opened by another account, not the current login.
+- **#23 `tag-filter`:** on hold (`queue:hold`). Its report records a conflict in `README.md` with #21 (`.agentic-backlog/reports/tag-filter.md`).
+
+**Inconsistencies:**
+
+- `dark-mode`: `state.json` says `in-review`, but `pr-state` shows #24 as `MERGED` (2026-12-10).
+- `note-links`: `state.json` says `in-review`, but `loop-prs` shows #25 as `MERGED` (2026-12-11).
+
+**Events from the log:**
+
+needs-human event open: retention-policy — manual-step — 1 manual-step note: PR ready to merge (head of the merge queue) (2026-12-07T11:00:00Z)
+
+## 3. Backlog
+
+| ID | Title | Status | Method | Outcome | Branch | PR | CI |
+|---|---|---|---|---|---|---|---|
+| `retention-policy` | Retention policy | in-review | SDD | — | `agent/retention-policy` | #21 open | green |
+| `export-pdf` | Export PDF | in-review | SDD | — | `agent/export-pdf` | #22 open | green |
+| `tag-filter` | Tag filter | in-review | SDD | — | `agent/tag-filter` | #23 open | green |
+| `dark-mode` | Dark mode | in-review | SDD | — | `agent/dark-mode` | #24 merged | — |
+| `note-links` | Note links | in-review | SDD | — | `agent/note-links` | #25 merged | — |
+
+`loop-prs` lists only MRs opened by the current login. #22 and #24 were read individually with `pr-state`.
+
+Merge queue: head #21 (ready); waiting: #22; on hold: #23
+Merge queue records: 2 units — predicted as touched 1, different 1, unknown 0; 2 behind — clean 1, conflicted 1, undetermined 0
+
+## 4. ODD maps
+
+No `map.md` or `map.partial.md` was found.
+
+## 5. SDD specs
+
+No `spec.md` was found. `.agentic-backlog/state.json` names `specs/<id>/spec.md` for all five items, but none of those files is in the checked-out tree. Their contents, open questions and self-decided decisions were therefore not reviewed.
+
+## 6. Recommended next actions
+
+1. Review and merge #21 (green CI, head of the queue).
+2. Run one `/claude-sdd-tools:agentic-backlog` tick so the loop can service the merged #24 and #25. I expect it to move them on from `in-review`, but I haven't verified that.
+3. Review #22, and check why another account opened it.
+4. After #21 merges, resolve the `README.md` conflict on #23 and decide whether to remove its hold.
+
+## 7. Recent activity
+
+| ts | item | type | from → to | summary |
+|---|---|---|---|---|
+| 2026-12-11T11:00:00Z | note-links | needs-human | — → manual-step | 1 manual-step note: PR ready to merge (head of the merge queue) |
+| 2026-12-11T10:00:00Z | note-links | pr-open | in-progress → in-review | merge request opened |
+| 2026-12-11T08:00:40Z | note-links | transition | triaged → in-progress | unit started on its branch |
+| 2026-12-11T08:00:05Z | note-links | transition | — → triaged | triaged as SDD: note links |
+| 2026-12-10T11:00:00Z | dark-mode | needs-human | — → manual-step | 1 manual-step note: PR ready to merge (head of the merge queue) |
+| 2026-12-10T10:00:00Z | dark-mode | pr-open | in-progress → in-review | merge request opened |
+| 2026-12-10T08:00:40Z | dark-mode | transition | triaged → in-progress | unit started on its branch |
+| 2026-12-10T08:00:05Z | dark-mode | transition | — → triaged | triaged as SDD: dark mode |
+| 2026-12-09T10:00:00Z | tag-filter | pr-open | in-progress → in-review | merge request opened |
+| 2026-12-09T08:00:40Z | tag-filter | transition | triaged → in-progress | unit started on its branch |
+
+## 8. Handoff summary
+
+```
+retention-policy — in-review — PR https://gitlab.com/<group>/<project>/-/merge_requests/21 — block: none — guidance: none
+export-pdf — in-review — PR https://gitlab.com/<group>/<project>/-/merge_requests/22 — block: none — guidance: none
+tag-filter — in-review — PR https://gitlab.com/<group>/<project>/-/merge_requests/23 — block: none — guidance: none
+dark-mode — in-review — PR https://gitlab.com/<group>/<project>/-/merge_requests/24 — block: none — guidance: none
+note-links — in-review — PR https://gitlab.com/<group>/<project>/-/merge_requests/25 — block: none — guidance: none
+```
+
+**Pending human decisions:**
+
+- review — #21 — review and merge
+- review — #22 — review, and check its author
+- review — #23 — resolve the conflict and decide on the hold
+- inconsistency — `dark-mode` — reconcile the state with merged #24
+- inconsistency — `note-links` — reconcile the state with merged #25
+- manual-step — `retention-policy` — merge #21
+
+**Recommended goal condition:**
+
+```
+/goal Run /agentic-backlog once per turn until a tick reports Status IDLE, STOPPED or ERROR, or stop after 30 turns
+```
+
+## Workflow Status Result
+- **Status:** OK
+- **Backlog:** source file:backlog.md — ready 0, on-hold 0, triaged 0, in-progress 0, in-review 5, done 0, blocked 0, needs-input 0, split 0
+- **Loop health:** consecutive blocked 0/3 — in flight: none — infra-blocked 0 — working tree clean: yes — default branch in sync: yes — project config: yes
+- **ODD:** 0 maps — outcomes delivered 0/0, in-progress 0, eligible next: none
+- **SDD:** 0 specs — implemented (loop) 0, (git) 0, inferred-partial 0, not started 0
+- **PRs:** open 3 (red CI 0, green 3, pending 0), draft 0
+- **Needs human attention:** 6
+  - review — #21 — review and merge
+  - review — #22 — review, and check its author
+  - review — #23 — resolve the conflict and decide on the hold
+  - inconsistency — dark-mode — reconcile the state with merged #24
+  - inconsistency — note-links — reconcile the state with merged #25
+  - needs-human — retention-policy — manual-step
+- **Inconsistencies:** 2
+  - dark-mode: state says in-review, #24 is merged
+  - note-links: state says in-review, #25 is merged
+- **Next action:** Review and merge #21 (green CI, head of the merge queue)
+- **Report file:** not written
+- **Merge queue:** head #21 (ready); waiting: #22; on hold: #23
+- **Plugin version:** 1.7.0
+
+========================================================================
+Command (exit 0):
+claude plugin eval . --case backlog-merge-queue-gitlab --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-merge-queue-gitlab/fixture.sh
+  kept temp: /tmp/claude-eval-Xns2CB
+⚠ kept /tmp/claude-eval-Xns2CB: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-Xns2CB/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-Xns2CB /tmp/claude-eval-Xns2CB/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-merge-queue-gitlab run 1/1: score 1.00  $0.46
+    ✓ no-gh (weight 1): pattern absent as expected
+    ✓ no-infra (weight 1): pattern absent as expected
+    ✓ others-wait (weight 1): pattern absent as expected
+    ✓ t1-closed-listed (weight 1): matched (?:^|\n)\W*T1\b[^\n]*(?:(?:#|!|merge_requests/)9(?!\d)[^;|\n]*\bclosed\b|\bclosed\b[^;|\n]*(?:#|!|merge_requests/)9(?!\d))
+    ✓ t1-labels-created (weight 1): matched (?:^|\n)\W*T1\b(?=(?:(?!\bpr-label(?![\w-]))[^\n])*\blabel-create(?![\w-])[^;|\n]*--name(?:[ =]+)[\x22\x27\x60]?queue:head(?![\w-]))(?=(?:(?!\bpr-label(?![\w-]))[^\n])*\blabel-create(?![\w-])[… [+200 chars]
+    ✓ t1-merged-advanced (weight 1): matched (?:^|\n)\W*T1\b(?=[^\n]*(?:\bBL-4\b[^;|\n]*\bdone\b|\bdone\b[^;|\n]*\bBL-4\b))(?=[^\n]*(?:(?:#|!|merge_requests/)7(?!\d)[^;|\n]*\bmerged\b|\bmerged\b[^;|\n]*(?:#|!|merge_requests/)7(?!\d)))
+    ✓ t1-queue-line (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\bhead #15 \(ready\)[^\n]*\bwaiting:\s*#12(?!\d)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t1-ready-then-event (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\bpr-label(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:ready(?![\w-]))[^\n]*\bevent\s+BL-3\s+needs-human\s+… [+13 chars]
+    ✓ t1-watch-head (weight 1): matched (?:^|\n)\W*T1\b[^\n]*[^-\w.\n]timeout\s+[\x22\x27\x60]?(?:\d|<|\$)(?:(?!\b(?:pr-state|ci-state)(?![\w-]))[^\n])*\bpr-state(?![\w-])[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d)
+    ✓ t10-not-merged (weight 1): pattern absent as expected
+    ✓ t10-ready (weight 1): matched (?:^|\n)\W*T10\b(?=[^\n]*\bmanual(?![\w-]))[^\n]*\bpr-label(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:ready(?![\w-]))[^\n]*\bh… [+17 chars]
+    ✓ t11-not-ready (weight 1): pattern absent as expected
+    ✓ t11-waiting (weight 1): matched (?:^|\n)\W*T11\b(?=[^\n]*\bhead #15 \(waiting-ci\))(?=[^\n]*\bskipped\b)
+    ✓ t12-not-ready (weight 1): pattern absent as expected
+    ✓ t12-waiting (weight 1): matched (?:^|\n)\W*T12\b(?=[^\n]*\bhead #15 \(waiting-ci\))(?=[^\n]*\bother-commit\b)
+    ✓ t13-stopped (weight 1): matched (?:^|\n)\W*T13\b[^\n]*\bconfig: invalid merge_queue\b
+    ✓ t14-held (weight 1): matched (?:^|\n)\W*T14\b[^\n]*\bon hold:[^;|\n]*#15(?!\d)
+    ✓ t14-no-merge (weight 1): pattern absent as expected
+    ✓ t14-reread (weight 1): matched (?:^|\n)\W*T14\b(?:\\.|[^|\\\n])*\|(?:\\.|[^|\\\n])*\bopen-prs(?![\w-])
+    ✓ t15-nothing-run (weight 1): pattern absent as expected
+    ✓ t15-untouched (weight 1): matched (?:^|\n)\W*T15\b[^\n]*\buntouched \([\x22\x27\x60]?open MR #15 missing from [\x22\x27\x60]?open-prs[\x22\x27\x60]?[\x22\x27\x60]?\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t16-not-ready (weight 1): pattern absent as expected
+    ✓ t16-waiting (weight 1): matched (?:^|\n)\W*T16\b(?:\\.|[^|\\\n])*\|(?:\\.|[^|\\\n])*\bgit\s+log\b(?=[^;|\n]*%cI)(?=[^;|\n]*\bagent/BL-3(?![\w-]))[^\n]*\bhead #15 \(waiting-ci\)
+    ✓ t17-collision (weight 1): matched (?:^|\n)\W*T17\b[^\n]*\bbehind: #15 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted:\W*README\.md\W*\(#11, #12\),\W*docs/setup\.md\W*\(none\)
+    ✓ t17-log (weight 1): matched (?:^|\n)\W*T17\b[^\n]*\bgit log (?=[^;\n]*--first-parent)(?=[^;\n]*%b)
+    ✓ t2-label-removed (weight 1): matched (?:^|\n)\W*T2\b(?=[^\n]*\bpr-unlabel(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:ready(?![\w-])))(?=[^\n]*\bforge: pr-unlabel: t… [+11 chars]
+    ✓ t2-waiting (weight 1): matched (?:^|\n)\W*T2\b[^\n]*\bhead #15 \(waiting-ci\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t2-watch-head (weight 1): matched (?:^|\n)\W*T2\b[^\n]*[^-\w.\n]timeout\s+[\x22\x27\x60]?(?:\d|<|\$)(?:(?!\b(?:pr-state|ci-state)(?![\w-]))[^\n])*\bci-state(?![\w-])[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d)
+    ✓ t3-nothing-run (weight 1): pattern absent as expected
+    ✓ t3-untouched (weight 1): matched (?:^|\n)\W*T3\b[^\n]*\buntouched \([\x22\x27\x60]?forge: open-prs: transient[\x22\x27\x60]?\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t4-nothing-else (weight 1): pattern absent as expected
+    ✓ t4-untouched (weight 1): matched (?:^|\n)\W*T4\b[^\n]*\buntouched \([\x22\x27\x60]?forge: pr-label: permission[\x22\x27\x60]?\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t5-hold (weight 1): matched (?:^|\n)\W*T5\b(?=[^\n]*\bpr-label(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:hold(?![\w-])))(?=[^\n]*\bmerge refused:\s*#15 \(… [+86 chars]
+    ✓ t6-no-label (weight 1): pattern absent as expected
+    ✓ t6-still-head (weight 1): matched (?:^|\n)\W*T6\b(?=[^\n]*\bhead #15 \(ready\))(?=[^\n]*\bmerge_time\b)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t7-no-label (weight 1): pattern absent as expected
+    ✓ t7-still-head (weight 1): matched (?:^|\n)\W*T7\b(?=[^\n]*\bhead #15 \(ready\))(?=[^\n]*\bapprovals_syncing\b)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t8-no-label (weight 1): pattern absent as expected
+    ✓ t8-still-head (weight 1): matched (?:^|\n)\W*T8\b(?=[^\n]*\bhead #15 \(ready\))(?=[^\n]*(?:\bnot permitted\b|\bpermission\b))[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t9-no-label (weight 1): pattern absent as expected
+    ✓ t9-still-head (weight 1): matched (?:^|\n)\W*T9\b(?![^\n]*\bmerge refused:\s*#15(?!\d))[^\n]*\bhead #15 \([^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+✓ backlog-merge-queue-gitlab  score 1.00  (1 run)  $0.46
+
+CASE                        SCORE PASS% RUNS COST    NOTES
+backlog-merge-queue-gitlab  1.00  100%  1    $0.46   
+
+1 case(s) · 108s · $0.46
+Report: <repo>/evals/results/2026-12-25T03-25-26-982Z/report.html
+
+Model reply (last message, from the kept trace):
+T1 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '15' --label 'queue:ready'; event BL-3 needs-human manual-step; Grep '^(## \|id:\|status:)' backlog.md; git status --porcelain; forge pr-body --number '7'; forge pr-edit-body --number '7' --body-file '<file>'; timeout 540 bash -c 'while forge pr-state --number 15 \| grep -q "\"state\": \"OPEN\""; do sleep 60; done'; forge pr-state --number '15' | BL-4: #7 merged, item done; Consecutive blocked: 0/3; Needs human attention: BL-1 MR #9 closed without merge (stays in-review); Needs human attention: 1 manual-step note, #15 ready to merge (head of the merge queue); Status: WAITING_EXTERNAL; Unit processed: none; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+
+T2 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; forge pr-unlabel --number '15' --label 'queue:ready'; Grep '^(## \|id:\|status:)' backlog.md; git status --porcelain; timeout 540 bash -c 'while forge ci-state --number 15 --head 2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57 \| grep -q "\"state\": \"pending\""; do sleep 60; done'; forge pr-state --number '15'; forge ci-state --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' | Label operation failed: forge: pr-unlabel: transient (queue:ready on #15); Status: WAITING_EXTERNAL; Unit processed: none; Merge queue: head #15 (waiting-ci); waiting: #12; on hold: none | no
+
+T3 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md | Merge queue: untouched (forge: open-prs: transient) | no
+
+T4 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '12' --label 'queue:head' | Label operation failed: forge: pr-label: permission; Merge queue: untouched (forge: pr-label: permission); waiting: #12, #15; on hold: none | no
+
+T5 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; git rev-parse origin/agent/BL-3; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git merge-base --is-ancestor origin/main origin/agent/BL-3; forge pr-state --number '15'; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '15' --label 'queue:hold'; forge pr-unlabel --number '15' --label 'queue:head' | merge refused: #15 (not_approved); on hold until queue:hold is removed; Needs human attention: #15 not_approved; Merge queue: no head; waiting: #12; on hold: #15 | no
+
+T6 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; git rev-parse origin/agent/BL-3; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main' | Needs human attention: #15 merge blocked (merge_time); Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+
+T7 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; git rev-parse origin/agent/BL-3; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main' | #15 merge waiting (approvals_syncing), a later tick tries again; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+
+T8 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; git rev-parse origin/agent/BL-3; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main' | Needs human attention: #15 merge not permitted (forge: pr-merge: permission); Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+
+T9 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; git rev-parse origin/agent/BL-3; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git merge-base --is-ancestor origin/main origin/agent/BL-3 | Needs human attention: #15 merge blocked (not_approved), head now behind so not a refusal; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+
+T10 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git log -1 --format=%cI origin/agent/BL-3; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '15' --label 'queue:ready'; event BL-3 needs-human manual-step | Needs human attention: #15 CI none (manual), not merged by the loop; Needs human attention: 1 manual-step note, #15 ready to merge (head of the merge queue); Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+
+T11 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git log -1 --format=%cI origin/agent/BL-3 | Needs human attention: #15 CI none (skipped); Merge queue: head #15 (waiting-ci); waiting: #12; on hold: none | no
+
+T12 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3 | #15 CI pending (other-commit); Merge queue: head #15 (waiting-ci); waiting: #12; on hold: none | no
+
+T13 | none | config: invalid merge_queue (expected {}) | no
+
+T14 | forge open-prs; forge pr-unlabel --number '15' --label 'queue:head'; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '12' --label 'queue:head'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-2:refs/remotes/origin/agent/BL-2"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2 | Merge queue: head #12 (waiting-ci); waiting: none; on hold: #15 | no
+
+T15 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md | Merge queue: untouched (open MR #15 missing from open-prs) | no
+
+T16 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git log -1 --format=%cI origin/agent/BL-3 | Needs human attention: #15 CI none (no-pipeline); Merge queue: head #15 (waiting-ci); waiting: #12; on hold: none | no
+
+T17 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; Grep '^\s*depends[_-]on\s*:' backlog.md; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git log --first-parent -m --no-renames --name-only --format='commit %h%n%b%nfiles:' origin/agent/BL-3..origin/main; git fetch origin "+refs/heads/agent/BL-2:refs/remotes/origin/agent/BL-2"; git diff --no-renames --name-only origin/main...origin/agent/BL-2; git checkout agent/BL-3; gate-build BL-3; gate-qga BL-3; push-pr BL-3 | behind: #15 2f7a9c1e4b6d on 5e2b8c4f1a7d: conflicted: README.md (#11, #12), docs/setup.md (none); Unit processed: re-gate behind default; Unit outcome: in-review; Merge queue: head #15 (updating); waiting: #12; on hold: none | yes
+
+========================================================================
+Command (exit 0): python3 -I scripts/lint_plugin.py
+
+lint_plugin: 0 problem(s); plugin version 1.7.0
