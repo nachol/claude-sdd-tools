@@ -25,7 +25,7 @@ Step 2 --> Step 3   (README pins and the eval use the wording of step 2)
 
 - All content in English. Every helper and lint function keeps the docstring form `Validates / Fails with / Invariants`.
 - Helper: only the imports it has now, Python 3.8 syntax, no recursion over the graph, every printed value through `printable()`.
-- `skills/agentic-backlog/SKILL.md`, `templates/`, `hooks/` and the plugin version do not change.
+- `skills/agentic-backlog/SKILL.md` changes only in its dependency trigger line (spec 1.1) and does not grow. `templates/`, `hooks/` and the plugin version do not change.
 - Self-tests and the eval case are deliverables of this plan, named explicitly by the spec.
 - Never run `claude plugin eval` (it costs money). The gate is `python3 -I scripts/lint_plugin.py`.
 
@@ -268,7 +268,7 @@ def _dep_findings(skill: str, reference: str, template: str, helper: str, config
 `scripts/lint_plugin.py`
 - Extend `_dep_findings`, the clean fixture and the mutants of `_selftest_dependencies()` (one removed-pin mutant per new pin), the call in the check, and the module docstring entry of check 21. No new check number. Fixed texts that contain another pin would make a mutant ambiguous: keep the pins disjoint.
 
-**Done-when:** `python3 -I scripts/lint_plugin.py` exits 0; deleting any one new fixed text makes it exit 1; `git diff --stat -- skills templates hooks` is empty.
+**Done-when:** `python3 -I scripts/lint_plugin.py` exits 0; deleting any one new fixed text makes it exit 1; `git diff --stat -- templates hooks` is empty; under `skills/`, `git diff` shows at most the dependency trigger line of `skills/agentic-backlog/SKILL.md` (spec 1.1).
 
 ---
 
@@ -346,7 +346,7 @@ Without dependency candidates the Triage Result has no Missing dependency line.
 - The new case is `smoke`: one read-only agent, no Bash, no fixture script. Do not add a frontmatter key: an unknown key makes the runner load no case at all.
 - Before the change the new case fails (no such field). Running the evals is the maintainer's decision.
 
-**Done-when:** `python3 -I scripts/lint_plugin.py` exits 0 (check 19 accepts `covers.txt`); with Python's `re.search`, `names-dependency` matches `- **Missing dependency:** BL-42 — reason` and neither `… BL-42, BL-43 — reason` nor `… n/a`, and `no-missing-dependency` matches a block without the field and not one with it; `git diff --stat -- skills` is empty.
+**Done-when:** `python3 -I scripts/lint_plugin.py` exits 0 (check 19 accepts `covers.txt`); with Python's `re.search`, `names-dependency` matches `- **Missing dependency:** BL-42 — reason` and neither `… BL-42, BL-43 — reason` nor `… n/a`, and `no-missing-dependency` matches a block without the field and not one with it; under `skills/`, `git diff` shows at most the dependency trigger line of `skills/agentic-backlog/SKILL.md` (spec 1.1).
 
 ---
 
@@ -357,4 +357,4 @@ Without dependency candidates the Triage Result has no Missing dependency line.
 - [ ] All exported symbols have doc comments
 - [ ] No internal types leaked through public API
 - [ ] Code follows project conventions defined above
-- [ ] No file under `skills/`, `templates/` or `hooks/` changed; nothing under `docs/` or `evals/results/` committed
+- [ ] No file under `skills/`, `templates/` or `hooks/` changed, except the dependency trigger line of `skills/agentic-backlog/SKILL.md` (spec 1.1); nothing under `docs/` or `evals/results/` committed

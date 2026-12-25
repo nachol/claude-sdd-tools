@@ -74,6 +74,8 @@ It keeps every graph decision deterministic and self-tested at no cost, and need
 | `scripts/lint_plugin.py` | pins and required self-test case names of check 21 |
 | `README.md`, `CLAUDE.md` | `Item dependencies` section; check 21 sentence |
 | `evals/triage-missing-dependency/` | new case |
+| `skills/agentic-backlog/SKILL.md` | dependency trigger line |
+| `evals/triage-contract-change-routes-sdd/` | `no-missing-dependency` grader |
 
 ### 3.2 State
 
@@ -98,7 +100,7 @@ Mapping of an issue to a node:
 - id = the number as text; listed; order = ascending number (the loop's oldest first).
 - `depends-on:<n>` → a dependency; `depends-on:none` → declared, none. `<n>` that is not digits, or `none` together with an id, is `deps: error syntax <id> (labels)` (exit 3). Any `depends-on:` label makes the item declared.
 - A mistyped dependency label (any other label that starts with `depends`) is `deps: error syntax <id> (labels)` (exit 3).
-- `parent:<n>` → parent `<n>` (parent and child rules of the file source apply). A child inherits its parent's dependencies. Two `parent:` labels, a non-numeric one, a parent loop, or an open issue whose parent is not in the list is `deps: error read issues: …`.
+- `parent:<n>` → parent `<n>` (parent and child rules of the file source apply). A child inherits its parent's dependencies. Two `parent:` labels, a non-numeric one, a parent loop, or an open issue with no `agent:*` status whose parent is not in the list is `deps: error read issues: …`.
 - Status: `agent:done` → `done`; else closed → `closed`; else the `agent:*` label without its prefix; `agent:unblocked` → `ready`; no `agent:*` label → no entry. With several, `done` wins, then any other than `split`, then `split`.
 - A closed or done issue is never eligible. `hold` does not exist on GitHub.
 - From `--state`, only `dep_proposals` and `inflight` are used.
@@ -152,7 +154,7 @@ As `specs/backlog-dependencies/spec.md` 3.5. Proposed edges are drawn dotted. On
 
 ## 5. Non-Functional Requirements
 
-No new time limit: the existing 120-second timeout applies. No body text from issues reaches the helper.
+No new time limit: the existing 120-second timeout applies. The helper never uses or prints issue body text.
 
 ## 6. Internal Mapping
 
