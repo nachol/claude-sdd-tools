@@ -5953,7 +5953,7 @@ PAR_CASES: Tuple[str, ...] = (
     "release-nested-repo", "release-hidden-file", "release-sparse", "release-index-only",
     "release-submodule-folder", "release-hidden-git-folder", "release-unusual-names",
     "release-bad-patch", "release-changed", "release-placeholder", "release-placeholder-unmerged",
-    "release-git-error", "release-usage", "status-done", "status-running-handoff",
+    "release-git-error", "release-clean-fails", "release-usage", "status-done", "status-running-handoff",
     "status-running-branch", "status-running-worktree", "status-stale", "status-missing-handoff",
     "status-future-time", "status-git-error", "status-usage", "self-test-failure",
 )

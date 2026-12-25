@@ -1286,6 +1286,26 @@ def _case_release_git_error(tmp: str) -> None:
     _expect((_files(repo), _dirty(repo)), main_before)
 
 
+def _case_release_clean_fails(tmp: str) -> None:
+    """A git step that fails after the patch was written keeps the worktree and names the patch:
+    a `clean.requireForce` that is not a boolean stops `git clean` only.
+
+    Validates:  none — internal
+    Fails with: AssertionError, GitError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    repo = _repo(tmp)
+    path = _worktree(repo)
+    _change(path)
+    _git(repo, "config", "clean.requireForce", "not-a-boolean")
+    code, out = _release(repo)
+    patches = _patches(repo)
+    _expect((len(patches), os.path.isfile(patches[0]) if patches else False), (1, True))
+    _expect((code, out.startswith(f"release: kept {_UNIT} ("), out.endswith(f"; saved {patches[0]})\n"),
+             out.count("\n")), (EXIT_KEPT, True, True, 1))
+    _expect((os.path.isdir(path), len(worktrees(repo))), (True, 2))
+
+
 def _case_release_usage(tmp: str) -> None:
     """Bad arguments give exit 2 and no output.
 
@@ -1541,6 +1561,7 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("release-placeholder", _case_release_placeholder),
     ("release-placeholder-unmerged", _case_release_placeholder_unmerged),
     ("release-git-error", _case_release_git_error),
+    ("release-clean-fails", _case_release_clean_fails),
     ("release-usage", _case_release_usage),
     ("status-done", _case_status_done),
     ("status-running-handoff", _case_status_running_handoff),
