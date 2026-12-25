@@ -64,7 +64,7 @@ def verify_lines(before: str, after: str) -> List[str]: ...
     # Validates: fences closed.  Fails with: ReadError.  Invariants: pure; file order
 
 def run_verify(before: str, after: str) -> int: ...
-    # Validates: both files -> UTF-8; a missing `before` -> empty backlog
+    # Validates: both files -> UTF-8; `before` None (--new-file) -> empty backlog; a missing file is a read error
     # Fails with: ReadError -> `deps: error read <reason>`, exit 4
     # Invariants: writes no file; prints `deps: verify ok` (0) or one error line per violation (3)
 ```
@@ -111,7 +111,7 @@ Violation texts (`<n>` is the 1-based section, `<id>` its id or `?`), each passe
 | `verify-line-ending` | one LF turned into CRLF, and the reverse |
 | `verify-new-item` | no yaml block, no id, no `depends_on`, bad syntax, `status: hold`, another status, duplicate id; `status: ready` is accepted |
 | `verify-bom` | kept -> ok; dropped or added -> error |
-| `verify-missing-before` | missing `--before` accepts new items; an item without `depends_on` is still rejected |
+| `verify-missing-before` | a missing `--before` file is a read error; `--new-file` (case `verify-new-file`) stands for an empty backlog |
 | `verify-read-errors` | missing `--after`, not UTF-8, unclosed fence -> exit 4 |
 | `verify-usage` | a missing or abbreviated option -> exit 2, empty stdout |
 | `verify-no-write` | the folder listing and both files are unchanged after an ok run and a failed run |
@@ -160,7 +160,7 @@ def _dep_findings(skill, reference, template, helper, config, readme, github, tr
   - New items are numbered in the order in which the sources first name them. No id may be in the backlog, `backlog-archive.md` or `.agentic-backlog/state.json`.
   - The proposal is plain text: each `propose` line followed by its `edge` lines, existing items first in file order, then new items. Then a `mermaid` block with `graph LR` and `<dep> --> <id>`, the direction the loop's map uses.
   - Dry run: if any of Bash, Write or Edit is missing, print the proposal, then the dry-run line last, and stop.
-  - Copy: `mktemp -d`, then `cp -- "<file>" "<dir>/before.md"`. When the backlog file does not exist, make no copy; `verify` treats the missing file as empty. Restore means copying back, or deleting the file that this run created.
+  - Copy: `mktemp -d`, then `cp -- "<file>" "<dir>/before.md"` and `cmp --` of the two; write nothing unless all three succeed. When the backlog file does not exist, make no copy; `verify` takes `--new-file` instead of `--before`. Restore means copying back, or deleting the file that this run created.
   - Write with Edit, never by regenerating the file. A file created by this run starts with its first `## ` heading, with no title above it, because rule 1 compares the text before the first section. Keep the file's line endings and byte order mark.
   - Every new item has `id`, `title`, `depends_on`, a description and a `Success criteria:` list; never `status: hold`.
   - A write that is refused, for example by the loop guard while a stage runs, is reported; restore the copy and stop.

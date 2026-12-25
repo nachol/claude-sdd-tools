@@ -9,7 +9,7 @@ Both workflows share a [defensive programming baseline](references/defensive-pro
 
 ## Overview
 
-This plugin provides 5 interactive skills, 5 agentic (unattended) counterparts, an unattended backlog loop skill, a read-only workflow status skill, a human-run backlog archive skill, and 8 agents. Both workflows ensure that every piece of code:
+This plugin provides 5 interactive skills, 5 agentic (unattended) counterparts, an unattended backlog loop skill, a read-only workflow status skill, a human-run backlog planning skill, a human-run backlog archive skill, and 8 agents. Both workflows ensure that every piece of code:
 
 - comes from a well-defined specification (a full spec, or an outcome card);
 - is implemented by following a concrete plan;
@@ -125,6 +125,7 @@ If only `gh api` works in the session (porcelain `gh` subcommands are refused), 
 | [agentic-backlog](#agentic-backlog) | `/loop /agentic-backlog [...]`, `/goal ...`, or once (`claude -p`) | Consume a backlog: triage SDD/ODD, deliver, quality-gate, open one PR per unit |
 | [workflow-status](#workflow-status) | `/workflow-status [--source ...] [--item <id>] [--out <file>]`, or agents | Read-only dashboard: backlog items, ODD maps, SDD specs, PRs/CI, what needs a human, inconsistencies |
 | [backlog-archive](#backlog-archive) | `/backlog-archive [<backlog file>] [--archive <path>]` (human-run only) | Propose the finished (`done`) items of a file backlog and, after you confirm, move them to an archive file; read-only on the loop state, never commits, the loop never runs it |
+| [backlog-plan](#backlog-plan) | `/backlog-plan [<backlog file>] [<source document>...]` (human-run only) | Turn roadmaps, PRDs or design documents into backlog items, or find the dependencies of existing ones; writes the backlog file, never commits, the loop never runs it |
 
 ### Agents
 
@@ -925,7 +926,7 @@ With the file source, the loop notices that a backlog declares dependencies by s
 python3 -I -B "<plugin>/scripts/agentic_backlog_deps.py" check --backlog backlog.md --state .agentic-backlog/state.json --map .agentic-backlog/map.md
 ```
 
-**Proposals.** When some item declares dependencies and the loop is about to start a listed item that declares none, has no parent and has no recorded proposal, it asks `triage-agent` whether the item is missing one. If triage names other items, the loop records the proposal in `state.json` (`dep_proposals`), says so in its response, and the item waits on them as on declared dependencies. To confirm, write `depends_on: [...]` in the item; to reject, write `depends_on: []`. A written field always wins over a proposal. A proposal whose dependencies are all finished no longer holds the item. A proposed dependency that would close a cycle is ignored and reported.
+**Proposals.** When some item declares dependencies and the loop is about to start a listed item that declares none, has no parent and has no recorded proposal, it asks `triage-agent` whether the item is missing one. If triage names other items, the loop records the proposal in `state.json` (`dep_proposals`), says so in its response, and the item waits on them as on declared dependencies. To confirm, write `depends_on: [...]` in the item; to reject, write `depends_on: []`. A written field always wins over a proposal. To write the fields for a whole backlog at once, a person can run [backlog-plan](#backlog-plan). A proposal whose dependencies are all finished no longer holds the item. A proposed dependency that would close a cycle is ignored and reported.
 
 **GitHub labels.** With the GitHub source, dependencies are issue labels:
 
@@ -1094,6 +1095,37 @@ A precondition it cannot check (a git command that fails, or whose result it obt
 **Output:** one `propose | <id> | <title> | <pr or none>` line per done item in backlog-file order, then one `skip | <id> | duplicate id in the backlog file` line per duplicated done id (never proposed), then `archive | <archive path>`, then `backlog-archive: <n> item(s) proposed; nothing was written.`, or exactly one `backlog-archive: ... Nothing to propose` line when it stops (the skip lines, if any, precede the no-candidates line). `<n>` counts propose lines only. Without your confirmation it then prints the question line `backlog-archive: reply "confirm" to move these <n> item(s) to <archive path>, or anything else to stop.` and waits; any reply other than `confirm` prints `backlog-archive: not confirmed. Nothing was written.` After a confirmation and passing preconditions it prints the plan lines (`remove | <id>`, `append | - <id> | <title> | <pr or none>`, `remaining | <ids>`, `state | .agentic-backlog/state.json | unchanged`). The archive file is created with a `# Backlog archive` heading, or appended to, with one `- <id> | <title> | <pr or none>` line per item. Then it prints the hand-over: `run | git switch -c backlog-archive/<first id>`, `run | git add -- <backlog path> <archive path>` (exactly the two files), the `git commit`, `git push -u origin`, an `open |` line on how to open the PR, and `run | git switch <default>`. The last line is `backlog-archive: moved <n> item(s) to <archive path>; .agentic-backlog/state.json unchanged; nothing was committed.`, or `backlog-archive: dry run (Write/Edit unavailable); nothing was written.` when Write or Edit is unavailable. The archive file is written before the backlog file; a failed write prints `backlog-archive: could not write <path> (<reason>); check git diff before running this skill again. Nothing was committed.` after the plan lines, and no hand-over.
 
 **Hand-over:** Run the printed commands, merge the PR, then restart the loop if it stopped. The branch is outside `agent/`, so Reconstruction and `workflow-status` ignore it.
+
+### backlog-plan
+
+**What it does:** Turns a roadmap, PRD or design documents into items of a file backlog, or finds the `depends_on` edges of the items an existing backlog already has. It prints the proposed items and edges with a reason for each, writes them to the backlog file and checks that nothing else changed. It belongs to the backlog loop's family but is not part of a tick: the loop never runs it.
+
+**When to use it:** Only when a human asks to plan a backlog or to find its dependencies. Nothing runs it on its own.
+
+**Invocation:**
+
+```
+/backlog-plan
+/backlog-plan docs/roadmap.md
+/backlog-plan planning/backlog.md docs/prd.md docs/design.md
+```
+
+| Argument | Default | Meaning |
+|----------|---------|---------|
+| `<backlog file>` | `backlog.md` | The file-source backlog. The first argument counts as the backlog file only when it is an existing file with `## ` sections that have `id:` lines, or is named `backlog.md` |
+| `<source document>` | none | A document to turn into items; repeatable |
+
+**Rules:**
+
+- Human-run only: the loop never runs it, and no agent runs it on its own initiative.
+- It works on the file source only; a `github:` source is refused.
+- It proposes only for unanalyzed items (no dependency key) and for new items. An existing item is never reordered, removed or held, and an item with a `depends_on` key, whatever its value, stays byte for byte.
+- An edge means the item cannot start without the other one. Priority or preferred order is not a dependency.
+- The proposal is printed before any write, and running the skill is the request to write. An existing file is copied and compared first, and nothing is written unless that succeeds. Then `scripts/agentic_backlog_deps.py verify --before <copy> --after <file>` (`--new-file` instead of `--before` when the run creates the file) accepts only a new `depends_on` key after the last non-blank line of the yaml block of an item that had none, and new items appended at the end, with no `## `, `id:` or `status:` line at column 0 outside their heading and yaml block; otherwise the file is restored.
+- After writing, it runs `check` and prints any `deps: error` lines (unknown ids, cycles) for you to fix in review.
+- Without Bash, Write or Edit it is a dry run: it prints the proposal and writes nothing.
+- It never commits, branches or pushes. Review the change with `git diff`.
+- To reject an edge, keep the key and write `[]` (when other edges remain, remove just that entry). Deleting the whole `depends_on` key brings the proposal back.
 
 ### Hook
 
@@ -1491,8 +1523,10 @@ claude-sdd-tools/
 │   │   └── SKILL.md           # Unattended backlog loop skill
 │   ├── workflow-status/
 │   │   └── SKILL.md           # Read-only workflow status skill
-│   └── backlog-archive/
-│       └── SKILL.md           # Human-run backlog archive skill
+│   ├── backlog-archive/
+│   │   └── SKILL.md           # Human-run backlog archive skill
+│   └── backlog-plan/
+│       └── SKILL.md           # Human-run backlog planning skill
 ├── agents/
 │   ├── plan-agent.md          # Planning agent
 │   ├── implement-agent.md     # Step implementation agent

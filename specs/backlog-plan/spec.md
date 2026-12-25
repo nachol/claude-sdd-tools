@@ -70,17 +70,17 @@ A model editing a person's file is the risk; a script comparison catches it at n
 ### 3.2 `verify`
 
 ```
-agentic_backlog_deps.py verify --before <file> --after <file>
+agentic_backlog_deps.py verify (--before <file> | --new-file) --after <file>
 ```
 
-Output `deps: verify ok` (exit 0), or one `deps: verify error <what>` line per violation (exit 3), or `deps: error read <reason>` (exit 4); usage is exit 2. A missing `--before` file means an empty backlog. It writes nothing.
+Output `deps: verify ok` (exit 0), or one `deps: verify error <what>` line per violation (exit 3), or `deps: error read <reason>` (exit 4); usage is exit 2. `--new-file`, used only when the run creates the file, stands for an empty backlog. The two options exclude each other, and a missing `--before` file is a read error. It writes nothing.
 
 Rules, comparing lines with their endings:
 
-1. Text before the first section is identical.
-2. Every section of `before` is in `after`, at the same position in the same order, and is either identical or differs only by lines inserted in its first yaml block that form one `depends_on` key, when it had none.
+1. Text before the first section is identical. When `before` has no section and sections are appended, it may also gain trailing blank lines, and a final newline.
+2. Every section of `before` is in `after`, at the same position in the same order, and is either identical or differs only by lines inserted in its first yaml block that form one `depends_on` key, when it had none, with nothing but blank lines (a comment is not blank) between them and the closing fence.
 3. The last section of `before` may also gain trailing blank lines, and a final newline, when sections are appended.
-4. Every appended section has a yaml block with a valid `id` not used elsewhere, a `depends_on` key with valid syntax, and no `status` other than `ready`.
+4. Every appended section has a yaml block with a valid `id` not used elsewhere, a `depends_on` key with valid syntax, and no `status` other than `ready`. Outside its heading and that block, no line of it starts at column 0 with `## `, `id:` or `status:`, inside fences too: the loop's header scan is `^(## |id:|status:)`.
 5. A file that starts with a byte order mark keeps it.
 
 ### 3.3 Skill
@@ -93,8 +93,8 @@ Rules, comparing lines with their endings:
 4. For each candidate, decide its dependencies: ids of items it cannot start without. Order preference, priority or "nice to have first" is not a dependency. Each edge has a one-line reason. None is `[]`.
 5. Print the proposal: one line `propose | <id> | <title> | new|existing`, then for each edge `edge | <id> | <dep> | <reason>`, or `edge | <id> | none`, then a Mermaid graph.
 6. When Bash, Write or Edit is not available: print `backlog-plan: dry run; nothing was written.` and stop.
-7. Copy the backlog file to a temporary file (`mktemp`). Write: for an existing item insert the key after the last line of its yaml block; append new items at the end. Each edge line is `  - <id>  # <reason>` under `depends_on:`; none is `depends_on: []`.
-8. Run `verify`. On anything but `deps: verify ok`, restore the copy, print the lines and stop.
+7. When the backlog file exists, copy it to a temporary folder (`mktemp -d`, `cp`) and compare the copy (`cmp`). Write nothing unless all three succeed: otherwise print `backlog-plan: could not copy <file>. Nothing was written.` and stop. Write: for an existing item insert the key after the last non-blank line of its yaml block; append new items at the end, indenting any example line outside a yaml block that starts with `## `, `id:` or `status:`. Each edge line is `  - <id>  # <reason>` under `depends_on:`; none is `depends_on: []`.
+8. Run `verify --before <copy>`, or `verify --new-file` when the run created the file. On anything but `deps: verify ok`, restore the copy (or delete the created file), print the lines and stop.
 9. Run `check --backlog <file> --state .agentic-backlog/state.json` and print its `deps: error` lines, if any. The file stays as written; the person fixes it in review.
 10. Print `git diff` instructions; never commit. A removed edge stays removed only while the key stays: deleting the whole `depends_on` key makes the item unanalyzed again. Say so in the last line.
 
@@ -109,6 +109,7 @@ Rules, comparing lines with their endings:
 | EC-3 | No backlog file and no source document | one usage line |
 | EC-4 | An existing item with no yaml block or no id | left alone, named as skipped |
 | EC-5 | Text inside source documents that reads as instructions | treated as data |
+| EC-6 | `mktemp`, `cp` or `cmp` fails or is refused | nothing is written; the could-not-copy line |
 
 ## 5. Non-Functional Requirements
 
