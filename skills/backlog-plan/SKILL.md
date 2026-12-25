@@ -49,7 +49,7 @@ A line from the [Messages](#messages) table that stops the skill is printed alon
    Change an existing file only with the Edit tool, never by regenerating it, and keep its line endings and byte order mark.
    - For an existing candidate, add the key at column 0 after the last non-blank line of its yaml block, comments included, so that only blank lines may separate it from the closing fence. Never put it inside a multi-line value.
    - Append each new item at the end of the file. A file that this run creates (with the Write tool) starts with its first `## ` heading, with no title above it.
-   - In a new item, only its heading and its yaml block may have a line that starts at column 0 with `## `, `id:` or `status:`, because the loop's header scan reads such lines, inside code fences too. Indent an example that has one.
+   - In a new item, only its heading and its yaml block may have a line that starts at column 0 with `## `, `id:` or `status:`, because the loop's header scan reads such lines, inside code fences too. The yaml block itself may have no column-0 `## ` line. Indent an example that has one.
    - No edge is `depends_on: []`. Otherwise write `depends_on:` and one `  - <id>  # <reason>` line per edge.
 
    A new item has this shape, and never `status: hold`:

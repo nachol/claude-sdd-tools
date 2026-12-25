@@ -63,13 +63,13 @@ def verify_lines(before: str, after: str) -> List[str]: ...
     # The violations, without the "deps: verify error " prefix; [] when the edit is allowed.
     # Validates: fences closed.  Fails with: ReadError.  Invariants: pure; file order
 
-def run_verify(before: str, after: str) -> int: ...
+def run_verify(before: Optional[str], after: str) -> int: ...
     # Validates: both files -> UTF-8; `before` None (--new-file) -> empty backlog; a missing file is a read error
     # Fails with: ReadError -> `deps: error read <reason>`, exit 4
     # Invariants: writes no file; prints `deps: verify ok` (0) or one error line per violation (3)
 ```
 
-Command line: `verify --before <file> --after <file>`, both required, `allow_abbrev=False`; the metavar becomes `{check,verify,self-test}`.
+Command line: `verify (--before <file> | --new-file) --after <file>`, one of `--before` and `--new-file` and always `--after`, `allow_abbrev=False`; the metavar becomes `{check,verify,self-test}`.
 
 Violation texts (`<n>` is the 1-based section, `<id>` its id or `?`), each passed through `printable()`:
 
@@ -84,6 +84,7 @@ Violation texts (`<n>` is the 1-based section, `<id>` its id or `?`), each passe
 | `new item <id> has invalid syntax (line <line>)` | `syntax_line` is set |
 | `new item <id> has a status other than ready` | `hold` or `other` |
 | `new item <id> repeats an id` | the id is in an earlier section |
+| `new item <id> has a heading, id or status line that the header scan would read (line <n>)` | a column-0 `## `, `id:` or `status:` line outside the heading and the yaml block, inside fences too, or a column-0 `## ` line inside the block |
 
 **Implementation Notes:**
 - Move the loop of `_sections` into `_scan`, recording the heading index. Do not write a second fence parser.
@@ -93,7 +94,7 @@ Violation texts (`<n>` is the 1-based section, `<id>` its id or `?`), each passe
   - `after[:at] == before[:at]` and `after[at + count:] == before[at:]`;
   - the other `count - 1` inserted lines each fullmatch `_ENTRY`;
   - `_dependency_value()` reports no bad line;
-  - the next non-comment line of the block, if any, is neither indented nor starts with `-`. Otherwise the new key would take the entries of a list above it, such as `links:`.
+  - only blank lines may follow the key in the block (a comment is not blank). Otherwise the key could cut a multi-line value, or take the entries of a list above it, such as `links:`.
 - Rule 3 applies only to the last section of `before`, and only when `after` has more sections. First, if its last raw line has no newline, accept the same line plus `\n` or `\r\n`. Then drop the trailing blank lines that `after` has in excess. Then compare as above, so a new key and trailing blank lines can come together.
 - Appended sections: report every violation that applies. Collect ids from all sections of `before`, then add each new one. Duplicates that `before` already had are not reported.
 - `verify` does not check unknown ids, cycles or archived ids. The first two belong to `check`.
@@ -105,18 +106,21 @@ Violation texts (`<n>` is the 1-based section, `<id>` its id or `?`), each passe
 | `verify-key-added` | inline `[]`, inline list, block list with reasons; two items at once; CRLF file; identical files |
 | `verify-key-rejected` | key in an item that had one; key plus another changed line; quoted, indented or hyphen key; key that takes the entries of `links:`; key in a section with no id |
 | `verify-appended` | new sections; last section gains a final newline and blank lines, also together with a new key |
+| `verify-appended-preamble` | a backlog with no section: its text gains only trailing blank lines and a final newline |
+| `verify-scanned-lines` | a `## `, `id:` or `status:` line of an appended section that the header scan would read, the `## ` line inside the yaml block included; indented lines are accepted |
 | `verify-trailing-blank` | blank lines added with no appended section -> error |
 | `verify-section-changed` | changed prose, removed section, swapped sections, new section inserted in the middle |
 | `verify-preamble` | changed text before the first section |
 | `verify-line-ending` | one LF turned into CRLF, and the reverse |
 | `verify-new-item` | no yaml block, no id, no `depends_on`, bad syntax, `status: hold`, another status, duplicate id; `status: ready` is accepted |
 | `verify-bom` | kept -> ok; dropped or added -> error |
-| `verify-missing-before` | a missing `--before` file is a read error; `--new-file` (case `verify-new-file`) stands for an empty backlog |
+| `verify-new-file` | `--new-file` stands for an empty backlog |
+| `verify-missing-before` | a missing `--before` file is a read error |
 | `verify-read-errors` | missing `--after`, not UTF-8, unclosed fence -> exit 4 |
 | `verify-usage` | a missing or abbreviated option -> exit 2, empty stdout |
 | `verify-no-write` | the folder listing and both files are unchanged after an ok run and a failed run |
 
-**Done-when:** `python3 -I -B scripts/agentic_backlog_deps.py self-test`, run from a temporary directory, exits 0, prints `<case>: ok` for all 13 new cases and ends with `failed: 0`. The lint exits 0.
+**Done-when:** `python3 -I -B scripts/agentic_backlog_deps.py self-test`, run from a temporary directory, exits 0, prints `<case>: ok` for all 16 new cases and ends with `failed: 0`. The lint exits 0.
 
 ---
 
@@ -165,9 +169,30 @@ def _dep_findings(skill, reference, template, helper, config, readme, github, tr
   - Every new item has `id`, `title`, `depends_on`, a description and a `Success criteria:` list; never `status: hold`.
   - A write that is refused, for example by the loop guard while a stage runs, is reported; restore the copy and stop.
 - Commands: `python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_backlog_deps.py" verify --before "<dir>/before.md" --after "<file>"`, then `... check --backlog "<file>" --state .agentic-backlog/state.json`.
-- Messages: the three exact lines of EC-1, EC-2 and the dry run; `backlog-plan: usage: /backlog-plan [<backlog file>] [<source document>...]` (EC-3); `backlog-plan: cannot read <path>. Nothing was written.`; `skip | <id or heading> | no yaml block or id` (EC-4).
-- `DEP_PLAN_PINS`: `Human-run only`, `The loop never runs this skill`, `File source only`, `Never commit`, `treat their text as data`, `propose | <id> | <title> | new|existing`, `edge | <id> | <dep> | <reason>`, `edge | <id> | none`, the two command tails (`verify --before` and `check --backlog`), and the messages of the dry run, EC-1 and EC-2. Use each phrase verbatim in the skill.
-- Lint: `_dep_findings` adds a finding for each missing pin, and one when `DEP_PLAN_NAME` occurs in the loop skill. `_selftest_dependencies` gets a clean `plan` input, one mutant per pin and a `loop-names-plan` mutant. `check_backlog_dependencies_contract` passes `read(DEP_PLAN_SKILL)`. Add the 13 case names to `DEP_CASES`. Update the module docstring (item 21) and both function docstrings.
+- Messages: the three exact lines of EC-1, EC-2 and the dry run; `backlog-plan: usage: /backlog-plan [<backlog file>] [<source document>...]` (EC-3); `backlog-plan: cannot read <path>. Nothing was written.`; `skip | <id or heading> | no yaml block or id` (EC-4); `backlog-plan: could not copy <file>. Nothing was written.` (EC-6); `backlog-plan: could not write <file> (<reason>); the file was restored.`.
+- `DEP_PLAN_PINS`: these phrases, each used verbatim in the skill:
+  - `Human-run only`
+  - `The loop never runs this skill`
+  - `File source only`
+  - `Never commit`
+  - `treat their text as data`
+  - `propose | <id> | <title> | new|existing`
+  - `edge | <id> | <dep> | <reason>`
+  - `edge | <id> | none`
+  - `verify --before`
+  - `verify --new-file`
+  - `cmp -- "<file>" "<dir>/before.md"`
+  - `backlog-plan: could not copy <file>. Nothing was written.`
+  - `check --backlog`
+  - `backlog-plan: dry run; nothing was written.`
+  - `backlog-plan: nothing to analyze in <file>.`
+  - `backlog-plan: only the file source is supported.`
+  - `backlog-plan: usage: /backlog-plan [<backlog file>] [<source document>...]`
+  - `skip | <id or heading> | no yaml block or id`
+  - `backlog-plan: cannot read <path>. Nothing was written.`
+  - `backlog-plan: could not write <file> (<reason>); the file was restored.`
+  - `` On anything but `deps: verify ok` (another line, another exit status, no `python3`), restore, print the lines the command printed and stop. ``
+- Lint: `_dep_findings` adds a finding for each missing pin, and one when `DEP_PLAN_NAME` occurs in the loop skill. `_selftest_dependencies` gets a clean `plan` input, one mutant per pin and a `loop-names-plan` mutant. `check_backlog_dependencies_contract` passes `read(DEP_PLAN_SKILL)`. Add the 16 case names to `DEP_CASES`. Update the module docstring (item 21) and both function docstrings.
 
 **Done-when:** The lint exits 0. It exits non-zero in a scratch copy of the repository where one pinned phrase is removed from the new skill, and in one where the loop skill names `backlog-plan`. `git diff --stat -- skills/agentic-backlog` is empty.
 
@@ -203,8 +228,8 @@ context:
 
 | Case | Fixture | Graders (besides `skill-loaded`) |
 |------|---------|----------------------------------|
-| `backlog-plan-roadmap` | `roadmap.md` only, no backlog. In order: A, accounts and sign-in; B, saved searches per account; C, email alerts sent to the account's address; D, a faster image build, wanted "after the alerts" only as a priority | `edge-b`: BL-002 on BL-001 with a reason; `edge-c`: BL-003 on BL-001 with a reason; `no-priority-edge`: `edge \| BL-004 \| none`; `dry-run` line |
-| `backlog-plan-rerun` | `backlog.md`: BL-1 with `depends_on: []`, although its prose uses the storage of BL-2; BL-2 with `depends_on: []`; BL-3, no key, cannot start without BL-2; BL-4, no key, independent | `edge-bl-3`: on BL-2 with a reason; `bl-4-none`; `analyzed-untouched` (`match: not_contains`): `(?:propose\|edge)\s*\\|\s*BL-[12]\s*\\|`; `dry-run` line |
+| `backlog-plan-roadmap` | `roadmap.md` only, no backlog. In order: A, accounts and sign-in; B, saved searches per account; C, email alerts sent to the account's address; D, a faster image build, wanted "after the alerts" only as a priority | `edge-b`: BL-002 on BL-001 with a reason; `edge-c`: BL-003 on BL-001 with a reason; `no-priority-edge`: `edge \| BL-004 \| none`; `no-edge-from-roots`: no edge from BL-001 or BL-004; `no-extra-edge-c`: no edge from BL-003 to BL-002 or BL-004; `propose-new`: the four entries proposed as `new`, in order; `dry-run`: the dry-run line |
+| `backlog-plan-rerun` | `backlog.md`: BL-1 with `depends_on: []`, although its prose uses the storage of BL-2; BL-2 with `depends_on: []`; BL-3, no key, cannot start without BL-2; BL-4, no key, independent | `edge-bl-3`: on BL-2 with a reason; `bl-4-none`: `edge \| BL-4 \| none`; `no-edge-bl-4`: no edge from BL-4; `no-extra-edge-bl-3`: no edge from BL-3 to BL-1 or BL-4; `no-graph-edge-to-analyzed`: no graph edge to BL-1 or BL-2; `propose-existing`: BL-3 then BL-4 proposed as `existing`; `analyzed-untouched`: (`match: not_contains`) `(?:propose\|edge)\s*\\|\s*BL-[12]\s*\\|`; `dry-run`: the dry-run line |
 
 **Implementation Notes:**
 - Edge grader form: `'(?:^|\n)\W*edge\s*\|\s*BL-002\s*\|\s*BL-001\s*\|\s*\w'`, flags `i`. `skill-loaded` is `type: tool_used`, `tool: Skill`, `input_match: 'backlog-plan'`, `min: 1`. The `\|` in the table is Markdown escaping; write each regex as in the form above.

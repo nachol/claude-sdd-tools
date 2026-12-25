@@ -5652,6 +5652,11 @@ DEP_PLAN_PINS: Tuple[str, ...] = (
     "backlog-plan: dry run; nothing was written.",
     "backlog-plan: nothing to analyze in <file>.",
     "backlog-plan: only the file source is supported.",
+    "backlog-plan: usage: /backlog-plan [<backlog file>] [<source document>...]",
+    "skip | <id or heading> | no yaml block or id",
+    "backlog-plan: cannot read <path>. Nothing was written.",
+    "backlog-plan: could not write <file> (<reason>); the file was restored.",
+    "On anything but `deps: verify ok` (another line, another exit status, no `python3`), restore, print the lines the command printed and stop.",
 )
 DEP_TEMPLATE = "templates/backlog.md"
 DEP_GREP = re.compile(r"^\s*depends[_-]on\s*:")

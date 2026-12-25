@@ -80,7 +80,7 @@ Rules, comparing lines with their endings:
 1. Text before the first section is identical. When `before` has no section and sections are appended, it may also gain trailing blank lines, and a final newline.
 2. Every section of `before` is in `after`, at the same position in the same order, and is either identical or differs only by lines inserted in its first yaml block that form one `depends_on` key, when it had none, with nothing but blank lines (a comment is not blank) between them and the closing fence.
 3. The last section of `before` may also gain trailing blank lines, and a final newline, when sections are appended.
-4. Every appended section has a yaml block with a valid `id` not used elsewhere, a `depends_on` key with valid syntax, and no `status` other than `ready`. Outside its heading and that block, no line of it starts at column 0 with `## `, `id:` or `status:`, inside fences too: the loop's header scan is `^(## |id:|status:)`.
+4. Every appended section has a yaml block with a valid `id` not used elsewhere, a `depends_on` key with valid syntax, and no `status` other than `ready`. Outside its heading and that block, no line of it starts at column 0 with `## `, `id:` or `status:`, inside fences too: the loop's header scan is `^(## |id:|status:)`. Inside that block, no line starts at column 0 with `## ` either.
 5. A file that starts with a byte order mark keeps it.
 
 ### 3.3 Skill

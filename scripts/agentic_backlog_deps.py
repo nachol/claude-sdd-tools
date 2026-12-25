@@ -1003,7 +1003,8 @@ def _only_key_added(before: List[str], after: List[str], block: List[Tuple[int, 
 
 def _scanned_lines(raw: List[str], section: Section) -> List[int]:
     """The 1-based file lines of an appended section that the loop's header scan would read,
-    other than its heading and its first `yaml` block. `raw` are the lines of the section.
+    other than its heading and the lines of its first `yaml` block; a column-0 `## ` line inside
+    that block counts too. `raw` are the lines of the section.
 
     Validates:  none — internal
     Fails with: never fails
@@ -1067,7 +1068,7 @@ def verify_lines(before: str, after: str) -> List[str]:
         if node.id in ids:
             found.append(f"{item} repeats an id")
         ids.add(node.id)
-        found += [f"{item} has a heading, id or status line outside its yaml block (line {number})"
+        found += [f"{item} has a heading, id or status line that the header scan would read (line {number})"
                   for number in _scanned_lines(new_parts[position], section)]
     return [printable(each) for each in found]
 
@@ -2695,7 +2696,8 @@ def _case_verify_appended_preamble(tmp: str) -> None:
 
 
 def _case_verify_scanned_lines(tmp: str) -> None:
-    """An appended section has no line for the header scan outside its heading and block.
+    """An appended section has no line for the header scan but its heading and, in its block,
+    `id:` and `status:`.
 
     Validates:  none — internal
     Fails with: AssertionError, OSError
@@ -2704,7 +2706,7 @@ def _case_verify_scanned_lines(tmp: str) -> None:
     before = _backlog("id: A")
     head = before + "## New\n\n```yaml\nid: N\nstatus: ready\ndepends_on: []\n```\n\n"
     first = len(head.split("\n"))
-    error = "new item N has a heading, id or status line outside its yaml block (line {})"
+    error = "new item N has a heading, id or status line that the header scan would read (line {})"
     for line in ("## Sub", "id: Z", "status: done"):
         _verify(tmp, before, f"{head}~~~\n{line}\n~~~\n", error.format(first + 1))
         _verify(tmp, before, f"{head}~~~\n  {line}\n~~~\n")
