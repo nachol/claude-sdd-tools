@@ -13,6 +13,7 @@ You are a Principal Engineer who has run both spec-driven and outcome-driven del
 
 - The backlog item: ID, title, description, and any linked documents (read every linked document that is reachable from the repository or session).
 - Repository context: you may read the codebase to judge whether the item touches a public contract, a persisted format, or an existing flow.
+- Optional: a list of dependency candidates (id and title of other backlog items).
 
 ## The methods you route to
 
@@ -44,6 +45,10 @@ Apply the criteria mechanically. Two runs on the same item must reach the same v
   - `M` — a few outcomes or a multi-file feature (a few days).
   - `L` — many outcomes or a multi-component change (a week or more). An `L` item that could be split by criterion 2 should have been SPLIT.
 
+## Missing dependency
+
+Only when the prompt lists dependency candidates: name a candidate only when this item cannot be delivered or verified until that candidate is done, for example because it uses something that the candidate creates. A shared topic or a preferred order is not a dependency. When unsure, write `n/a`. This field never changes the verdict, confidence or size.
+
 ## Workflow
 
 1. Read the item and all reachable linked documents in full.
@@ -71,6 +76,7 @@ Your final message is parsed by the invoking skill. Keep the criteria walk-throu
 - **Reasons:** <criteria that fired, quoting the item>
 - **Split proposal:** <SPLIT only: child items, each with title + expected outcome>
 - **Missing input:** <NEEDS_INPUT only: concrete questions>
+- **Missing dependency:** <only when the prompt lists dependency candidates: id[, id…] — reason; or n/a>
 ```
 
-For verdicts other than SPLIT and NEEDS_INPUT, write `n/a` in the fields that do not apply.
+For verdicts other than SPLIT and NEEDS_INPUT, write `n/a` in the fields that do not apply. Without a list of dependency candidates in the prompt, leave the `Missing dependency` line out, not `n/a`.

@@ -81,11 +81,15 @@ Checks, with the standard library only:
       run from a temporary directory, passes with every named case; the File source section of
       the agentic-backlog skill has the dependency trigger line right after the Invalid item
       line; references/backlog-dependencies.md carries the check and map commands and the
-      eligibility, failure and map rules; templates/backlog.md has the commented
+      eligibility, failure and map rules, those of proposals and of the GitHub source;
+      references/backlog-github-source.md has the dependency trigger and the `parent:` label of
+      split children; agents/triage-agent.md has the `Missing dependency` field and its
+      leave-out rule; templates/backlog.md has the commented
       `# depends_on: [BL-001]` example and no line that fires the trigger's Grep; the helper
       imports exactly its pinned standard-library modules and parses as Python 3.8;
       templates/agentic-backlog.yaml has no `depends_on`; README.md has the 'Item dependencies'
-      section with its `--archive`, quoted-key and Python 3.8 limits; self-tested on every run.
+      section with its `--archive`, quoted-key and Python 3.8 limits, the GitHub labels, the
+      1000-issue limit and the missing PR links of the GitHub map; self-tested on every run.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -5568,10 +5572,14 @@ DEP_CASES: Tuple[str, ...] = (
     "parse-list-fence", "parse-fence-kinds", "line-status", "line-state-over-hold",
     "line-duplicate-dependency", "line-cycle-shortest", "line-large", "line-sanitized",
     "fin-split-triaged-parent", "map-class-statuses", "map-no-write", "self-test-failure",
+    "prop-unanalyzed", "prop-waiting", "prop-declared-overrides", "prop-cycle",
+    "prop-ignored-ids", "prop-inherited", "prop-exit-3", "prop-state-invalid", "prop-map",
+    "gh-labels", "gh-status", "gh-closed", "gh-parent", "gh-label-errors", "gh-read-errors",
+    "gh-pull-request", "gh-state-fields", "gh-map", "gh-usage",
 )
 DEP_REF = "references/backlog-dependencies.md"
 DEP_TRIGGER = (
-    r"- **Dependencies.** After tick-start step 8, and again if a later fast-forward in this tick changes it, Grep the backlog file for `^\s*depends[_-]on\s*:`. On a match or a Grep error, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once, because it filters `eligible_items()`, can stop the tick in Step 3 and adds a map of the backlog."
+    r"- **Dependencies.** After tick-start step 8, and again if a later fast-forward in this tick changes it, Grep the backlog file for `^\s*depends[_-]on\s*:`. On a match, a Grep error or a non-empty `dep_proposals` in `state.json`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once, because it decides what may start."
 )
 DEP_INVALID_START = "- **Invalid item.**"
 DEP_REF_PINS: Tuple[str, ...] = (
@@ -5593,6 +5601,30 @@ DEP_REF_PINS: Tuple[str, ...] = (
     "never write the backlog file",
     "Before the check, first write to `state.json` every status that this tick has changed:"
     " the script reads that file, not what you know.",
+    "check --issues .agentic-backlog/issues.json --state .agentic-backlog/state.json",
+    "| `deps: unanalyzed <id>` |",
+    "| `deps: proposal ignored <id> on <dep> (cycle)` |",
+    "dependency proposed: <id> on <dep>, … — confirm by writing depends_on in the item ([] rejects)",
+    "set no status and create no item entry",
+    "Do not triage it again",
+    "Never remove a `dep_proposals` entry",
+    "never set a `depends-on:` label",
+    'gh issue list --label "<label>" --state all --limit 1000 --json number,title,state,labels',
+    "A failed fetch counts as a failed check",
+)
+DEP_GITHUB_PINS: Tuple[str, ...] = (
+    "- **Dependencies.** When an issue that the tick listed has a label that starts with"
+    " `depends` (in any case, leading spaces ignored; a mistyped one included) or with `parent:`, or `dep_proposals` in"
+    " `.agentic-backlog/state.json` is not empty, read"
+    " `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once.",
+    "`parent:<parent number>`",
+)
+DEP_TRIAGE = "agents/triage-agent.md"
+DEP_TRIAGE_PINS: Tuple[str, ...] = (
+    "- **Missing dependency:** <only when the prompt lists dependency candidates:"
+    " id[, id…] — reason; or n/a>",
+    "Without a list of dependency candidates in the prompt, leave the `Missing dependency`"
+    " line out",
 )
 DEP_TEMPLATE = "templates/backlog.md"
 DEP_GREP = re.compile(r"^\s*depends[_-]on\s*:")
@@ -5608,6 +5640,8 @@ DEP_README_PINS: Tuple[str, ...] = (
     "A custom archive path (`--archive`) is not seen",
     "`python3` 3.8 or later is required",
     "A backlog whose only dependency keys are quoted is not noticed",
+    "`depends-on:<n>`", "`depends-on:none`", "`parent:<n>`", "fewer than 1000 issues",
+    "The GitHub map has no PR links",
 )
 
 
@@ -5634,7 +5668,7 @@ def _dep_helper_findings(helper: str) -> List[str]:
 
 
 def _dep_findings(skill: str, reference: str, template: str, helper: str, config: str,
-                  readme: str) -> List[Tuple[str, str]]:
+                  readme: str, github: str, triage: str) -> List[Tuple[str, str]]:
     """Pure core of check 21's text rules: (repo-relative file, message without DEP_PREFIX).
 
     Validates:  none — internal, unreadable text arrives as ""
@@ -5648,9 +5682,9 @@ def _dep_findings(skill: str, reference: str, template: str, helper: str, config
                for line, following in zip(body, body[1:])):
         found.append((BSCAN_SKILL, "File source has no dependency trigger line right after "
                                    "the Invalid item line"))
-    for pin in DEP_REF_PINS:
-        if pin not in reference:
-            found.append((DEP_REF, f"missing '{pin}'"))
+    for rel, text, pins in ((DEP_REF, reference, DEP_REF_PINS), (GH_REF, github, DEP_GITHUB_PINS),
+                            (DEP_TRIAGE, triage, DEP_TRIAGE_PINS)):
+        found += [(rel, f"missing '{pin}'") for pin in pins if pin not in text]
     lines = template.splitlines()
     if not any(line.startswith(DEP_TEMPLATE_LINE) for line in lines):
         found.append((DEP_TEMPLATE, f"no line starts with '{DEP_TEMPLATE_LINE}'"))
@@ -5685,6 +5719,8 @@ def _selftest_dependencies() -> List[str]:
         "helper": helper,
         "config": "commands:\n",
         "readme": readme,
+        "github": "\n".join(DEP_GITHUB_PINS),
+        "triage": "\n".join(DEP_TRIAGE_PINS),
     }
     mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
         ("trigger-missing", "skill", clean["skill"].replace(DEP_TRIGGER, "")),
@@ -5702,6 +5738,10 @@ def _selftest_dependencies() -> List[str]:
                 for number, pin in enumerate(DEP_REF_PINS, start=1)]
     mutants += [(f"readme-pin-{number}-missing", "readme", readme.replace(pin, ""))
                 for number, pin in enumerate(DEP_README_PINS, start=1)]
+    mutants += [(f"github-pin-{number}-missing", "github", clean["github"].replace(pin, ""))
+                for number, pin in enumerate(DEP_GITHUB_PINS, start=1)]
+    mutants += [(f"triage-pin-{number}-missing", "triage", clean["triage"].replace(pin, ""))
+                for number, pin in enumerate(DEP_TRIAGE_PINS, start=1)]
     failures: List[str] = []
     if _dep_findings(**clean):
         failures.append("self-test: clean fixture not detected as clean")
@@ -5713,7 +5753,8 @@ def _selftest_dependencies() -> List[str]:
 
 def check_backlog_dependencies_contract(root: Path) -> None:
     """Check 21: the dependency helper exists and its self-test passes with every named case;
-    the skill has the trigger line, the reference its pinned rules, the template only a
+    the skill has the trigger line, the reference, the GitHub source file and triage-agent their
+    pinned texts (proposals, GitHub source, `Missing dependency`), the template only a
     commented example, the helper its pinned imports and 3.8 syntax, the config template no
     dependency key and the README its section and limits; self-tested on every run.
 
@@ -5743,7 +5784,8 @@ def check_backlog_dependencies_contract(root: Path) -> None:
             return ""
 
     for rel, message in _dep_findings(read(BSCAN_SKILL), read(DEP_REF), read(DEP_TEMPLATE),
-                                      read(DEP_HELPER), read(DEP_CONFIG_TEMPLATE), read(DEP_README)):
+                                      read(DEP_HELPER), read(DEP_CONFIG_TEMPLATE), read(DEP_README),
+                                      read(GH_REF), read(DEP_TRIAGE)):
         report(root / rel, 1, DEP_PREFIX + message, root)
     for message in _selftest_dependencies():
         report(root / "scripts" / "lint_plugin.py", 1, DEP_PREFIX + message, root)

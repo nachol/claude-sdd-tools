@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """agentic_backlog_deps.py — which backlog items the agentic-backlog loop may start, given
-their declared dependencies, and a map of what waits for what (file source).
+their declared dependencies, and a map of what waits for what (file and GitHub sources).
 
 Usage (from the repository root):
   python3 -I -B agentic_backlog_deps.py check --backlog <path> --state <state.json> [--map <path>]
+  python3 -I -B agentic_backlog_deps.py check --issues <json> --state <state.json> [--map <path>]
   python3 -I -B agentic_backlog_deps.py self-test
 
-`check` reads the backlog file, the loop state and `backlog-archive.md` next to the backlog
-file, prints one `deps:` line per fact and writes nothing but the --map file. Exit codes:
+`check` reads the loop state and either the backlog file (with `backlog-archive.md` next to
+it) or a GitHub issue list in JSON, prints one `deps:` line per fact and writes nothing but the
+--map file. Exit codes:
 0 no error line; 2 usage error (stderr); 3 at least one `deps: error` line (no eligible or
 waiting line); 4 a file cannot be read or parsed (one `deps: error read <reason>` line).
 `self-test` runs the built-in tests in a temporary directory: 0 when all pass, else 1.
-Standard library only; Python >= 3.8. Spec: specs/backlog-dependencies/spec.md.
+Standard library only; Python >= 3.8. Specs: specs/backlog-dependencies/spec.md,
+specs/dependency-proposals/spec.md.
 """
 from __future__ import annotations
 
@@ -39,6 +42,12 @@ _COMMENT = re.compile(r"(?:^|[ \t])#.*")
 _ENTRY = re.compile(r"\s*-[ \t]+(.*)")                              # one line of a block list
 _ARCHIVED = re.compile(r"- ([A-Za-z0-9][A-Za-z0-9._-]*) \|")        # match
 _URL = re.compile(r"https://\S+")                                   # fullmatch
+_DEP_LABEL = re.compile(r"depends([-_])on:(.*)", re.IGNORECASE | re.DOTALL)   # fullmatch
+_PARENT_LABEL = re.compile(r"parent:(.*)", re.IGNORECASE | re.DOTALL)         # fullmatch
+_TYPO_LABEL = re.compile(r"\s*depends", re.IGNORECASE)                # match; reserved prefix
+_ISSUE_ID = re.compile(r"[1-9][0-9]*")                              # fullmatch
+ISSUE_LIMIT = 1000                  # this many entries or more: the list may be truncated
+LABELS_LINE = 0                     # Node.syntax_line of a bad label; printed as "(labels)"
 _CLASS_DEFS: Dict[str, str] = {
     "ready": "fill:#dbeafe,stroke:#1d4ed8",
     "waiting": "fill:#fef3c7,stroke:#b45309",
@@ -56,7 +65,7 @@ _OTHER_CLASS = ("s_other", "fill:#ffffff,stroke:#6b7280,stroke-dasharray:4")
 
 
 class ReadError(Exception):
-    """The backlog, state or archive file cannot be read or parsed; str(exc) is the <reason> of exit 4."""
+    """The backlog, issues, state or archive file cannot be read or parsed; str(exc) is the <reason> of exit 4."""
 
 
 class Node(NamedTuple):
@@ -68,6 +77,7 @@ class Node(NamedTuple):
     depends: Tuple[str, ...]        # declared here only, in order, no duplicates
     syntax_line: Optional[int]      # 1-based backlog line of the first bad syntax
     other: bool = False             # a `status` that is neither absent, `ready` nor `hold`
+    declared: bool = False          # it has a dependency key or label, whatever its value
 
 
 class State(NamedTuple):
@@ -76,6 +86,7 @@ class State(NamedTuple):
     pr: Dict[str, str]              # only URLs that fullmatch https://\S+
     stage: Dict[str, str]           # item -> stage, from inflight
     children: Dict[str, str]        # child -> parent, in file order
+    proposals: Dict[str, Tuple[str, ...]] = {}    # dep_proposals; never mutated
 
 
 class Report(NamedTuple):
@@ -84,6 +95,7 @@ class Report(NamedTuple):
     code: int                           # EXIT_OK or EXIT_ERRORS
     waits: Dict[str, Tuple[str, ...]]   # item -> unfinished dependencies; {} on EXIT_ERRORS
     shown: Dict[str, str]               # item -> status in the map
+    proposed: Dict[str, Tuple[str, ...]]          # item -> its own accepted proposals
 
 
 def printable(text: str) -> str:
@@ -237,7 +249,7 @@ def _item(block: List[Tuple[int, str]]) -> Optional[Node]:
     hold = "hold" in statuses
     other = not hold and any(value != "ready" for value in statuses)
     return Node(item_id or "?", True, hold, None, tuple(dict.fromkeys(depends)),
-                min(bad) if bad else None, other)
+                min(bad) if bad else None, other, declared=keys > 0)
 
 
 def parse_backlog(text: str) -> List[Node]:
@@ -276,12 +288,14 @@ def _object(value: object, name: str) -> Dict[str, object]:
     return value
 
 
-def parse_state(text: str) -> State:
+def parse_state(text: str, issues: bool = False) -> State:
     """The loop state that the script uses.
 
     Validates:  JSON object; items -> objects with a string status; children -> objects with a
                 string parent; inflight -> array of objects with a string item and stage;
-                missing or null -> empty
+                dep_proposals -> object of arrays of strings; missing or null -> empty. With
+                `issues`, only `inflight` and `dep_proposals` are read and validated; status,
+                pr and children stay empty
     Fails with: ReadError
     Invariants: pure; a `pr` that is not an https URL is left out
     """
@@ -293,7 +307,7 @@ def parse_state(text: str) -> State:
         raise ReadError("state: not a JSON object")
     status: Dict[str, str] = {}
     pr: Dict[str, str] = {}
-    for item, value in _object(data.get("items"), "items").items():
+    for item, value in _object(None if issues else data.get("items"), "items").items():
         if not isinstance(value, dict) or not isinstance(value.get("status"), str):
             raise ReadError(f"state: entry {item} has no string status")
         status[item] = value["status"]
@@ -301,7 +315,7 @@ def parse_state(text: str) -> State:
         if isinstance(url, str) and _URL.fullmatch(url):
             pr[item] = url
     children: Dict[str, str] = {}
-    for child, value in _object(data.get("children"), "children").items():
+    for child, value in _object(None if issues else data.get("children"), "children").items():
         if not isinstance(value, dict) or not isinstance(value.get("parent"), str):
             raise ReadError(f"state: child {child} has no string parent")
         children[child] = value["parent"]
@@ -316,7 +330,153 @@ def parse_state(text: str) -> State:
                 and isinstance(entry.get("stage"), str)):
             raise ReadError("state: an inflight entry has no string item and stage")
         stage[entry["item"]] = entry["stage"]
-    return State(status, pr, stage, children)
+    proposals: Dict[str, Tuple[str, ...]] = {}
+    for item, value in _object(data.get("dep_proposals"), "dep_proposals").items():
+        if not (isinstance(value, list) and all(isinstance(dep, str) for dep in value)):
+            raise ReadError(f"state: dep_proposals of {item} is not an array of strings")
+        proposals[item] = tuple(value)
+    return State(status, pr, stage, children, proposals)
+
+
+def _labels(item: str, value: object) -> List[str]:
+    """The label names of one issue.
+
+    Validates:  value -> array of objects with a string name
+    Fails with: ReadError("issues: ...")
+    Invariants: pure; array order
+    """
+    if not (isinstance(value, list)
+            and all(isinstance(each, dict) and isinstance(each.get("name"), str) for each in value)):
+        raise ReadError(f"issues: labels of {item} are not objects with a string name")
+    return [each["name"] for each in value]
+
+
+def _issue_node(item: str, names: List[str]) -> Node:
+    """The node of one issue, from its label names.
+
+    Validates:  parent label -> at most one, _ISSUE_ID; depends-on label -> `none` or
+                _ISSUE_ID, `none` alone, not spelled `depends_on`; a near-miss
+                spelling (_TYPO_LABEL) is bad too
+    Fails with: ReadError("issues: ...") for a parent label; a bad depends-on label ->
+                Node.syntax_line, not raised
+    Invariants: pure; listed, hold False, other False
+    """
+    depends: List[str] = []
+    parents: List[str] = []
+    none = bad = declared = False
+    for name in names:
+        dependency = _DEP_LABEL.fullmatch(name)
+        parent = _PARENT_LABEL.fullmatch(name)
+        if dependency:
+            declared = True
+            separator, value = dependency.groups()
+            bad = bad or separator != "-"
+            if value == "none":
+                none = True
+            elif _ISSUE_ID.fullmatch(value):
+                depends.append(value)
+            else:
+                bad = True
+        elif parent:
+            parents.append(parent.group(1))
+        elif _TYPO_LABEL.match(name):   # a mistyped declaration never means "no dependency"
+            declared = bad = True
+    parents = list(dict.fromkeys(parents))
+    if len(parents) > 1:
+        raise ReadError(f"issues: {item} has two parent labels")
+    if parents and not _ISSUE_ID.fullmatch(parents[0]):
+        raise ReadError(f"issues: parent label of {item} is not an issue number")
+    syntax_line = LABELS_LINE if bad or (none and depends) else None
+    return Node(item, True, False, parents[0] if parents else None, tuple(dict.fromkeys(depends)),
+                syntax_line, declared=declared)
+
+
+def _issue_status(names: List[str], closed: bool) -> Optional[str]:
+    """The status of an issue, from its label names and state; None: no entry.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure; `done`, then closed, then the first `agent:*` label other than
+                `split` (`unblocked` -> `ready`), then `split`
+    """
+    agent = [name[6:] for name in names if name[:6].lower() == "agent:"]
+    if "done" in agent:
+        return "done"
+    if closed:
+        return "closed"
+    for value in agent:
+        if value != "split":
+            return "ready" if value == "unblocked" else value
+    return "split" if agent else None
+
+
+def _check_parents(nodes: List[Node], status: Dict[str, str]) -> None:
+    """Reject a parent loop, and an open issue without status whose ancestors are not all listed.
+
+    Validates:  parent chains -> no loop (self included); complete for a node without status
+                (a closed issue always has one)
+    Fails with: ReadError("issues: ...")
+    Invariants: pure; no recursion
+    """
+    by_id = {node.id: node for node in nodes}
+    for node in nodes:
+        seen = {node.id}
+        below = node
+        while below.parent is not None:
+            if below.parent in seen:
+                raise ReadError(f"issues: parent loop at {node.id}")
+            seen.add(below.parent)
+            above = by_id.get(below.parent)
+            if above is None:
+                if node.id not in status:
+                    raise ReadError(f"issues: parent {below.parent} of {below.id} is not in the list")
+                break
+            below = above
+
+
+def parse_issues(text: str) -> Tuple[List[Node], Dict[str, str]]:
+    """The nodes of a GitHub issue list, by ascending number, and the status of each that has one.
+
+    Validates:  JSON array with fewer than ISSUE_LIMIT entries (counted before pull requests
+                are dropped); each entry an object; number -> int >= 1, not a bool, unique;
+                state -> open|closed in any case; labels -> array of objects with a string
+                name; parent label -> at most one, _ISSUE_ID, no loop, and in the list when the
+                issue could be eligible
+    Fails with: ReadError("issues: ..."); a bad depends-on label -> Node.syntax_line, not raised
+    Invariants: pure; every node is listed, hold False, other False
+    """
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError) as error:
+        raise ReadError(f"issues: invalid JSON: {error}") from error
+    if not isinstance(data, list):
+        raise ReadError("issues: not a JSON array")
+    if len(data) >= ISSUE_LIMIT:
+        raise ReadError(f"issues: {ISSUE_LIMIT} entries or more, the list may be truncated")
+    found: Dict[int, Node] = {}
+    status: Dict[str, str] = {}
+    for entry in data:
+        if not isinstance(entry, dict):
+            raise ReadError("issues: an entry is not an object")
+        if "pull_request" in entry:
+            continue
+        number = entry.get("number")
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise ReadError("issues: an entry has no positive integer number")
+        item = str(number)
+        if number in found:
+            raise ReadError(f"issues: number {item} is listed twice")
+        state = entry.get("state")
+        if not isinstance(state, str) or state.lower() not in ("open", "closed"):
+            raise ReadError(f"issues: state of {item} is not open or closed")
+        names = _labels(item, entry.get("labels"))
+        found[number] = _issue_node(item, names)
+        value = _issue_status(names, state.lower() == "closed")
+        if value is not None:
+            status[item] = value
+    nodes = [found[number] for number in sorted(found)]
+    _check_parents(nodes, status)
+    return nodes, status
 
 
 def parse_archive(text: str) -> FrozenSet[str]:
@@ -449,6 +609,63 @@ def _cycles(nodes: List[Node], edges: Dict[str, Tuple[str, ...]]) -> List[List[s
     return found
 
 
+def _accept_proposals(nodes: List[Node], state: State, archived: FrozenSet[str],
+                      edges: Dict[str, List[str]]) -> Tuple[Dict[str, Tuple[str, ...]], List[str]]:
+    """The proposals that count, per item, and one `deps: proposal ignored` line per proposed
+    edge that would close a cycle.
+
+    Validates:  none — internal; unknown and self ids are dropped silently
+    Fails with: never fails
+    Invariants: adds each accepted edge to `edges`, for the item and its descendants; never
+                closes a cycle; breadth-first, no recursion
+    """
+    by_id = {node.id: node for node in nodes}
+    proposed: Dict[str, Tuple[str, ...]] = {}
+    ignored: List[str] = []
+    for node in nodes:
+        if not node.listed or node.declared or node.id in state.children:
+            continue
+        ids = [dep for dep in dict.fromkeys(state.proposals.get(node.id, ()))
+               if dep != node.id and (dep in by_id or dep in archived)]
+        if not ids:
+            continue
+        affected = [each.id for each in nodes
+                    if each.id in edges and (each is node or node in _ancestors(each, by_id))]
+        accepted: List[str] = []
+        for dep in ids:
+            if dep in edges:
+                queue, seen = [dep], {dep}
+                for current in queue:              # the queue grows while it is read
+                    for target in edges.get(current, ()):
+                        if target not in seen:
+                            seen.add(target)
+                            queue.append(target)
+                if not seen.isdisjoint(affected):
+                    ignored.append(f"deps: proposal ignored {printable(node.id)} "
+                                   f"on {printable(dep)} (cycle)")
+                    continue
+                for item in affected:
+                    edges[item].append(dep)
+            accepted.append(dep)
+        if accepted:
+            proposed[node.id] = tuple(accepted)
+    return proposed, ignored
+
+
+def _suggested(node: Node, by_id: Dict[str, Node],
+               proposed: Dict[str, Tuple[str, ...]]) -> Tuple[str, ...]:
+    """The accepted proposals of `node`, then of each ancestor, without duplicates and without
+    the ids of _effective(node).
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    declared = set(_effective(node, by_id))
+    return tuple(dict.fromkeys(dep for each in (node, *_ancestors(node, by_id))
+                               for dep in proposed.get(each.id, ()) if dep not in declared))
+
+
 def evaluate(nodes: List[Node], state: State, archived: FrozenSet[str]) -> Report:
     """The output lines, the exit status and what the map shows.
 
@@ -465,7 +682,8 @@ def evaluate(nodes: List[Node], state: State, archived: FrozenSet[str]) -> Repor
             continue
         # A finished ancestor reports nothing itself, so its errors are reported here.
         sources = [node, *(each for each in _ancestors(node, by_id) if each.id in finished)]
-        own = [f"deps: error syntax {printable(node.id)} (line {each.syntax_line})"
+        own = [f"deps: error syntax {printable(node.id)} "
+               + ("(labels)" if each.syntax_line == LABELS_LINE else f"(line {each.syntax_line})")
                for each in sources if each.syntax_line is not None]
         unknown = dict.fromkeys(dep for each in sources for dep in each.depends
                                 if dep not in by_id and dep not in archived)
@@ -486,11 +704,15 @@ def evaluate(nodes: List[Node], state: State, archived: FrozenSet[str]) -> Repor
         errors.append("deps: error cycle " + " -> ".join(printable(each) for each in cycle))
         faulty.update(cycle)
 
+    proposed, ignored = _accept_proposals(nodes, state, archived,
+                                          {item: list(targets) for item, targets in edges.items()})
+    declaring = any(node.declared for node in nodes)
     lines: List[str] = []
     waits: Dict[str, Tuple[str, ...]] = {}
     shown: Dict[str, str] = {}
     for node in nodes:
-        unfinished = tuple(dep for dep in _effective(node, by_id) if dep not in finished)
+        suggested = _suggested(node, by_id, proposed)
+        unfinished = tuple(dep for dep in (*_effective(node, by_id), *suggested) if dep not in finished)
         status = state.status.get(node.id)
         if status is not None:
             shown[node.id] = status
@@ -504,16 +726,23 @@ def evaluate(nodes: List[Node], state: State, archived: FrozenSet[str]) -> Repor
             continue
         if unfinished:
             waits[node.id] = unfinished
-            reasons = ", ".join(
-                f"{printable(dep)} "
-                f"({printable(state.status.get(dep) or ('hold' if by_id[dep].hold else 'not started'))})"
-                for dep in unfinished)
-            lines.append(f"deps: waiting {printable(node.id)} on {reasons}")
+            reasons = []
+            for dep in unfinished:
+                reason = state.status.get(dep) or ("hold" if by_id[dep].hold else "not started")
+                if reason == "closed":
+                    reason = "closed, not done"
+                if dep in suggested:
+                    reason += ", proposed"
+                reasons.append(f"{printable(dep)} ({printable(reason)})")
+            lines.append(f"deps: waiting {printable(node.id)} on {', '.join(reasons)}")
         elif not node.hold:
             lines.append(f"deps: eligible {printable(node.id)}")
+            if (declaring and not node.declared and node.parent is None
+                    and node.id not in state.proposals):
+                lines.append(f"deps: unanalyzed {printable(node.id)}")
     if errors:
-        return Report(tuple(errors), EXIT_ERRORS, {}, shown)
-    return Report(tuple(lines), EXIT_OK, waits, shown)
+        return Report(tuple(errors), EXIT_ERRORS, {}, shown, proposed)
+    return Report(tuple(lines + ignored), EXIT_OK, waits, shown, proposed)
 
 
 def _label(text: str) -> str:
@@ -528,7 +757,7 @@ def _label(text: str) -> str:
 
 def map_text(nodes: List[Node], state: State, archived: FrozenSet[str], report: Report) -> str:
     """The Markdown map (spec 3.5): the listed items and every unlisted id they depend on or
-    were split from.
+    were split from. Accepted proposals are dotted, unless the same pair has a solid edge.
 
     Validates:  none — internal
     Fails with: never fails
@@ -537,6 +766,7 @@ def map_text(nodes: List[Node], state: State, archived: FrozenSet[str], report: 
     by_id = {node.id: node for node in nodes}
     numbers: Dict[str, str] = {}
     edges: Dict[Tuple[str, str], None] = {}
+    dotted: Dict[Tuple[str, str], None] = {}
     drawn = [node for node in nodes if node.listed]
     for node in drawn:
         numbers[node.id] = f"n{len(numbers)}"
@@ -544,10 +774,12 @@ def map_text(nodes: List[Node], state: State, archived: FrozenSet[str], report: 
         pairs = [(dep, node.id) for dep in node.depends]
         if node.parent is not None:
             pairs.append((node.id, node.parent))
-        for pair in pairs:
+        suggestions = [(dep, node.id) for dep in report.proposed.get(node.id, ())]
+        for pair in (*pairs, *suggestions):
             for end in pair:
                 numbers.setdefault(end, f"n{len(numbers)}")
-            edges[pair] = None
+        edges.update(dict.fromkeys(pairs))
+        dotted.update(dict.fromkeys(suggestions))
 
     out = [MAP_FIRST_LINE, "", "```mermaid", "graph LR"]
     classes: Dict[str, str] = {}
@@ -570,6 +802,8 @@ def map_text(nodes: List[Node], state: State, archived: FrozenSet[str], report: 
         classes[name] = style
         members.append(f"  class {number} {name}")
     out += [f"  {numbers[source]} --> {numbers[target]}" for source, target in edges]
+    out += [f"  {numbers[source]} -.-> {numbers[target]}" for source, target in dotted
+            if (source, target) not in edges]
     out += [f"  classDef {name} {style}" for name, style in classes.items()]
     out += members
     out.append("```")
@@ -617,25 +851,38 @@ def _read(path: str, name: str, optional: bool) -> Optional[str]:
         raise ReadError(f"{name}: not UTF-8") from error
 
 
-def run_check(backlog: str, state: str, map_path: Optional[str]) -> int:
+def run_check(backlog: Optional[str], issues: Optional[str], state: str,
+              map_path: Optional[str]) -> int:
     """The `check` subcommand: print the lines and, with `map_path`, write the map.
 
-    Validates:  map_path is none of the backlog, state or archive files (realpath) -> usage,
-                stderr, exit 2
+    Validates:  exactly one of backlog and issues (main(), argparse); map_path is no input file
+                (realpath; the archive counts as one with `backlog`) -> usage, stderr, exit 2
     Fails with: ReadError -> `deps: error read <reason>`, exit 4
     Invariants: writes only map_path
     """
-    archive = os.path.join(os.path.dirname(backlog), ARCHIVE_NAME)
-    if map_path is not None and os.path.realpath(map_path) in {
-            os.path.realpath(each) for each in (backlog, state, archive)}:
-        print("usage error: --map must not be the backlog, state or archive file", file=sys.stderr)
+    if issues is None:
+        backlog = backlog or ""
+        archive = os.path.join(os.path.dirname(backlog), ARCHIVE_NAME)
+        inputs, named = (backlog, state, archive), "backlog, state or archive"
+    else:
+        inputs, named = (issues, state), "issues or state"
+    if map_path is not None and os.path.realpath(map_path) in {os.path.realpath(each) for each in inputs}:
+        print(f"usage error: --map must not be the {named} file", file=sys.stderr)
         return EXIT_USAGE
     try:
-        items = parse_backlog(_read(backlog, "backlog", optional=False) or "")
+        if issues is None:
+            items = parse_backlog(_read(backlog, "backlog", optional=False) or "")
+        else:
+            nodes, status = parse_issues(_read(issues, "issues", optional=False) or "")
         state_text = _read(state, "state", optional=True)
-        loaded = State({}, {}, {}, {}) if state_text is None else parse_state(state_text)
-        archived = parse_archive(_read(archive, "archive", optional=True) or "")
-        nodes = outline(items, loaded)
+        loaded = (State({}, {}, {}, {}) if state_text is None
+                  else parse_state(state_text, issues=issues is not None))
+        if issues is None:
+            archived = parse_archive(_read(archive, "archive", optional=True) or "")
+            nodes = outline(items, loaded)
+        else:
+            loaded = State(status, {}, loaded.stage, {}, loaded.proposals)
+            archived = frozenset()
     except ReadError as error:
         print(f"deps: error read {printable(str(error))}")
         return EXIT_READ
@@ -894,7 +1141,7 @@ def _case_parse_id_charset(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible a.b_c-1", "deps: waiting B on a.b_c-1 (not started)"], EXIT_OK,
+    _output(tmp, ["deps: eligible a.b_c-1", "deps: unanalyzed a.b_c-1", "deps: waiting B on a.b_c-1 (not started)"], EXIT_OK,
             _backlog("id: a.b_c-1", _entry("B", "a.b_c-1")))
 
 
@@ -938,7 +1185,7 @@ def _case_parse_inline_comment(tmp: str) -> None:
     """
     text = _backlog("id: A", 'id: "B"  # quoted item id\ndepends_on: [A]   # why: [x]')
     for variant in (text, "\ufeff" + text.replace("\n", "\r\n")):
-        _output(tmp, ["deps: eligible A", "deps: waiting B on A (not started)"], EXIT_OK, variant)
+        _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: waiting B on A (not started)"], EXIT_OK, variant)
 
 
 def _case_parse_empty_list(tmp: str) -> None:
@@ -960,7 +1207,7 @@ def _case_parse_block_list(tmp: str) -> None:
     """
     for block in ("depends_on:\n  - A   # reason\n\n  # note\n  - B\ntitle: t",
                   "depends_on:  # why\n- A\n- B\ntitle: t"):
-        _output(tmp, ["deps: eligible A", "deps: eligible B",
+        _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: eligible B", "deps: unanalyzed B",
                       "deps: waiting C on A (not started), B (not started)"], EXIT_OK,
                 _backlog("id: A", "id: B", "id: C\n" + block))
 
@@ -1003,7 +1250,7 @@ def _case_line_status(tmp: str) -> None:
                      _entry("C", "A") + "\nstatus: hold  # why"))
     text = _backlog("id: A\nstatus: draft", "id: B\nstatus: 'ready'  # go", "id: C\nstatus:",
                     _entry("D", "A") + "\nstatus: done", "id: E\nstatus: Ready")
-    _output(tmp, ["deps: eligible B"], EXIT_OK, text)
+    _output(tmp, ["deps: eligible B", "deps: unanalyzed B"], EXIT_OK, text)
     _expect([line for line in _map(tmp, text) if '["' in line],
             ['  n0["A<br/>not-ready"]', '  n1["B<br/>ready"]', '  n2["C<br/>not-ready"]',
              '  n3["D<br/>not-ready"]', '  n4["E<br/>not-ready"]'])
@@ -1032,9 +1279,9 @@ def _case_line_duplicate_dependency(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible A", "deps: waiting P-1 on A (not started)"], EXIT_OK,
+    _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: waiting P-1 on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("P", "A", "A")), _state({"P": "split"}, {"P-1": "P"}))
-    _output(tmp, ["deps: waiting B on A (not started)", "deps: eligible A"], EXIT_OK,
+    _output(tmp, ["deps: waiting B on A (not started)", "deps: eligible A", "deps: unanalyzed A"], EXIT_OK,
             _backlog(_entry("B", "A", "A"), "id: A"))
     _output(tmp, ["deps: error unknown A depends on Z"], EXIT_ERRORS, _backlog(_entry("A", "Z", "Z")))
     # In a file a child declares nothing, so own plus inherited is given to evaluate() directly.
@@ -1090,7 +1337,7 @@ def _case_line_sanitized(tmp: str) -> None:
                         "inflight": [{"item": "A", "stage": nasty}]})
     text = _backlog("id: A", _entry("B", "A"), "id: P")
     code, out, folder = _check(tmp, text, state, map_name=_MAP)
-    _expect((code, out), (EXIT_OK, 'deps: waiting B on A (x?"<?>)\ndeps: eligible P\n'
+    _expect((code, out), (EXIT_OK, 'deps: waiting B on A (x?"<?>)\ndeps: eligible P\ndeps: unanalyzed P\n'
                                    'deps: eligible P-x?"<?>\n'))
     lines = _text(os.path.join(folder, _MAP)).split("\n")
     _expect([line for line in lines if '["' in line],
@@ -1109,7 +1356,7 @@ def _case_line_waiting(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible D", "deps: waiting E on B (blocked), C (hold), D (not started)"],
+    _output(tmp, ["deps: eligible D", "deps: unanalyzed D", "deps: waiting E on B (blocked), C (hold), D (not started)"],
             EXIT_OK, _backlog("id: B", _entry("C", hold=True), "id: D", _entry("E", "B", "C", "D")),
             _state({"B": "blocked"}))
 
@@ -1121,7 +1368,7 @@ def _case_line_hold_waiting(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible A", "deps: waiting B on A (not started)"], EXIT_OK,
+    _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: waiting B on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("B", "A", hold=True)))
 
 
@@ -1226,7 +1473,7 @@ def _case_line_state_entry_silent(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible B"], EXIT_OK, _backlog(_entry("A", "B"), "id: B"),
+    _output(tmp, ["deps: eligible B", "deps: unanalyzed B"], EXIT_OK, _backlog(_entry("A", "B"), "id: B"),
             _state({"A": "in-review", "OLD": "ready"}))
 
 
@@ -1284,7 +1531,7 @@ def _case_exit_3_finished_silent(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible C"], EXIT_OK,
+    _output(tmp, ["deps: eligible C", "deps: unanalyzed C"], EXIT_OK,
             _backlog("id: A\ndepends_on: [Z, A]", "id: B\ndepends-on: B", "id: C"),
             _state({"A": "done", "B": "done"}))
 
@@ -1440,7 +1687,7 @@ def _case_fin_nested_inheritance(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible A", "deps: waiting P-1-1 on A (not started)"], EXIT_OK,
+    _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: waiting P-1-1 on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("P", "A")),
             _state({"P": "split", "P-1": "split"}, {"P-1": "P", "P-1-1": "P-1"}))
 
@@ -1479,7 +1726,7 @@ def _case_fin_archive_listed_id(tmp: str) -> None:
     Fails with: AssertionError, OSError
     Invariants: writes only inside `tmp`
     """
-    _output(tmp, ["deps: eligible A", "deps: waiting B on A (not started)"], EXIT_OK,
+    _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: waiting B on A (not started)"], EXIT_OK,
             _backlog("id: A", _entry("B", "A")), archive="- A | title\n")
     _output(tmp, ["deps: waiting B on OLD (blocked)"], EXIT_OK, _backlog(_entry("B", "OLD")),
             _state({"OLD": "blocked"}), "- OLD | title\n")
@@ -1745,6 +1992,373 @@ def _case_self_test_failure(tmp: str) -> None:
     _expect((code, out.getvalue()), (1, "broken: FAILED broken\ncases: 1, failed: 1\n"))
 
 
+_ISSUES = "issues.json"
+
+
+def _proposals(proposals: Dict[str, List[str]], statuses: Optional[Dict[str, str]] = None,
+               children: Optional[Dict[str, str]] = None) -> str:
+    """A state.json text with `dep_proposals`.
+
+    Validates:  none — internal, fixture data
+    Fails with: never fails
+    Invariants: pure
+    """
+    return _state(statuses, children, dep_proposals=proposals)
+
+
+def _issue(number: object, *labels: str, state: str = "OPEN") -> Dict[str, object]:
+    """One entry of an issue list.
+
+    Validates:  none — internal, fixture data
+    Fails with: never fails
+    Invariants: pure
+    """
+    return {"number": number, "state": state, "title": "t", "labels": [{"name": name} for name in labels]}
+
+
+def _check_issues(tmp: str, issues: Optional[str], state: Optional[str] = None,
+                  map_name: Optional[str] = None) -> Tuple[int, str, str]:
+    """Run `check --issues` on fresh files; None leaves a file out. Returns (exit, stdout, folder).
+
+    Validates:  none — internal
+    Fails with: OSError
+    Invariants: writes only inside a new folder of `tmp`
+    """
+    folder = tempfile.mkdtemp(dir=tmp)
+    for name, text in ((_ISSUES, issues), (_STATE, state)):
+        if text is not None:
+            _write(folder, name, text)
+    argv = ["check", "--issues", os.path.join(folder, _ISSUES), "--state", os.path.join(folder, _STATE)]
+    if map_name is not None:
+        argv += ["--map", os.path.join(folder, map_name)]
+    code, out = _invoke(argv)
+    return code, out, folder
+
+
+def _listed(tmp: str, expected: List[str], code: int, issues: List[Dict[str, object]],
+            state: Optional[str] = None) -> None:
+    """Run `check --issues` and compare the exact stdout and exit status.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    got_code, got_out, _ = _check_issues(tmp, json.dumps(issues), state)
+    _expect((got_code, got_out), (code, "".join(line + "\n" for line in expected)))
+
+
+def _case_prop_unanalyzed(tmp: str) -> None:
+    """Only an eligible, undeclared item without parent and recorded proposal, and only when
+    some item declares.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: eligible B", "deps: eligible C-1",
+                  "deps: eligible D", "deps: eligible E"], EXIT_OK,
+            _backlog("id: A", "id: B\ndepends_on: []", "id: C", "id: D", "id: E"),
+            _proposals({"D": [], "E": ["NOPE"]}, {"C": "split"}, {"C-1": "C"}))
+    _output(tmp, ["deps: eligible A"], EXIT_OK, _backlog("id: A"))
+    _output(tmp, ["deps: eligible B", "deps: unanalyzed B"], EXIT_OK,
+            _backlog("id: A\ndepends_on: []", "id: B"), _state({"A": "done"}))
+
+
+def _case_prop_waiting(tmp: str) -> None:
+    """A recorded proposal makes the item wait; a finished target does not.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    text = _backlog("id: A", "id: B", "id: C\ndepends_on: []")
+    _output(tmp, ["deps: eligible A", "deps: unanalyzed A",
+                  "deps: waiting B on A (not started, proposed)", "deps: eligible C"], EXIT_OK,
+            text, _proposals({"B": ["A"]}))
+    _output(tmp, ["deps: waiting B on A (in-review, proposed)", "deps: eligible C"], EXIT_OK,
+            text, _proposals({"B": ["A"]}, {"A": "in-review"}))
+    _output(tmp, ["deps: eligible B", "deps: eligible C"], EXIT_OK,
+            text, _proposals({"B": ["A"]}, {"A": "done"}))
+
+
+def _case_prop_declared_overrides(tmp: str) -> None:
+    """A written field, `[]` or another list, wins over the proposal.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _output(tmp, ["deps: eligible A", "deps: unanalyzed A", "deps: eligible B",
+                  "deps: waiting C on A (not started)", "deps: eligible D", "deps: unanalyzed D"],
+            EXIT_OK, _backlog("id: A", "id: B\ndepends_on: []", _entry("C", "A"), "id: D"),
+            _proposals({"B": ["A"], "C": ["D"]}))
+
+
+def _case_prop_cycle(tmp: str) -> None:
+    """A proposal against a declared edge, two against each other and a split parent on its own
+    child are ignored and reported.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _output(tmp, ["deps: waiting A on B (not started)", "deps: eligible B",
+                  "deps: waiting C on D (not started, proposed)", "deps: eligible D",
+                  "deps: eligible P-1", "deps: proposal ignored B on A (cycle)",
+                  "deps: proposal ignored D on C (cycle)", "deps: proposal ignored P on P-1 (cycle)"],
+            EXIT_OK, _backlog(_entry("A", "B"), "id: B", "id: C", "id: D", "id: P"),
+            _proposals({"B": ["A"], "C": ["D"], "D": ["C"], "P": ["P-1"]}, {"P": "split"},
+                       {"P-1": "P"}))
+    _output(tmp, ["deps: waiting P-1 on A (not started, proposed)", "deps: eligible A",
+                  "deps: proposal ignored A on P-1 (cycle)"], EXIT_OK, _backlog("id: P", "id: A"),
+            _proposals({"P": ["A"], "A": ["P-1"]}, {"P": "split"}, {"P-1": "P"}))
+
+
+def _case_prop_ignored_ids(tmp: str) -> None:
+    """Unknown and self ids give no line and no wait.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _output(tmp, ["deps: eligible A"], EXIT_OK, _backlog("id: A"), _proposals({"A": ["A", "ZZ"]}))
+
+
+def _case_prop_inherited(tmp: str) -> None:
+    """A split child waits on the proposal of its parent.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _output(tmp, ["deps: eligible A", "deps: waiting P-1 on A (not started, proposed)"], EXIT_OK,
+            _backlog("id: A", "id: P"), _proposals({"P": ["A"]}, {"P": "split"}, {"P-1": "P"}))
+
+
+def _case_prop_exit_3(tmp: str) -> None:
+    """A declared error prints only error lines, whatever is proposed.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _output(tmp, ["deps: error unknown A depends on Z"], EXIT_ERRORS,
+            _backlog(_entry("A", "Z"), "id: B", "id: C"), _proposals({"B": ["C"], "C": ["B"]}))
+
+
+def _case_prop_state_invalid(tmp: str) -> None:
+    """A malformed `dep_proposals` is a read error; null is empty.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    for shape in ('{"dep_proposals": []}', '{"dep_proposals": {"A": "B"}}',
+                  '{"dep_proposals": {"A": [1]}}', '{"dep_proposals": {"A": null}}'):
+        code, out, _ = _check(tmp, _backlog("id: A"), shape)
+        _expect((shape, code, out.startswith("deps: error read state: "), out.count("\n")),
+                (shape, EXIT_READ, True, 1))
+    _output(tmp, ["deps: eligible A"], EXIT_OK, _backlog("id: A"), '{"dep_proposals": null}')
+
+
+def _case_prop_map(tmp: str) -> None:
+    """A proposal is a dotted edge, also to a finished target; a solid edge of the same pair
+    wins.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    lines = _map(tmp, _backlog("id: A", "id: B", "id: P"),
+                 _proposals({"B": ["A"], "P": ["P-1"]}, {"A": "done", "P": "split", "P-1": "done"},
+                            {"P-1": "P", "P-2": "P"}))
+    _expect([line for line in lines[1:] if "->" in line],
+            ["  n3 --> n2", "  n4 --> n2", "  n0 -.-> n1"])
+
+
+def _case_gh_labels(tmp: str) -> None:
+    """Labels give the rules of the file field; issues go by ascending number.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _listed(tmp, ["deps: eligible 1", "deps: unanalyzed 1", "deps: eligible 2", "deps: eligible 7",
+                  "deps: unanalyzed 7", "deps: waiting 10 on 2 (not started)"], EXIT_OK,
+            [_issue(10, "Depends-On:2", "depends-on:2"), _issue(7), _issue(2, "depends-on:none"),
+             _issue(1, "bug")])
+
+
+def _case_gh_status(tmp: str) -> None:
+    """The precedence of the labels; no `agent:*` label but none gives an eligible line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _listed(tmp, ["deps: eligible 8", "deps: unanalyzed 8",
+                  "deps: waiting 9 on 2 (ready), 3 (custom), 4 (in-review), 5 (blocked), 6 (split), "
+                  "7 (closed, not done), 8 (not started)"], EXIT_OK,
+            [_issue(1, "agent:blocked", "agent:done", state="closed"), _issue(2, "agent:unblocked"),
+             _issue(3, "agent:custom"), _issue(4, "agent:split", "agent:in-review"),
+             _issue(5, "Agent:blocked", "agent:in-review"), _issue(6, "agent:split"),
+             _issue(7, "agent:in-progress", state="CLOSED"), _issue(8),
+             _issue(9, *(f"depends-on:{number}" for number in range(1, 9)))])
+
+
+def _case_gh_closed(tmp: str) -> None:
+    """A closed issue without `agent:done` keeps its dependent waiting and gets no line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _listed(tmp, ["deps: waiting 2 on 1 (closed, not done)"], EXIT_OK,
+            [_issue(1, state="closed"), _issue(2, "depends-on:1")])
+    _listed(tmp, ["deps: waiting 2 on 1 (closed, not done, proposed)", "deps: eligible 3"], EXIT_OK,
+            [_issue(1, state="closed"), _issue(2), _issue(3, "depends-on:none")],
+            _proposals({"2": ["1"]}))
+
+
+def _case_gh_parent(tmp: str) -> None:
+    """A split parent is finished only with every `parent:` child done; a child inherits.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    parent, dependent = _issue(1, "agent:split"), _issue(3, "depends-on:1")
+    _listed(tmp, ["deps: eligible 2", "deps: waiting 3 on 1 (split)"], EXIT_OK,
+            [parent, _issue(2, "Parent:1", "parent:1"), dependent])
+    _listed(tmp, ["deps: waiting 3 on 1 (split)"], EXIT_OK, [parent, dependent])
+    _listed(tmp, ["deps: eligible 3"], EXIT_OK,
+            [parent, _issue(2, "parent:1", "agent:done", state="closed"), dependent])
+    _listed(tmp, ["deps: eligible 5", "deps: unanalyzed 5", "deps: waiting 6 on 5 (not started)"],
+            EXIT_OK, [_issue(4, "agent:split", "depends-on:5"), _issue(5), _issue(6, "parent:4")])
+    _listed(tmp, ["deps: waiting 3 on 1 (split)"], EXIT_OK,
+            [parent, _issue(2, "parent:1", state="closed"), dependent])
+    child = _issue(6, "parent:4", "depends-on:none")
+    _listed(tmp, ["deps: eligible 5", "deps: unanalyzed 5", "deps: waiting 6 on 5 (not started)"],
+            EXIT_OK, [_issue(4, "agent:split", "depends-on:5"), _issue(5), child])
+    _listed(tmp, ["deps: eligible 5", "deps: unanalyzed 5",
+                  "deps: waiting 6 on 5 (not started, proposed)"], EXIT_OK,
+            [_issue(4, "agent:split"), _issue(5), child], _proposals({"4": ["5"]}))
+    _listed(tmp, [], EXIT_OK, [_issue(1, "parent:99", "agent:done")])
+
+
+def _case_gh_label_errors(tmp: str) -> None:
+    """A bad dependency label, an unknown id and a cycle are errors.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    for labels in (("depends-on:x",), ("depends-on:07",), ("depends-on:",), ("depends-on: 2",),
+                   ("depends-on:none", "depends-on:2"), ("depends_on:2",), ("Depends_On:none",), ("depends-on :2",), ("depends on:2",),
+                   ("depends-on 2",), ("depends-on-2",), (" depends-on:2",), ("dependson:2",),
+                   ("depends:2",), ("depends-on=2",), ("depends-upon:2",), ("depends-on-issue-2",)):
+        _listed(tmp, ["deps: error syntax 1 (labels)"], EXIT_ERRORS, [_issue(1, *labels), _issue(2)])
+    _listed(tmp, ["deps: error unknown 1 depends on 9"], EXIT_ERRORS, [_issue(1, "depends-on:9")])
+    _listed(tmp, ["deps: error cycle 1 -> 2 -> 1"], EXIT_ERRORS,
+            [_issue(1, "depends-on:2"), _issue(2, "depends-on:1")])
+
+
+def _case_gh_read_errors(tmp: str) -> None:
+    """Every malformed or truncated list, and every bad parent label, is a read error.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    good = _issue(1)
+    shapes: List[object] = [
+        {}, [1], [_issue(0)], [_issue(-1)], [_issue(True)], [_issue("1")], [_issue(1.5)],
+        [{"state": "open", "labels": []}], [_issue(1, state="merged")], [{"number": 1, "labels": []}],
+        [{**good, "state": 1}], [{**good, "labels": {}}], [{**good, "labels": ["a"]}],
+        [{**good, "labels": [{"name": 1}]}], [{"number": 1, "state": "open"}], [good, good],
+        [_issue(number) for number in range(1, ISSUE_LIMIT + 1)],
+        [*(_issue(number) for number in range(1, ISSUE_LIMIT)), {"pull_request": {}}],
+        [_issue(1, "parent:x"), _issue(2)], [_issue(1, "parent:07")], [_issue(1, "parent:")],
+        [_issue(1, "parent:2", "parent:3"), _issue(2), _issue(3)], [_issue(1, "parent:1")],
+        [_issue(1, "parent:2"), _issue(2, "parent:1")],
+        [_issue(1, "parent:2", "agent:done"), _issue(2, "parent:1", "agent:done")],
+        [_issue(1, "parent:9")], [_issue(1, "parent:9", "agent:done"), _issue(2, "parent:1")]]
+    for text in [None, "", "{", "[" * 200000, *(json.dumps(shape) for shape in shapes)]:
+        code, out, _ = _check_issues(tmp, text)
+        _expect(((text or "")[:200], code, out.startswith("deps: error read issues: "), out.count("\n")),
+                ((text or "")[:200], EXIT_READ, True, 1))
+    _listed(tmp, ["deps: error read issues: parent 9 of 1 is not in the list"], EXIT_READ,
+            [_issue(1, "parent:9")])
+    code, out, _ = _check_issues(tmp, json.dumps([_issue(number) for number in range(1, ISSUE_LIMIT)]))
+    _expect((code, out.count("deps: eligible ")), (EXIT_OK, ISSUE_LIMIT - 1))
+
+
+def _case_gh_pull_request(tmp: str) -> None:
+    """The REST form: lower-case states, and pull requests are dropped.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _listed(tmp, ["deps: eligible 3"], EXIT_OK,
+            [{**_issue(1, state="open"), "pull_request": {}}, {"pull_request": None},
+             _issue(2, state="closed"), _issue(3, state="open")])
+
+
+def _case_gh_state_fields(tmp: str) -> None:
+    """`items` and `children` are neither validated nor used; the `inflight` stage is shown.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    state = json.dumps({"items": {"1": {"infra_attempts": 1}, "2": {"status": "done"}},
+                        "children": {"2": {}}, "inflight": [{"item": "1", "stage": "implement"}]})
+    code, out, folder = _check_issues(tmp, json.dumps([_issue(1), _issue(2)]), state, _MAP)
+    _expect((code, out), (EXIT_OK, "deps: eligible 1\ndeps: eligible 2\n"))
+    _expect([line for line in _text(os.path.join(folder, _MAP)).splitlines() if '["' in line],
+            ['  n0["1<br/>ready<br/>stage: implement"]', '  n1["2<br/>ready"]'])
+
+
+def _case_gh_map(tmp: str) -> None:
+    """The map of an issue list, without links.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    state = _proposals({"3": ["1"]}, {})
+    state = json.dumps({**json.loads(state),
+                        "items": {"1": {"status": "done", "pr": "https://example.test/pull/1"}}})
+    code, _, folder = _check_issues(
+        tmp, json.dumps([_issue(1), _issue(2, "depends-on:1"), _issue(3)]), state, _MAP)
+    _expect(code, EXIT_OK)
+    lines = _text(os.path.join(folder, _MAP)).splitlines()
+    _expect((lines[0], [line for line in lines[1:] if "->" in line], lines[-1]),
+            (MAP_FIRST_LINE, ["  n0 --> n1", "  n0 -.-> n2"], "```"))
+    _expect([line for line in lines if "http" in line], [])
+
+
+def _case_gh_usage(tmp: str) -> None:
+    """Both inputs, neither, or a --map that names an input: exit 2 and the file intact.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    text = json.dumps([_issue(1)])
+    for name in (_ISSUES, _STATE):
+        code, out, folder = _check_issues(tmp, text, _state(), name)
+        _expect((code, out), (EXIT_USAGE, ""))
+        _expect([_text(os.path.join(folder, each)) for each in (_ISSUES, _STATE)], [text, _state()])
+    folder = tempfile.mkdtemp(dir=tmp)
+    issues = _write(folder, _ISSUES, text)
+    state = os.path.join(folder, _STATE)
+    for argv in (["check", "--backlog", issues, "--issues", issues, "--state", state],
+                 ["check", "--state", state]):
+        _expect((argv, *_invoke(argv)), (argv, EXIT_USAGE, ""))
+
+
 _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("syntax-hyphen-key", _syntax("id: A\ndepends-on: []", 7)),
     ("syntax-indented-key", _syntax("id: A\n  depends_on: []", 7)),
@@ -1812,6 +2426,25 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("map-exit-4", _case_map_exit_4),
     ("map-atomic", _case_map_atomic),
     ("map-no-write", _case_map_no_write),
+    ("prop-unanalyzed", _case_prop_unanalyzed),
+    ("prop-waiting", _case_prop_waiting),
+    ("prop-declared-overrides", _case_prop_declared_overrides),
+    ("prop-cycle", _case_prop_cycle),
+    ("prop-ignored-ids", _case_prop_ignored_ids),
+    ("prop-inherited", _case_prop_inherited),
+    ("prop-exit-3", _case_prop_exit_3),
+    ("prop-state-invalid", _case_prop_state_invalid),
+    ("prop-map", _case_prop_map),
+    ("gh-labels", _case_gh_labels),
+    ("gh-status", _case_gh_status),
+    ("gh-closed", _case_gh_closed),
+    ("gh-parent", _case_gh_parent),
+    ("gh-label-errors", _case_gh_label_errors),
+    ("gh-read-errors", _case_gh_read_errors),
+    ("gh-pull-request", _case_gh_pull_request),
+    ("gh-state-fields", _case_gh_state_fields),
+    ("gh-map", _case_gh_map),
+    ("gh-usage", _case_gh_usage),
     ("self-test-failure", _case_self_test_failure),
 )
 
@@ -1850,15 +2483,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         description="Which backlog items may start, given their declared dependencies.")
     sub = parser.add_subparsers(dest="action", metavar="{check,self-test}")
     sub.required = True
-    check = sub.add_parser("check", allow_abbrev=False, help="evaluate a backlog file")
-    check.add_argument("--backlog", required=True, help="the backlog file")
+    check = sub.add_parser("check", allow_abbrev=False, help="evaluate a backlog file or an issue list")
+    source = check.add_mutually_exclusive_group(required=True)
+    source.add_argument("--backlog", help="the backlog file")
+    source.add_argument("--issues", help="the GitHub issue list, as JSON")
     check.add_argument("--state", required=True, help="the loop's state.json; it may be missing")
     check.add_argument("--map", help="also write the Markdown map here")
     sub.add_parser("self-test", allow_abbrev=False, help="run the built-in tests")
     options = parser.parse_args(argv)
     if options.action == "self-test":
         return self_test()
-    return run_check(options.backlog, options.state, options.map)
+    return run_check(options.backlog, options.issues, options.state, options.map)
 
 
 if __name__ == "__main__":
