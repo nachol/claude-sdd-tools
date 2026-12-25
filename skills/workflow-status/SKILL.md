@@ -33,7 +33,7 @@ Read the artifact formats from their source of truth when a detail matters: `${C
 2. **ODD maps** — find maps with Glob (`**/map.md`, `**/map.partial.md`), excluding dependency and build folders (`node_modules`, `vendor`, `.git`, `dist`, `build`, `target`, `.venv`). Keep only files whose first heading starts with `# Outcome Map —`. For each: north-star (§1.2), Outcome Backlog table (§4: `ID | Outcome | Acceptance | Depends on | Status | Risk`), the last rows of the Learnings Log (§5), and — if present — Open Questions for the Requester (§7) and Decision Log (§6, count `self-decided`). For each outcome card in the sibling `outcomes/` folder, note whether its Delivery Record (`## 7. Delivery Record`) is filled.
 3. **SDD specs** — find `**/spec.md` and `**/spec.partial.md` (same exclusions) that have the spec layout (a `## Appendix A. Decision Log` or the `/spec` section structure), and a sibling `plan/00-overview.md` if any. For each: title, Open Questions for the Requester (Appendix B), count of `self-decided` decisions (Appendix A), plan present, number of phases/steps.
 4. **Git** — `git status --porcelain` (ignoring `.agentic-backlog/`), current and default branch (`git symbolic-ref refs/remotes/origin/HEAD`, fallback `main`), ahead/behind the remote using the existing remote-tracking refs (`git rev-list --left-right --count <default>...origin/<default>`; do not fetch — say the result is as fresh as the last fetch), and `git branch -a --list '*agent/*'`.
-5. **GitHub PRs** (only if `gh auth status` succeeds; otherwise mark every PR/CI field "not checked" and continue): `gh pr list --state all --search "head:agent/" --json number,title,headRefName,state,isDraft,url,mergedAt,statusCheckRollup,reviewDecision,isCrossRepository,author --limit 100`. Read a body (`gh pr view <n> --json body`) only for a loop PR (`isCrossRepository` false, author = the login) that the state-block rule above needs. Comments are read only when their `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`, selected in `--jq`.
+5. **GitHub PRs** (only if `gh auth status` succeeds; otherwise mark every PR/CI field "not checked" and continue): `gh pr list --state all --search "head:agent/" --json number,title,headRefName,state,isDraft,url,mergedAt,statusCheckRollup,reviewDecision,isCrossRepository,author,labels,baseRefName --limit 100`. Read a body (`gh pr view <n> --json body`) only for a loop PR (`isCrossRepository` false, author = the login) that the state-block rule above needs. Comments are read only when their `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`, selected in `--jq`.
 
 Use only read-only commands. Allowed: `git status`, `git log`, `git branch`, `git rev-list`, `git symbolic-ref`, `git show`, `gh auth status`, `gh pr list/view`, `gh issue list/view`, `gh repo view`, `gh api user`, `git remote get-url origin | sed -E 's#^[A-Za-z+]+://##; s#^[^/]*@##; s#[:/].*##'` (only in the host-only form above), and, on gitlab.com, the helper operations of the GitLab reference. Never run `git fetch`, `git checkout`, `git merge`, `git push`, `gh pr merge/create/edit`, `gh issue edit/comment`, `gh label create`, or anything that writes.
 
@@ -79,6 +79,10 @@ git-excluded, so do not rely on Glob to list it: address the file by its path.
    5. A log with no `needs-human` event gives no open event, no inconsistency and no error. Section 7 shows
       `decision` and `needs-human` rows like any other event. Neither type is status-carrying, so the event
       log vs state rule is unchanged.
+   6. **PR ready to merge.** An open event with the summary
+      `1 manual-step note: PR ready to merge (head of the merge queue)` is out of date, and is neither
+      listed nor counted, when the PR list shows that the PR of its `ref` is not open or has no label
+      `queue:ready`. When no PR list shows that PR, the event is listed.
 
 ## Inconsistency checks
 
@@ -114,6 +118,11 @@ The most important section — list every item, most urgent first. If none, say 
 
 ### 3. Backlog
 Table: `ID | Title | Status | Method | Outcome | Branch | PR | CI`. Include ready-but-not-started and on-hold items. With `--item`, replace the table by the full detail of that item.
+
+**Merge queue.** Only when the project config has a `merge_queue` key and the output of `gh pr list` was read, add these lines under the table (the second one only with the file source), in fixed English and as plain text without links:
+
+- `Merge queue: <head #<n> (ready) | head #<n> (not ready) | no head>; waiting: <#<n>, … | none>; on hold: <#<n>, … | none>`. Read it from the open PRs of that list (at most 100 entries) whose `url` is the `pr` of an item, whoever opened them. A **member** is one of an `in-review` item that is not a draft, has the default branch as its base and has no label `queue:hold`. The head is the lowest-numbered member with the label `queue:head`, and it is ready when it also has `queue:ready`. `waiting` lists the other members and `on hold` the PRs with `queue:hold`, lowest number first.
+- `Merge queue records: <n> units — predicted as touched <n>, different <n>, unknown <n>; <n> behind — clean <n>, conflicted <n>, undetermined <n>`. Count the lines that one Grep finds in `.agentic-backlog/reports` with the pattern `^(keys: predicted|behind: #)`, `output_mode: content` and `head_limit: 0`. A unit is the last `keys:` line with the same `(<unit>; #<n>)`: `unknown` when either side is `unknown`, otherwise compare the two sets of names.
 
 ### 4. ODD maps
 Per map: path, north-star (one line), `delivered / in-progress / pending / dropped` counts, next eligible outcome (first `pending` whose dependencies are all `delivered`) or "none — refine needed", refine pending (from loop state) or `map refine recommended` (latest learnings), last learning (one line).
@@ -160,6 +169,8 @@ End your response with this block (always, even when sections are empty), so an 
 ```
 
 `Plugin version` is copied verbatim from this template: it is the version of the skill text that ran. Never read it from a file.
+
+Only when the report has a "Merge queue:" line, add the line `- **Merge queue:** <the text of that line after the colon>` right before `Plugin version`, which stays the last one.
 
 Status rules: `OK` — every source that exists was read; `PARTIAL` — some source could not be read (e.g., `gh` unavailable, unreadable state file) and the report says which; `ERROR` — not a git repository or nothing at all could be read.
 

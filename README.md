@@ -870,6 +870,16 @@ With `merge_queue: {}` on GitHub, the loop keeps one PR, the **head**, ready to 
 - The Result block gets a `Merge queue` line before `Plugin version`: `head #<n> (updating | waiting-ci | ready)`, `no head` or `untouched (<reason>)` (a read the queue needs, or a write of the `queue:head` or `queue:hold` label, failed), plus the waiting and on-hold PRs.
 - On gitlab.com the queue is not supported yet: the tick report warns and runs as if `merge_queue` were unset.
 
+**Records.** The loop writes three kinds of line, to the tick report and to the item's report. They measure whether the independence of units can be predicted, by setting what was expected of a unit next to what its diff touched and what it collided with. They change nothing in what the loop does.
+
+| Report line | Written | What it records |
+|-------------|---------|-----------------|
+| `keys predicted: <keys> (<unit>; <source>)` | Before the unit is built | The keys expected, from the item's declaration (`declared`), else from triage for a new item (`triage`) or from the map row for a later ODD outcome (`map row`). A triage answer other than `none`, `unknown` or configured names writes no line |
+| `keys: predicted <keys>, touched <keys> (<unit>; #<n>)` | When the PR of the delivered unit is opened | The prediction (`unknown` when there is none) next to the keys its diff matches (declarations do not count; `unknown` when the diff cannot be read) |
+| `behind: #<n> <head> on <default>: <result>` (`<head>`, `<default>`: the first 12 characters of the two commits) | When the head is found behind, once per pair of commits | The trial merge: `clean`, `conflicted: <path> (<PRs>), …` with the merged and open PRs that touched each path, or `none` (` — not read: #<m>, …` follows when an open PR could not be read), or `undetermined (<reason>)` |
+
+The two `keys` lines are written only when `conflict_keys` has at least one key. For a conflicted head, the loop fetches the other open loop PRs and reads their changed files; it runs no CI read, gate or push for them. [workflow-status](#workflow-status-1) sums up the records.
+
 #### Item dependencies (optional)
 
 With the file source, an item can name the items that must be finished before the loop starts it. Declare them in the item's `yaml` block, at column 0, inline or as a block, with reasons as comments:
@@ -1373,9 +1383,16 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 
 **Report sections:** Summary · **Needs human attention** (blocked items with the exact unblock action, needs-input questions, PRs awaiting review or with red CI, Open Questions for the Requester, `self-decided` decisions to review, a `plugin version mismatch` line when the project's `.claude/settings.json` pins this plugin's own GitHub repository to a release tag other than the running version, inconsistencies) · Backlog table · ODD maps (delivered/in-progress/pending, next eligible outcome, refine pending) · SDD specs · Recommended next actions · Recent activity (the last 10 events of the loop's event log) · Handoff summary (one line per item that is not `done`, the pending human decisions, and the recommended `/goal` condition, for a new session or an owner on a phone). For the file source with no `state.json`, item state is read from the PR state blocks of the loop's own PRs.
 
+**Merge queue:** when the project config has `merge_queue` and the PR list was read, the report has these lines under the Backlog table:
+
+- `Merge queue: <head #<n> (ready) | head #<n> (not ready) | no head>; waiting: <#<n>, … | none>; on hold: <#<n>, … | none>`. It is also added to the Result block, right before `Plugin version`. A PR belongs to the queue through the `pr` of its item, whoever opened it; the labels are described in [Merge queue](#merge-queue-optional).
+- `Merge queue records: <n> units — predicted as touched <n>, different <n>, unknown <n>; <n> behind — clean <n>, conflicted <n>, undetermined <n>`, counted from the [record lines](#merge-queue-optional) of the item reports. A unit counts once, by its last `keys:` line.
+
+Limits: the records line is for the file source only; its unit counts need at least one key in `conflict_keys`, because no `keys` line is written without one. The queue line knows only the PRs of the PR list, which has at most 100 entries. Neither line is provided on gitlab.com.
+
 **Inconsistency checks:** state vs PR (e.g. `in-review` but merged), orphan `agent/*` branches, outcomes `in-progress` with nobody working on them or `delivered` without a Delivery Record, dependencies on dropped outcomes, maps with no eligible outcome, circuit breaker close to tripping, dirty tree or default branch behind its remote (the loop's preconditions would fail), more than one `agent:*` label on an issue, and an item whose latest status-carrying event in the event log disagrees with its state (file source).
 
-**Open needs-human events:** workflow-status lists the open `needs-human` events of the items in review as `needs-human event open: <item> — <reason> — <summary> (<ts>)` under Needs human attention. An event is open until a later status-carrying event of its item leaves review (see [`references/event-log.md`](references/event-log.md)).
+**Open needs-human events:** workflow-status lists the open `needs-human` events of the items in review as `needs-human event open: <item> — <reason> — <summary> (<ts>)` under Needs human attention. An event is open until a later status-carrying event of its item leaves review (see [`references/event-log.md`](references/event-log.md)). One open event is left out, and not counted: the merge queue's `PR ready to merge` event, when the PR list shows that its PR is not open or has no `queue:ready` label. It stays listed while the PR is open and has the label, and also when the PR is not in the list or the list could not be read.
 
 **Responsibilities:**
 
