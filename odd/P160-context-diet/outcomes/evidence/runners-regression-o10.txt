@@ -1,0 +1,33 @@
+O-10 — earlier runners on the finished branch (2026-12-25)
+
+python3 -I -B mut_rest_fallbacks.py <repo> <scratch>
+rows: 93; ok: 93; failed: 0; pending: 0
+exit 0
+
+python3 -I -B mut_quality_gate.py <repo> <scratch>
+rows: 90; ok: 89; failed: 1
+G8 handoff anchor 6 deleted from the core: FAILED — MUTATION FAILED: AssertionError: text not found in skills/agentic-backlog/SKILL.md: 'the fix-pass handoff of [Quality gate](../skills/agentic-backlo
+exit 1
+
+python3 -I -B mut_inflight_reconciliation.py <repo> <scratch>
+rows: 15; ok: 15; failed: 0
+exit 0
+
+python3 -I -B mut_github_emission.py <repo> <scratch>
+rows: 32; ok: 32; failed: 0
+exit 0
+
+python3 -I -B mut_registry_negative_pins.py <repo> <scratch>
+rows: 24; ok: 23; failed: 1
+B1 ceiling unchanged and equals core size: FAILED — CORE_CEILING_BYTES=74239, core=74239 bytes, expected 83952
+exit 1
+
+python3 -I -B mut_failure_handling.py <repo> <scratch>
+rows: 31; ok: 31; failed: 0
+exit 0
+
+mut_rest_fallbacks ran unmodified (max_workers=6). The other five ran with max_workers=1 from a temporary copy of
+each script, no other change. Unmodified (6 workers), their clean-lint rows (B0 in all five, K1 in O-08) printed
+15 problem(s) in two runs; the same rows are ok with 1 worker, and lint on a fresh copy of the tree prints
+0 problems. The 15 messages were not captured. The unedited P150 runner went from 21/22 (B0) to 22/22 on a
+second run at lower load.

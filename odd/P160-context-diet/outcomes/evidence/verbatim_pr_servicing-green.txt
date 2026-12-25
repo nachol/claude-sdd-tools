@@ -1,0 +1,5 @@
+ps-ref: ok — references/backlog-pr-servicing.md equals the head and baseline 355-364 with 5 link targets changed (16 lines)
+core-diff: ok — core equals the baseline with 355-364 replaced by the trigger (568 lines)
+lint-diff: ok — lint module equals the baseline except the section 5 changes
+evals-scope: ok — only the five covers.txt files differ, each by the one added line
+verbatim: ok

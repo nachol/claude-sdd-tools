@@ -1,0 +1,15 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.8.0
+B1 ceiling equals size: FAILED — CORE_CEILING_BYTES=77991, core=77984 bytes
+B2 ceiling at most 74400: PENDING — CORE_CEILING_BYTES=77991 is not at most the O-10 target 74400
+T1 PS trigger removed: PENDING — registry OD_SECTIONS has no entry '### Step 1 — Service open PRs'
+T2 PS trigger moved below the Step 1b heading: PENDING — registry OD_SECTIONS has no entry '### Step 1 — Service open PRs'
+T3 PS stub heading renamed: PENDING — registry OD_SECTIONS has no entry '### Step 1 — Service open PRs'
+T4 PS deleted: PENDING — registry OD_SECTIONS has no entry '### Step 1 — Service open PRs'
+T5 PS README row deleted: PENDING — registry OD_SECTIONS has no entry '### Step 1 — Service open PRs'
+T6 PS README row third cell changed: PENDING — registry OD_SECTIONS has no entry '### Step 1 — Service open PRs'
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+P1 conflicts bullet after the auto-merge bullet: PENDING — PS_REF does not exist in the lint module
+P2 conflicts bullet before the Already-merged bullet: PENDING — PS_REF does not exist in the lint module
+P3 conflicts bullet moved from PS to the core's Step 1 (binding): PENDING — PS_REF does not exist in the lint module
+P4 pinned Quality gate link changed back: PENDING — PS_REF does not exist in the lint module
+rows: 14; ok: 2; failed: 12
