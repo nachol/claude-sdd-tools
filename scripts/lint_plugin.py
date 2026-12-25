@@ -93,6 +93,10 @@ Checks, with the standard library only:
   agentic-backlog skill (its gate reference) copies notes under Needs human attention and the PR body
   bullet names them; README states the rule; self-tested on every run.
 
+Merge-queue template contract (unnumbered): templates/agentic-backlog.yaml has, each as a whole
+line, the commented example of merge_queue and conflict_keys and the Reserved line without
+conflict_keys, and no Reserved line names conflict_keys; self-tested on every run.
+
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
 
@@ -5758,6 +5762,66 @@ def check_backlog_dependencies_contract(root: Path) -> None:
             fail(f"self-test has no passing case '{case}'")
 
 
+# --- Merge-queue template contract (odd/P200-merge-queue/outcomes/O-05-gitlab-queue.md) ---
+
+MQT_PREFIX = "merge-queue template contract: "
+MQT_TEMPLATE = "templates/agentic-backlog.yaml"
+MQT_PINS: Tuple[str, ...] = (
+    "#   merge_queue: {}",
+    "#   conflict_keys:",
+    "#     protocol:",
+    '#       paths: ["proto/**"]',
+    "#       on_update: \"Set the protocol number to the next one after the default branch's.\"",
+    "# Reserved for later versions (ignored now): max_parallel, gate_steps, routing",
+)
+MQT_RESERVED = "# Reserved for later versions"
+MQT_KEY = "conflict_keys"
+
+
+def _mqt_findings(template: str) -> List[str]:
+    """Pure core: messages without MQT_PREFIX for one template text.
+
+    Validates:  none — internal, unreadable text arrives as ""
+    Fails with: never raises
+    Invariants: pure
+    """
+    lines = template.splitlines()
+    found = [f"no line '{pin}'" for pin in MQT_PINS if pin not in lines]
+    if any(line.startswith(MQT_RESERVED) and MQT_KEY in line for line in lines):
+        found.append(f"a reserved line still names {MQT_KEY}")
+    return found
+
+
+def _selftest_merge_queue_template() -> List[str]:
+    """A clean fixture gives no finding; each mutant of it gives at least one.
+
+    Validates:  none — internal
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: in memory only
+    """
+    clean = "\n".join(MQT_PINS) + "\n"
+    mutants = [(f"pin-{number}-missing", clean.replace(pin + "\n", ""))
+               for number, pin in enumerate(MQT_PINS, start=1)]
+    mutants.append(("reserved-names-key", clean + f"{MQT_RESERVED} (ignored now): {MQT_KEY}\n"))
+    failures = ["self-test: clean fixture not detected as clean"] if _mqt_findings(clean) else []
+    failures += [f"self-test: {label} not detected" for label, text in mutants if not _mqt_findings(text)]
+    return failures
+
+
+def check_merge_queue_template_contract(root: Path) -> None:
+    """The template shows merge_queue and conflict_keys and no longer reserves the latter;
+    self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report line with MQT_PREFIX
+    Invariants: reads MQT_TEMPLATE only; appends to `problems` only
+    """
+    for message in _mqt_findings(_cg_read(root, MQT_TEMPLATE)):
+        report(root / MQT_TEMPLATE, 1, MQT_PREFIX + message, root)
+    for message in _selftest_merge_queue_template():
+        report(root / "scripts" / "lint_plugin.py", 1, MQT_PREFIX + message, root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -5785,6 +5849,7 @@ def main() -> int:
     check_affected_cases_contract(root)
     check_forge_contract(root)
     check_backlog_dependencies_contract(root)
+    check_merge_queue_template_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

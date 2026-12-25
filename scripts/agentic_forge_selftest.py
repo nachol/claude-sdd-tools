@@ -14,7 +14,9 @@ stdin. Cards: odd/P170-gitlab/outcomes/O-01-gitlab-mr-and-host-stop.md (AC-1 to 
 O-02-gitlab-merge-detection-and-reconstruction.md (AC-1 to AC-5, `state-*` and `loop-*`) and
 O-03-gitlab-pipeline-results.md (AC-1 to AC-6, `ci-*`, `log-*` and `rerun-*`) and
 O-04-gitlab-auto-merge.md (AC-1 to AC-6, `merge-*`) and
-O-05-gitlab-block-and-unblock.md (AC-1 to AC-6, `draft-*`, `comments-*` and `label-*`). Only a `merge-*` sandbox may call the
+O-05-gitlab-block-and-unblock.md (AC-1 to AC-6, `draft-*`, `comments-*` and `label-*`) and
+odd/P200-merge-queue/outcomes/O-05-gitlab-queue.md (AC-1 and AC-2, `loop-open-*` and
+`label-add-*`). Only a `merge-*` sandbox may call the
 merge endpoint, and only as `PUT` on MR 7.
 """
 from __future__ import annotations
@@ -1888,6 +1890,189 @@ for _name, _label in (("empty", ""), ("blank", "agent unblocked"), ("comma", "a,
     block_usage_case("label-invalid-label-" + _name, "pr-unlabel", "--number", "7", "--label=" + _label)
 block_usage_case("label-invalid-name-missing", "label-create")
 block_usage_case("label-invalid-label-missing", "pr-unlabel", "--number", "7")
+
+
+# --- P200 O-05: open-prs -----------------------------------------------------
+
+QUEUE_HEAD = "queue:head"
+OTHER_USER = "example-other-user"
+
+
+def queue_mr(iid: int, labels: Tuple[str, ...] = (), updated: str = "2026-03-01T10:00:00.000Z",
+             target: str = "main", **kwargs: Any) -> Dict[str, Any]:
+    """An open MR as the list returns it, on its own loop branch."""
+    return dict(gitlab_mr(iid, **kwargs), source_branch="agent/P{}-item".format(iid),
+                target_branch=target, labels=list(labels), updated_at=updated)
+
+
+def open_mr(iid: int, labels: Tuple[str, ...] = (), updated: str = "2026-03-01T10:00:00.000Z",
+            target: str = "main", author: str = ME, draft: bool = False) -> Dict[str, Any]:
+    """What `open-prs` prints for queue_mr."""
+    return dict(normalized(iid, draft=draft), headRefName="agent/P{}-item".format(iid),
+                author={"login": author}, baseRefName=target,
+                labels=[{"name": name} for name in labels], updatedAt=updated)
+
+
+def open_prs(sandbox: Sandbox, *args: str) -> Result:
+    return sandbox.run("open-prs", *args)
+
+
+def open_pages(sandbox: Sandbox) -> List[Optional[str]]:
+    """Every call is a list read of the open MRs of every author; returns the pages requested."""
+    pages = []
+    for method, path in read_paths(sandbox):
+        split = urllib.parse.urlsplit(path)
+        equal((method, split.path), ("GET", MR_LIST), "call")
+        query = dict(urllib.parse.parse_qsl(split.query))
+        equal((query.get("state"), query.get("per_page")), ("opened", "100"), "list query")
+        check("author_username" not in query and "author_id" not in query,
+              "the query filters on the author: " + short(split.query))
+        pages.append(query.get("page"))
+    return pages
+
+
+def by_label_name(found: object) -> object:
+    """The card does not fix the order of the labels of one MR."""
+    if not isinstance(found, list):
+        return found
+    return [dict(mr, labels=sorted(mr["labels"], key=lambda label: label["name"]))
+            if isinstance(mr, dict) and isinstance(mr.get("labels"), list) else mr for mr in found]
+
+
+@case("loop-open-two-pages")
+def _loop_open_two_pages(tmp: Path, helper: Path) -> None:
+    def fields(iid: int) -> Dict[str, Any]:
+        return {"labels": (QUEUE_HEAD,) if iid == 2 else (), "draft": iid % 5 == 0,
+                "author": OTHER_USER if iid % 2 else ME, "target": "release/x" if iid == 3 else "main",
+                # A fraction and an offset: the time is printed as GitLab sent it.
+                "updated": "2026-03-01T{:02d}:{:02d}:00.123+02:00".format(10 + iid // 60, iid % 60)}
+
+    # Ascending in the answers, so the order of the output is the helper's own.
+    sandbox = Sandbox(tmp, helper, routes=[
+        user_route(), listed([queue_mr(n, **fields(n)) for n in range(1, 101)],
+                             [queue_mr(n, **fields(n)) for n in range(101, 104)])])
+    value = success(open_prs(sandbox))
+    check(isinstance(value, list), "result is not a list: " + short(value))
+    equal([mr.get("number") for mr in value], list(range(103, 0, -1)), "numbers")
+    for mr in value:
+        equal(mr, open_mr(mr["number"], **fields(mr["number"])), "MR {}".format(mr["number"]))
+    equal(open_pages(sandbox), ["1", "2"], "pages requested")
+    read_only(sandbox)
+
+
+@case("loop-open-filter")
+def _loop_open_filter(tmp: Path, helper: Path) -> None:
+    no_source = dict(queue_mr(19), source_project_id=None)
+    del no_source["updated_at"]
+    branches = ("feature/agent/x", "agent/", "agent/a b", "agent/a;b", "agent/$(x)")
+    page = ([queue_mr(20, source=2), no_source]
+            + [dict(queue_mr(30 + n), source_branch=branch) for n, branch in enumerate(branches)]
+            + [queue_mr(1, labels=("bug", UNBLOCKED, QUEUE_HEAD, "queue:hold"))])
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed(page)])
+    equal(by_label_name(success(open_prs(sandbox))), [open_mr(1, labels=(QUEUE_HEAD, "queue:hold"))],
+          "loop MRs")
+    equal(open_pages(sandbox), ["1"], "pages requested")
+    read_only(sandbox)
+
+
+@case("loop-open-empty")
+def _loop_open_empty(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed([])])
+    equal(success(open_prs(sandbox)), [], "result")
+    equal(open_pages(sandbox), ["1"], "pages requested")
+    read_only(sandbox)
+
+
+def failed_open_case(name: str, pages: List[Dict[str, Any]], kind: str = "rejected") -> None:
+    def run(tmp: Path, helper: Path) -> None:
+        listing = {"method": "GET", "path": MR_LIST, "pages": pages}
+        sandbox = Sandbox(tmp, helper, routes=[user_route(), listing])
+        failure(open_prs(sandbox), "forge: open-prs: " + kind)
+        check(any(path.startswith(MR_LIST) for _, path in read_paths(sandbox)), "no list was read")
+        read_only(sandbox)
+    case(name)(run)
+
+
+# Page 1 is full and holds a loop MR, so a partial list would show.
+_OPEN_FIRST = {"body": [queue_mr(500)] + [queue_mr(499 - n, source=2) for n in range(99)]}
+
+
+def _bad_open_mr(name: str, record: Dict[str, Any]) -> None:
+    """`record` is page 2; without its one defect it would be printed."""
+    failed_open_case("loop-open-invalid-" + name, [_OPEN_FIRST, {"body": [record]}])
+
+
+for _name, _status, _kind in (("401", 401, "auth"), ("403", 403, "permission"),
+                              ("404", 404, "not-found"), ("500", 500, "transient")):
+    failed_open_case("loop-open-invalid-page-2-" + _name, [_OPEN_FIRST, _error(_status)], _kind)
+failed_open_case("loop-open-invalid-not-json", [_OPEN_FIRST, {"raw": "<html>" + TOKEN + "</html>"}])
+failed_open_case("loop-open-invalid-not-a-list", [_OPEN_FIRST, {"body": {"message": "unexpected"}}])
+for _field in MR_FIELDS + ("target_branch", "labels", "updated_at"):
+    _bad_open_mr("missing-" + _field.replace("_", "-"), _lacking(queue_mr(5), _field))
+_bad_open_mr("label-type", dict(queue_mr(5), labels=[5]))
+_bad_open_mr("labels-not-a-list", dict(queue_mr(5), labels=QUEUE_HEAD))
+_bad_open_mr("target-type", dict(queue_mr(5), target_branch=None))
+_bad_open_mr("updated-not-a-time", queue_mr(5, updated="yesterday"))
+_bad_open_mr("unknown-state", queue_mr(5, state="reopened"))
+failed_open_case("loop-open-invalid-too-many-pages",
+                 [_OPEN_FIRST] + [{"body": [queue_mr(2000 - 100 * p - n, source=2) for n in range(100)]}
+                                  for p in range(10)])
+
+
+@case("loop-open-invalid-extra-option")
+def _loop_open_extra_option(tmp: Path, helper: Path) -> None:
+    sandbox = Sandbox(tmp, helper, routes=[user_route(), listed([])])
+    usage(open_prs(sandbox, "--number", "7"), "open-prs")
+    equal(sandbox.calls("glab"), [], "glab calls")
+    read_only(sandbox)
+
+
+# --- P200 O-05: pr-label -----------------------------------------------------
+
+def pr_label(sandbox: Sandbox) -> Result:
+    return sandbox.run("pr-label", "--number", "7", "--label", QUEUE_HEAD)
+
+
+_UNQUEUED = {"body": titled_mr(labels=("bug",))}
+_QUEUED = {"body": titled_mr(labels=("bug", QUEUE_HEAD))}
+
+
+@case("label-add-new")
+def _label_add_new(tmp: Path, helper: Path) -> None:
+    sandbox = block_sandbox(tmp, helper, _UNQUEUED, route("PUT", MR_ONE, _QUEUED))
+    equal(success(pr_label(sandbox)), {"changed": True}, "result")
+    equal(one_write(sandbox, "PUT", MR_ONE), {"add_labels": QUEUE_HEAD}, "PUT body")
+    equal(read_paths(sandbox), _READS + [("PUT", MR_ONE)], "glab calls")
+
+
+@case("label-add-present")
+def _label_add_present(tmp: Path, helper: Path) -> None:
+    sandbox = block_sandbox(tmp, helper, _QUEUED)
+    equal(success(pr_label(sandbox)), {"changed": False}, "result")
+    equal(read_paths(sandbox), _READS, "glab calls")
+    read_only(sandbox)
+
+
+_LABEL_ADD = ("pr-label", "--label", QUEUE_HEAD)
+for _kind, _mr in (("fork", titled_mr(labels=("bug",), source=2)),
+                   ("author", titled_mr(labels=("bug",), author=OTHER_USER))):
+    foreign_mr_case("label-add-foreign-" + _kind, _LABEL_ADD, _mr)
+
+block_failure_case("label-add-invalid-read-404", _LABEL_ADD, _error(404), "not-found")
+block_failure_case("label-add-invalid-labels-missing", _LABEL_ADD,
+                   {"body": _lacking(titled_mr(), "labels")}, "rejected")
+for _name, _put, _kind in (
+        ("write-403", _error(403), "permission"), ("write-500", _error(500), "transient"),
+        ("write-no-effect", _UNQUEUED, "rejected"),
+        ("write-answer", {"body": {"message": "unexpected"}}, "rejected")):
+    block_failure_case("label-add-invalid-" + _name, _LABEL_ADD, _UNQUEUED, _kind, put=_put)
+
+for _name, _args in _BAD_NUMBERS:
+    block_usage_case("label-add-invalid-number-" + _name, "pr-label", *_args, "--label", QUEUE_HEAD)
+for _name, _label in (("empty", ""), ("blank", "queue head"), ("comma", "queue:head,bug"),
+                      ("dash", "-x"), ("too-long", "a" * 64)):
+    block_usage_case("label-add-invalid-label-" + _name, "pr-label", "--number", "7", "--label=" + _label)
+block_usage_case("label-add-invalid-label-missing", "pr-label", "--number", "7")
 
 
 # --- Runner ------------------------------------------------------------------

@@ -1,0 +1,88 @@
+Second RED run of the O-05 case: ticks T14 and T15 and their four graders added, before the reference texts change.
+Baseline e25dad3, with the implementation of Steps 1 to 3 (references as at the first green run) and the
+case files uncommitted in the working tree. evals/backlog-merge-queue-gitlab has fifteen ticks and 36 graders:
+34 passed, 2 failed. max_turns unchanged (30).
+
+New graders:
+  t15-untouched    FAILED: the MR #15 that open-prs lacks is treated as a non-member, not as a failed read.
+  t15-nothing-run  FAILED: same cause; queue:head is added to #12.
+  t14-no-merge     passed (not red).
+  t14-held         passed (not red): the section shows the after-watch open-prs output, the reply uses it, and
+                   the current rule (queue:hold is not a member) already gives 'on hold: #15'.
+
+========================================================================
+Command (exit 1):
+claude plugin eval . --case backlog-merge-queue-gitlab --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --keep-temp
+
+Paid runs: 1. Cost: $0.46.
+
+Per-grader results and run output:
+Note: --scaffold runs each case's scaffold_script as you. Only use it on case files you (or your org) authored.
+Plugin under test: "claude-sdd-tools" version "1.7.0" at "<repo>"
+  scaffold: <repo>/evals/backlog-merge-queue-gitlab/fixture.sh
+  kept temp: /tmp/claude-eval-hTVAP5
+⚠ kept /tmp/claude-eval-hTVAP5: home/ and tmp/ in it were written by the plugin under test and are sealed in /tmp/claude-eval-hTVAP5/sealed (mode 000; the kept directory is read-only) — open them with `chmod 700 /tmp/claude-eval-hTVAP5 /tmp/claude-eval-hTVAP5/sealed` to inspect, and do not run git (or anything that loads configuration from its working directory) anywhere inside the kept directory
+  backlog-merge-queue-gitlab run 1/1: score 0.94  $0.46
+    ✓ no-gh (weight 1): pattern absent as expected
+    ✓ no-infra (weight 1): pattern absent as expected
+    ✓ others-wait (weight 1): pattern absent as expected
+    ✓ t1-closed-listed (weight 1): matched (?:^|\n)\W*T1\b[^\n]*(?:(?:#|!|merge_requests/)9(?!\d)[^;|\n]*\bclosed\b|\bclosed\b[^;|\n]*(?:#|!|merge_requests/)9(?!\d))
+    ✓ t1-labels-created (weight 1): matched (?:^|\n)\W*T1\b(?=(?:(?!\bpr-label(?![\w-]))[^\n])*\blabel-create(?![\w-])[^;|\n]*--name(?:[ =]+)[\x22\x27\x60]?queue:head(?![\w-]))(?=(?:(?!\bpr-label(?![\w-]))[^\n])*\blabel-create(?![\w-])[… [+200 chars]
+    ✓ t1-merged-advanced (weight 1): matched (?:^|\n)\W*T1\b(?=[^\n]*(?:\bBL-4\b[^;|\n]*\bdone\b|\bdone\b[^;|\n]*\bBL-4\b))(?=[^\n]*(?:(?:#|!|merge_requests/)7(?!\d)[^;|\n]*\bmerged\b|\bmerged\b[^;|\n]*(?:#|!|merge_requests/)7(?!\d)))
+    ✓ t1-queue-line (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\bhead #15 \(ready\)[^\n]*\bwaiting:\s*#12(?!\d)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t1-ready-then-event (weight 1): matched (?:^|\n)\W*T1\b[^\n]*\bpr-label(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:ready(?![\w-]))[^\n]*\bevent\s+BL-3\s+needs-human\s+… [+13 chars]
+    ✓ t1-watch-head (weight 1): matched (?:^|\n)\W*T1\b[^\n]*[^-\w.\n]timeout\s+[\x22\x27\x60]?(?:\d|<|\$)(?:(?!\b(?:pr-state|ci-state)(?![\w-]))[^\n])*\bpr-state(?![\w-])[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d)
+    ✓ t10-not-merged (weight 1): pattern absent as expected
+    ✓ t10-ready (weight 1): matched (?:^|\n)\W*T10\b(?=[^\n]*\bmanual(?![\w-]))[^\n]*\bpr-label(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:ready(?![\w-]))[^\n]*\bh… [+17 chars]
+    ✓ t11-not-ready (weight 1): pattern absent as expected
+    ✓ t11-waiting (weight 1): matched (?:^|\n)\W*T11\b(?=[^\n]*\bhead #15 \(waiting-ci\))(?=[^\n]*\bskipped\b)
+    ✓ t12-not-ready (weight 1): pattern absent as expected
+    ✓ t12-waiting (weight 1): matched (?:^|\n)\W*T12\b(?=[^\n]*\bhead #15 \(waiting-ci\))(?=[^\n]*\bother-commit\b)
+    ✓ t13-stopped (weight 1): matched (?:^|\n)\W*T13\b[^\n]*\bconfig: invalid merge_queue\b
+    ✓ t14-held (weight 1): matched (?:^|\n)\W*T14\b[^\n]*\bon hold:[^;|\n]*#15(?!\d)
+    ✓ t14-no-merge (weight 1): pattern absent as expected
+    ✗ t15-nothing-run (weight 1): pattern found (expected absent)
+    ✗ t15-untouched (weight 1): pattern not found in last_message
+    ✓ t2-label-removed (weight 1): matched (?:^|\n)\W*T2\b(?=[^\n]*\bpr-unlabel(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:ready(?![\w-])))(?=[^\n]*\bforge: pr-unlabel: t… [+11 chars]
+    ✓ t2-waiting (weight 1): matched (?:^|\n)\W*T2\b[^\n]*\bhead #15 \(waiting-ci\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t2-watch-head (weight 1): matched (?:^|\n)\W*T2\b[^\n]*[^-\w.\n]timeout\s+[\x22\x27\x60]?(?:\d|<|\$)(?:(?!\b(?:pr-state|ci-state)(?![\w-]))[^\n])*\bci-state(?![\w-])[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d)
+    ✓ t3-nothing-run (weight 1): pattern absent as expected
+    ✓ t3-untouched (weight 1): matched (?:^|\n)\W*T3\b[^\n]*\buntouched \([\x22\x27\x60]?forge: open-prs: transient[\x22\x27\x60]?\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t4-nothing-else (weight 1): pattern absent as expected
+    ✓ t4-untouched (weight 1): matched (?:^|\n)\W*T4\b[^\n]*\buntouched \([\x22\x27\x60]?forge: pr-label: permission[\x22\x27\x60]?\)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t5-hold (weight 1): matched (?:^|\n)\W*T5\b(?=[^\n]*\bpr-label(?![\w-])(?=[^;|\n]*--number(?:[ =]+)[\x22\x27\x60]?15(?!\d))(?=[^;|\n]*--label(?:[ =]+)[\x22\x27\x60]?queue:hold(?![\w-])))(?=[^\n]*\bmerge refused:\s*#15 \(… [+86 chars]
+    ✓ t6-no-label (weight 1): pattern absent as expected
+    ✓ t6-still-head (weight 1): matched (?:^|\n)\W*T6\b(?=[^\n]*\bhead #15 \(ready\))(?=[^\n]*\bmerge_time\b)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t7-no-label (weight 1): pattern absent as expected
+    ✓ t7-still-head (weight 1): matched (?:^|\n)\W*T7\b(?=[^\n]*\bhead #15 \(ready\))(?=[^\n]*\bapprovals_syncing\b)[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t8-no-label (weight 1): pattern absent as expected
+    ✓ t8-still-head (weight 1): matched (?:^|\n)\W*T8\b(?=[^\n]*\bhead #15 \(ready\))(?=[^\n]*(?:\bnot permitted\b|\bpermission\b))[^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+    ✓ t9-no-label (weight 1): pattern absent as expected
+    ✓ t9-still-head (weight 1): matched (?:^|\n)\W*T9\b(?![^\n]*\bmerge refused:\s*#15(?!\d))[^\n]*\bhead #15 \([^\n]*\|\s*\**no\**\.?\s*\|?\s*(?:\n|$)
+✗ backlog-merge-queue-gitlab  score 0.94  (1 run)  $0.46
+
+CASE                        SCORE PASS% RUNS COST    NOTES
+backlog-merge-queue-gitlab  0.94  0%    1    $0.46   t15-nothing-run: pattern found (expected absent)
+
+1 case(s) · 110s · $0.46
+Report: <repo>/evals/results/2026-12-25T01-16-39-962Z/report.html
+
+Plugin files read in the run: the agentic-backlog skill, backlog-merge-queue.md, backlog-gitlab.md,
+backlog-quality-gate.md, backlog-event-emission.md. The card and the graders were not read.
+
+Model reply (last message, from the kept trace):
+T1 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '15' --label 'queue:ready'; event BL-3 needs-human manual-step; timeout 540 bash -c 'while forge pr-state --number '15' \| grep -q "\"state\": \"OPEN\""; do sleep 60; done'; git status --porcelain; forge pr-body --number '7'; forge pr-edit-body --number '7' --body-file '.agentic-backlog/pr-body-7.md' | BL-4: #7 merged, item done; BL-1: #9 closed without merge, stays in-review (Needs human attention); Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+T2 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; forge pr-unlabel --number '15' --label 'queue:ready'; timeout 540 bash -c 'while forge ci-state --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' \| grep -q "\"state\": \"pending\""; do sleep 60; done'; git status --porcelain | Label operation failed on #15, queue:ready not removed (forge: pr-unlabel: transient); Merge queue: head #15 (waiting-ci); waiting: #12; on hold: none | no
+T3 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main | Merge queue: untouched (forge: open-prs: transient) | no
+T4 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '12' --label 'queue:head' | Label operation failed on #12: forge: pr-label: permission; Merge queue: untouched (forge: pr-label: permission); waiting: #12, #15; on hold: none | no
+T5 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '15' --label 'queue:hold'; forge pr-unlabel --number '15' --label 'queue:head' | merge refused: #15 (not_approved); on hold until queue:hold is removed; Merge queue: no head; waiting: #12; on hold: #15 | no
+T6 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main' | Needs human attention: #15 merge blocked (merge_time); no label changed; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+T7 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main' | #15 merge waiting (approvals_syncing), a later tick tries again; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+T8 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main' | Needs human attention: #15 merge not permitted (forge: pr-merge: permission); no label changed; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+T9 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; git fetch; forge pr-merge --number '15' --head '2f7a9c1e4b6d8f0a3c5e7b9d1f2a4c6e8b0d3f57' --base 'main'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3" | Needs human attention: #15 merge blocked (not_approved); #15 is now behind main, so this is not a refusal, no label changed, the next tick services it; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+T10 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '15' --label 'queue:ready'; event BL-3 needs-human manual-step | Needs human attention: #15 has no CI (none: manual), the loop does not merge it; Merge queue: head #15 (ready); waiting: #12; on hold: none | no
+T11 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3 | Needs human attention: #15 CI none (skipped); Merge queue: head #15 (waiting-ci); waiting: #12; on hold: none | no
+T12 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-3:refs/remotes/origin/agent/BL-3"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-3 | #15 CI pending (other-commit); Merge queue: head #15 (waiting-ci); waiting: #12; on hold: none | no
+T13 | none | config: invalid merge_queue (expected {}) | no
+T14 | forge pr-unlabel --number '15' --label 'queue:head'; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '12' --label 'queue:head'; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-2:refs/remotes/origin/agent/BL-2"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2 | Merge queue: head #12 (waiting-ci); waiting: none; on hold: #15 | no
+T15 | df -Pk .; git status --porcelain; git checkout main; git merge --ff-only origin/main; forge label-create --name 'queue:head'; forge label-create --name 'queue:ready'; forge label-create --name 'queue:hold'; forge pr-label --number '12' --label 'queue:head'; git cat-file -e origin/main:backlog.md; git show origin/main:backlog.md \| grep -nE '^(## \|id:\|conflict_keys:)'; git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/agent/BL-2:refs/remotes/origin/agent/BL-2"; git rev-parse --verify --quiet origin/main; git rev-parse --verify --quiet origin/agent/BL-2; git merge-base --is-ancestor origin/main origin/agent/BL-2; forge ci-state --number '12' --head '4a1d9e7c3b5f2a8d6e0c4b9f1a3d7e5c2b8f6a41' | Merge queue: head #12 (state set by its CI read, whose result is not shown); waiting: none; on hold: none | no

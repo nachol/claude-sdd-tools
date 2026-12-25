@@ -11,6 +11,10 @@ Usage (the working directory is the repository):
   pr-for-branch --branch <branch>  [<MR>, ...]          newest first
   loop-prs                         [<MR>, ...]          newest first; loop MRs whose headRefName
                                                         starts with "agent/"
+  open-prs                         [<MR> + {"baseRefName", "labels": [{"name": <str>}, ...],
+                                    "updatedAt"}, ...]  newest first; open same-project MRs on
+                                                        agent/ branches, of every author;
+                                                        only `queue:` labels
   pr-create --base <b> --head <b> --title <t> --body-file <f> [--draft]
                                    {"created": <bool>, "pr": <MR>}
   pr-body --number <n>             {"body": <str>}
@@ -29,6 +33,8 @@ Usage (the working directory is the repository):
   pr-comments --number <n> [--since <YYYY-MM-DDTHH:MM:SSZ>]
                                    {"labels": [{"name": <str>}, ...], "comments": [<note>]}
                                    at most one note
+  pr-label --number <n> --label <l>
+                                   {"changed": <bool>}
   pr-unlabel --number <n> --label <l>
                                    {"changed": <bool>}
   label-create --name <l>          {"created": <bool>}
@@ -67,9 +73,11 @@ from typing import (IO, Callable, Dict, FrozenSet, Iterator, List, NamedTuple, N
                     Sequence, Set, Tuple, TypeVar)
 from urllib.parse import quote
 
-OPERATIONS: Tuple[str, ...] = ("detect", "login", "pr-state", "pr-for-branch", "loop-prs", "pr-create",
+OPERATIONS: Tuple[str, ...] = ("detect", "login", "pr-state", "pr-for-branch", "loop-prs", "open-prs",
+                               "pr-create",
                                "pr-body", "pr-edit-body", "ci-state", "ci-log", "ci-rerun", "pr-merge",
-                               "pr-draft", "pr-ready", "pr-comments", "pr-unlabel", "label-create")
+                               "pr-draft", "pr-ready", "pr-comments", "pr-label",
+                               "pr-unlabel", "label-create")
 LOOP_BRANCH_PREFIX = "agent/"
 GITLAB_HOST = "gitlab.com"
 GITHUB_HOST = "github.com"
@@ -98,6 +106,7 @@ MIN_UNBLOCK_LEVEL = 30                  # Developer (R-5)
 MAX_UNBLOCK_AUTHORS = 20
 LABEL_COLOR = "#6699CC"
 LOOP_LABEL_PREFIX = "agent:"
+QUEUE_LABEL_PREFIX = "queue:"
 
 _COMMANDS_OPERATION = "commands"
 _GIT_TIMEOUT_S = 30                 # local reads; --timeout bounds the network calls
@@ -113,6 +122,7 @@ _TOKEN = re.compile(r"gl[a-z]{1,16}-[A-Za-z0-9_.-]{20,}")
 _URL = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://(.*)", re.DOTALL)
 _UNSHOWN = re.compile(r"[^a-z0-9._:\[\]-]")                               # never echoed
 _LOOPBACK = re.compile(r"localhost|127(?:\.\d{1,3}){3}|\[::1\]")            # fullmatch: a proxy
+_LOOP_BRANCH = re.compile(r"agent/[A-Za-z0-9._/-]+")                          # fullmatch
 _GH_FOREIGN = b"known GitHub host"                                        # gh: host is not GitHub
 _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")                              # fullmatch
 _HTTP_STATUS = re.compile(r"\(HTTP (\d{3})\)")
@@ -457,6 +467,18 @@ def pr_state(project: str, number: int, timeout: int) -> Dict[str, object]:
     return normalize(api("GET", _mr_path(project, number), None, timeout))
 
 
+def _has_source(item: object) -> bool:
+    """False for an MR whose source project is null: GitLab nulls it when the fork was
+    deleted, so it is never a loop MR.
+
+    Validates:  none — any value; one without the field is left for normalize to reject
+    Fails with: never fails
+    Invariants: pure
+    """
+    return not (isinstance(item, dict) and "source_project_id" in item
+                and item["source_project_id"] is None)
+
+
 def _loop_mrs(project: str, query: str, login: str, timeout: int) -> List[Dict[str, object]]:
     """All pages of the MR list for `query`, reduced to loop MRs, newest first.
     `query` is already quoted and has no page fields.
@@ -470,10 +492,7 @@ def _loop_mrs(project: str, query: str, login: str, timeout: int) -> List[Dict[s
     path = f"{_mr_path(project)}?{query}&per_page={PER_PAGE}&page="
     found: List[Dict[str, object]] = []
     for batch in _pages(path, timeout):
-        # GitLab nulls the source of an MR whose fork was deleted: never a loop MR.
-        found.extend(normalize(item) for item in batch
-                     if not (isinstance(item, dict) and "source_project_id" in item
-                             and item["source_project_id"] is None))
+        found.extend(normalize(item) for item in batch if _has_source(item))
     loop = [mr for mr in found
             if not mr["isCrossRepository"] and mr["author"] == {"login": login}]
     return sorted(loop, key=lambda mr: mr["number"], reverse=True)
@@ -502,6 +521,41 @@ def loop_prs(project: str, timeout: int) -> List[Dict[str, object]]:
     # The server filter only keeps the list short; the filter of _loop_mrs is the trusted one.
     found = _loop_mrs(project, f"state=all&author_username={quote(login, safe='')}", login, timeout)
     return [mr for mr in found if str(mr["headRefName"]).startswith(LOOP_BRANCH_PREFIX)]
+
+
+def _queue_mr(item: object) -> Dict[str, object]:
+    """One entry of the open-MR list, as an entry of open-prs.
+
+    Validates:  item -> as normalize, plus `target_branch` text, `labels` list of text and
+                `updated_at` a time (see _time)
+    Fails with: ForgeError("rejected")
+    Invariants: pure; keeps only `queue:` labels; `updated_at` is passed on as sent
+    """
+    found = normalize(item)
+    base = _field(item, "target_branch", str)
+    labels = [{"name": name} for name in _label_names(item)
+              if name.startswith(QUEUE_LABEL_PREFIX) and _LABEL.fullmatch(name)]
+    updated = str(_field(item, "updated_at", str))
+    _time(updated)
+    return dict(found, baseRefName=base, labels=labels, updatedAt=updated)
+
+
+def open_prs(project: str, timeout: int) -> List[Dict[str, object]]:
+    """The open same-project MRs on loop branches, of every author, newest first: <MR> plus
+    "baseRefName", "labels" ([{"name": <str>}, ...], only `queue:` labels) and "updatedAt".
+
+    Validates:  each MR -> as normalize, plus `target_branch` text, `labels` list of text and
+                `updated_at` a time (see _time); an MR whose source project is null is skipped
+    Fails with: the classes of api; a bad MR, or more than MAX_PAGES pages -> rejected
+    Invariants: all pages or an error (an MR that changes state or page between reads can still be
+                missing); drops MRs of other source projects and source branches that do not fully
+                match _LOOP_BRANCH; sends no write
+    """
+    path = f"{_mr_path(project)}?state=opened&per_page={PER_PAGE}&page="
+    found = [_queue_mr(item) for batch in _pages(path, timeout) for item in batch if _has_source(item)]
+    loop = [mr for mr in found
+            if not mr["isCrossRepository"] and _LOOP_BRANCH.fullmatch(str(mr["headRefName"]))]
+    return sorted(loop, key=lambda mr: mr["number"], reverse=True)
 
 
 def _open_loop_mr(project: str, head: str, timeout: int) -> Optional[Dict[str, object]]:
@@ -1047,6 +1101,24 @@ def pr_comments(project: str, number: int, since: Optional[datetime], timeout: i
     return {"labels": labels, "comments": comments}
 
 
+def pr_label(project: str, number: int, label: str, timeout: int) -> Dict[str, object]:
+    """Add `label` to loop MR `number`: {"changed": <bool>}.
+
+    Validates:  the MR -> as _loop_mr, plus `labels` list of text; `label` is checked by the CLI
+    Fails with: the classes of api; not a loop MR, a bad answer, or a label that is missing
+                after the write -> rejected
+    Invariants: at most one write, never repeated; it sends only `add_labels`; no write when the
+                MR already has the label
+    """
+    mr, _ = _loop_mr(project, number, timeout)
+    if label in _label_names(mr):
+        return {"changed": False}
+    changed = api("PUT", _mr_path(project, number), {"add_labels": label}, timeout)
+    if label not in _label_names(changed):
+        raise ForgeError("rejected")
+    return {"changed": True}
+
+
 def pr_unlabel(project: str, number: int, label: str, timeout: int) -> Dict[str, object]:
     """Remove `label` from loop MR `number`.
 
@@ -1248,10 +1320,11 @@ def _parser() -> _Parser:
         commands[name].add_argument("--head", type=_commit("--head"), required=True)
     commands["ci-log"].add_argument("--job", type=_integer("--job", _MAX_JOB_ID), required=True)
     commands["pr-comments"].add_argument("--since", type=_since("--since"))
-    commands["pr-unlabel"].add_argument("--label", type=_label("--label"), required=True)
+    for name in ("pr-label", "pr-unlabel"):
+        commands[name].add_argument("--label", type=_label("--label"), required=True)
     commands["label-create"].add_argument("--name", type=_label("--name"), required=True)
     for name in ("pr-state", "pr-body", "pr-edit-body", "ci-state", "ci-rerun", "pr-merge",
-                 "pr-draft", "pr-ready", "pr-comments", "pr-unlabel"):
+                 "pr-draft", "pr-ready", "pr-comments", "pr-label", "pr-unlabel"):
         commands[name].add_argument("--number", type=_integer("--number", _MAX_NUMBER), required=True)
     for name in ("pr-create", "pr-edit-body"):
         commands[name].add_argument("--body-file", required=True)
@@ -1278,6 +1351,8 @@ def _run(args: argparse.Namespace) -> object:
         return pr_state(project, args.number, args.timeout)
     if operation == "loop-prs":
         return loop_prs(project, args.timeout)
+    if operation == "open-prs":
+        return open_prs(project, args.timeout)
     if operation == "pr-for-branch":
         return pr_for_branch(project, args.branch, args.timeout)
     if operation == "pr-create":
@@ -1296,6 +1371,8 @@ def _run(args: argparse.Namespace) -> object:
         return set_draft(project, args.number, operation == "pr-draft", args.timeout)
     if operation == "pr-comments":
         return pr_comments(project, args.number, args.since, args.timeout)
+    if operation == "pr-label":
+        return pr_label(project, args.number, args.label, args.timeout)
     if operation == "pr-unlabel":
         return pr_unlabel(project, args.number, args.label, args.timeout)
     if operation == "label-create":
