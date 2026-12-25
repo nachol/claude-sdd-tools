@@ -192,7 +192,7 @@ def _dep_findings(skill, reference, template, helper, config, readme, github, tr
   - `backlog-plan: cannot read <path>. Nothing was written.`
   - `backlog-plan: could not write <file> (<reason>); the file was restored.`
   - `` On anything but `deps: verify ok` (another line, another exit status, no `python3`), restore, print the lines the command printed and stop. ``
-- Lint: `_dep_findings` adds a finding for each missing pin, and one when `DEP_PLAN_NAME` occurs in the loop skill. `_selftest_dependencies` gets a clean `plan` input, one mutant per pin and a `loop-names-plan` mutant. `check_backlog_dependencies_contract` passes `read(DEP_PLAN_SKILL)`. Add the 16 case names to `DEP_CASES`. Update the module docstring (item 21) and both function docstrings.
+- Lint: `_dep_findings` adds a finding for each missing pin, and one when `DEP_PLAN_NAME` occurs in the loop skill. `_selftest_dependencies` gets a clean `plan` input, one mutant per pin and a `loop-names-plan` mutant. `check_backlog_dependencies_contract` passes `read(DEP_PLAN_SKILL)`. Add the 16 case names to `DEP_CASES`. Update the module docstring (item 21) and the docstring of `check_backlog_dependencies_contract`; the `_dep_findings` docstring stays as it is.
 
 **Done-when:** The lint exits 0. It exits non-zero in a scratch copy of the repository where one pinned phrase is removed from the new skill, and in one where the loop skill names `backlog-plan`. `git diff --stat -- skills/agentic-backlog` is empty.
 

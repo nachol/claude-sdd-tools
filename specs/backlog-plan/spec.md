@@ -2,7 +2,7 @@
 
 ## 1. Problem Statement
 
-`depends_on` can be declared and is enforced (`specs/backlog-dependencies/spec.md`), but a person has to write every edge by hand. Design: `docs/superpowers/specs/2026-12-24-backlog-dependencies-design.md`, section Planning.
+`depends_on` can be declared and is enforced (`specs/backlog-dependencies/spec.md`), but a person has to write every edge by hand.
 
 ### 1.1 Constraints
 

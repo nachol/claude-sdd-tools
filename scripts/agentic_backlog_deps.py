@@ -2907,9 +2907,10 @@ def _case_verify_no_write(tmp: str) -> None:
     """
     folder = tempfile.mkdtemp(dir=tmp)
     old = _write(folder, "before.md", _backlog("id: A"))
-    for text, code in ((_backlog("id: A\ndepends_on: []"), EXIT_OK), (_backlog("id: B"), EXIT_ERRORS)):
+    for text, code, out in ((_backlog("id: A\ndepends_on: []"), EXIT_OK, "deps: verify ok\n"),
+                            (_backlog("id: B"), EXIT_ERRORS, "deps: verify error section 1 (A) changed\n")):
         new = _write(folder, "after.md", text)
-        _expect(_invoke(["verify", "--before", old, "--after", new])[0], code)
+        _expect(_invoke(["verify", "--before", old, "--after", new]), (code, out))
         _expect((sorted(os.listdir(folder)), _text(old), _text(new)),
                 (["after.md", "before.md"], _backlog("id: A"), text))
 
