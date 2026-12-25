@@ -5962,8 +5962,13 @@ PAR_README_PINS: Tuple[str, ...] = (
     "Only declared conflict keys are read.",
     "Ignored files of a worktree are removed with it.",
     "No end-to-end eval runs a batch.",
+    "A unit blocked with a kept worktree cannot be resumed once `max_parallel` is back to 1 and no worker entry is left.",
+    "Remove the worktree after saving its work, or set `max_parallel` back above 1.",
 )
-PAR_STATUS_PINS: Tuple[str, ...] = ("Several entries at once are normal with parallel delivery.",)
+PAR_STATUS_PINS: Tuple[str, ...] = (
+    "Several entries at once are normal with parallel delivery.",
+    "`launched: true` once its agent is launched",
+)
 PAR_REF_PINS: Tuple[str, ...] = (
     'Where this file differs from this skill or from its other reference files, this file wins; whatever it does not mention is unchanged.',
     'Only delivery runs in parallel',
@@ -6001,6 +6006,28 @@ PAR_REF_PINS: Tuple[str, ...] = (
     '`consecutive_blocked` counts each unit, and the circuit breaker is checked after the last unit.',
     'The PRs of a batch are merged by later ticks under Step 1, one per tick.',
     'in the same order, separated by `; `',
+    'with cause "worker died 3 times"',
+    'The first one gets `parallel: run <id>`.',
+    '`parallel: wait <id> (full)` when `max` units already run',
+    '`parallel: wait <id> (keys unreadable)` when its keys or those of the first one are `null`',
+    '`parallel: wait <id> (conflict key <k> with <id>)` when a unit that runs declares the same key',
+    'Copy the `parallel: wait` lines of the last run into the tick report.',
+    '| `worker: done <branch>` | Ready for post-delivery | Ready for post-delivery |',
+    '| `worker: running <branch>` | Leave it.',
+    '| `worker: stale <branch>` | Stop the agent if it is still listed, then dead.',
+    'An exit status other than 0 ends the tick `ERROR` with the printed line as the stop reason',
+    'Exit 0 (`release: removed`, `release: none` or `release: main`)',
+    '3 is `release: kept <branch> (<reason>)`',
+    'Before each launch and relaunch persist the entry without `launched`.',
+    'Right after the Agent call, write `"launched": true` to each launched entry and persist.',
+    'A worker whose agent is known to have ended, or is missing from a listing of the running agents that you actually read, without `worker: done` is dead',
+    'When the agents cannot be listed (after a compaction there may be no list and no stored id), `status` decides.',
+    'An entry without `"launched": true` was never launched: it is dead, unless `status` prints `worker: done`.',
+    "Before every `release`, a dead worker's and Step 1b's included",
+    'For a unit blocked in this way, or by the refused checkout of item 2, set `failed_stage`',
+    'when the item already has a `pr` (its branch was pushed as a draft PR), set `outcome`, skip the rename',
+    'push and mark that PR ready, as Step 1b item 4 says, instead of creating one.',
+    'when this item runs from Step 1b, clear only `refine_pending` and keep `guidance`, which the human may have written after `blocked_at`',
 )
 
 

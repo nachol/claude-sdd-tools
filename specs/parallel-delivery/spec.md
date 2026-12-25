@@ -6,7 +6,7 @@ The backlog loop delivers one unit per tick. A backlog with several independent 
 
 ### 1.1 Constraints
 
-- **Hard:** with `max_parallel` absent or 1, the loop behaves exactly as before.
+- **Hard:** with `max_parallel` absent or 1, the loop behaves exactly as before, with one exception: guard rule 4 also covers `agent-*` worktrees at any value.
 - **Hard:** every unit passes the same quality gate; the loop merges one PR at a time; the loop never writes the human-authored backlog file.
 - **Hard:** GitHub and GitLab, file source and GitHub source.
 - **Hard:** `skills/agentic-backlog/SKILL.md` stays at or below `CORE_CEILING_BYTES`.
@@ -17,7 +17,7 @@ The backlog loop delivers one unit per tick. A backlog with several independent 
 
 | # | Criterion | Metric | Verification Method |
 |---|-----------|--------|---------------------|
-| SC-1 | `max_parallel` defaults to 1 and 1 changes nothing | The new rules are reached only through one config row that requires a value above 1 or an existing worker entry | Lint pin on the row; inspection |
+| SC-1 | `max_parallel` defaults to 1 and 1 changes nothing but guard rule 4, which covers `agent-*` worktrees at any value | The new rules are reached only through one config row that requires a value above 1 or an existing worker entry | Lint pin on the row; inspection |
 | SC-2 | Two units run together only when they declare no common conflict key | `select` returns the chosen set for a candidate list | Self-test |
 | SC-3 | One writer of state, events and map; serial merge; same gate | The reference states it; delivery is the only parallel phase | Lint pins on the reference |
 | SC-4 | A dead session loses no work | `release` removes a worktree only after a verified patch, or when it is clean | Self-test on temporary repositories |
@@ -84,7 +84,7 @@ The delivery skills, the gate, both providers and both sources are reused unchan
 
 ### 3.2 Types and Enums
 
-The `inflight` entry keeps its fields and gains two, for a worker only: `"worker": true` and `"handoff": "<absolute path>"`. `inflight` MAY hold several entries, one per unit of the batch.
+The `inflight` entry keeps its fields and gains three, for a worker only: `"worker": true`, `"handoff": "<absolute path>"` and, once its agent is launched, `"launched": true`. `inflight` MAY hold several entries, one per unit of the batch.
 
 Hand-off file: the worker appends each delivery Result block as the skill prints it, and its last line is `worker: done` (also after `BLOCKED` or `PARTIAL`).
 
@@ -138,8 +138,8 @@ N/A — the loop has no configuration log line.
 **Launch.**
 
 1. The coordinator ensures `.claude/worktrees/` is in `.git/info/exclude`.
-2. For each unit, in order: it chooses the branch name (`agent/<id>` or `agent/<id>-next-<n>`), creates it with `git branch --no-track <branch> origin/<default>` (`<default>` when there is no remote), sets the item `in-progress`, writes the input file, creates an empty hand-off file, and writes the `inflight` entry.
-3. It launches all workers in one message, each with `isolation: "worktree"`.
+2. For each unit, in order: it chooses the branch name (`agent/<id>` or `agent/<id>-next-<n>`), creates it with `git branch --no-track <branch> origin/<default>` (`<default>` when there is no remote), sets the item `in-progress`, writes the input file, creates an empty hand-off file, and writes the `inflight` entry without `launched`.
+3. It launches all workers in one message, each with `isolation: "worktree"`, and right after the Agent call writes `launched: true` to each launched entry. A relaunch persists the entry without `launched` first.
 4. The brief of a worker holds: the absolute paths of the main checkout, the input file and the hand-off file; the branch; the instruction to run `git switch <branch>` first and to stop if it fails; the stages to run with the Skill tool in its own thread, with `--then none` on every `agentic-odd-map` call (new item: `<input file> --out odd/<id>/ --then none`; refine: `<map path> --then none`; then `agentic-odd-deliver <map path> --next`); repository-relative paths in every Result block; one stage commit per stage with the skill's stage messages; every build, lint and test command under the gate lock and the `locks.commands` rules, locked commands in the background, a lock timeout never counting as a test failure; append each Result block to the hand-off file with a quoted heredoc and end it with `worker: done`. The worker MUST NOT push, fetch, open a PR, launch `quality-gate-agent`, or write the state, the event log, the dependency map, the backlog file or `agentic-backlog.yaml` (an ODD unit's own `map.md` is part of its delivery).
 5. If the harness refuses `isolation: "worktree"`, the loop launches no worker. It keeps the first unit and undoes the others: it deletes their new branches and `inflight` entries, removes the state entry of an item that was new, SDD or ODD (GitHub source: also its `agent:*` label; it is triaged again later), returns an ODD item that already had a map to `triaged`, and deletes all hand-off files. It checks out the existing branch of the first unit, delivers it as today and reports `parallel: isolation unavailable`.
 
@@ -150,22 +150,22 @@ N/A — the loop has no configuration log line.
 
 **Worker entries at tick start.** These rules replace the live-owner decision and step 5 for an entry with `worker: true`.
 
-The coordinator touches a hand-off file at each launch and relaunch. It first finishes an interrupted branch rename (tick-start step 5.1) for worker entries, before `status` or `release`. After judging the old owner, it rewrites `owner` and `heartbeat_at` on every entry it takes over and persists before acting. A same-session entry with no listed running agent is dead unless `done`.
+The coordinator touches a hand-off file at each launch and relaunch. It first finishes an interrupted branch rename (tick-start step 5.1) for worker entries, before `status` or `release`. After judging the old owner, it rewrites `owner` and `heartbeat_at` on every entry it takes over and persists before acting. In the same session, an agent is known to have ended when its completion notification came or its Agent call returned with the worker finished. A worker whose agent is known to have ended, or is missing from a listing of the running agents that was actually read, is dead unless `done`. When agents cannot be listed (for example after a compaction), `status` decides. A same-session entry without `launched: true` was never launched and is dead unless `done`.
 
 `--stale-after` is the larger of `inflight.stale_after_s` and `locks.wait_s` + 3600, so a worker that waits for the gate lock is not stale.
 
 1. Owner is another live process → `STOPPED`, as today.
 2. Owner is this session → `status` decides: `done` → post-delivery; `running` → leave it; `stale` → stop the agent if it is still listed, then treat it as dead.
 3. Owner process is dead → `status` `done` → post-delivery; otherwise dead.
-4. A dead worker: remove its worktree's `index.lock` when no `git` process is running, `release`, then infer the next stage from the branch's commits with the orphan rule of tick-start step 6; with no commit and a map in `artifacts` the stage is `refine` when `refine_pending` or `guidance` is set, else `deliver`, never `map`. A branch that already has a delivery commit goes to post-delivery. Otherwise increment `relaunches` and launch a worker again. More than 2 relaunches → `infra` failure of that unit.
+4. A dead worker: `release` (post-delivery step 1), then infer the next stage from the branch's commits with the orphan rule of tick-start step 6; with no commit and a map in `artifacts` the stage is `refine` when `refine_pending` or `guidance` is set, else `deliver`, never `map`. A branch that already has a delivery commit goes to post-delivery. Otherwise increment `relaunches` and launch a worker again. More than 2 relaunches → `infra` failure of that unit.
 5. While any worker entry is `running`, the tick starts no other unit and services no PR: it relaunches dead workers, refreshes heartbeats and waits (`WAITING_BACKGROUND` under `/loop`, inside the turn under `/goal` or a single tick).
 
 Any path taken from a hand-off file has a `.../.claude/worktrees/agent-*/` prefix stripped before it is recorded or passed on, to a relaunched worker too.
 
 **Post-delivery**, when no worker is running. For each unit, in item order, on its own:
 
-1. `release` its branch. `release: kept` blocks the unit as `infra` and leaves the worktree; `failed_stage` is set from the commits (`gate-build` when a delivery commit exists) and the report names the worktree. When the item is unblocked, Step 1b runs `release` before the checkout and leaves it `blocked` if the worktree is still kept; otherwise it does step 2 below once, deletes the hand-off file, and for `gate-build` goes on with steps 3 and 4 instead of relaunching the stage.
-2. Check out the branch in the main checkout. Copy the Result blocks from the hand-off file into the item's report, record `artifacts` from the Spec or Map Result, and emit each stage's `stage-end` and decision events. Delete the hand-off file after the write that moves the unit on or ends it; a unit blocked as `infra` keeps it.
+1. `release` its branch. Before every `release` (a dead worker's and Step 1b's included), its worktree's `index.lock` is removed when no `git` process is running. `release: kept` blocks the unit as `infra` and leaves the worktree; for this block and for a checkout refused in step 2, `failed_stage` is set from the commits (`gate-build` when a delivery commit exists) and the report names the worktree, if any. When the item is unblocked, Step 1b runs `release` before the checkout and leaves it `blocked` if the worktree is still kept; otherwise it does step 2 below once, deletes the hand-off file, and for `gate-build` goes on with steps 3 and 4 instead of relaunching the stage. When the item already has a `pr` (its branch was pushed as a draft PR), it sets `outcome`, skips the rename and, on a gate pass, pushes and marks that PR ready instead of creating one.
+2. Check out the branch in the main checkout. Copy the Result blocks from the hand-off file into the item's report, record `artifacts` from the Spec or Map Result, clear `refine_pending` and `guidance` after a refine that is not `BLOCKED` (from Step 1b only `refine_pending`; `guidance` may have been written after `blocked_at`), and emit each stage's `stage-end` and decision events. Delete the hand-off file after the write that moves the unit on or ends it; a unit blocked as `infra` keeps it.
 3. Apply today's rules for the way the delivery ended:
    - a worker that died more than 2 times → blocked `infra`, with no gate and no retry; its entry and hand-off file are removed;
    - a spec or map `BLOCKED` → an artifact block, with no retry and no fix pass;
@@ -191,6 +191,7 @@ The batch is the tick's unit. A unit that ends `blocked` does not stop the next 
 | EC-6 | The second unit is behind after the first is merged | Gate step 2.1 or Step 1 merges the default branch in, as today |
 | EC-7 | The patch of a dead worker cannot be verified | The worktree stays; the unit is blocked `infra` |
 | EC-8 | `max_parallel` is lowered to 1 while worker entries exist | The loop still reads the reference, because a `worker: true` entry exists, and finishes them |
+| EC-9 | A unit is blocked with a kept worktree, `max_parallel` is back to 1 and no worker entry is left | Known limit: the reference is not read, so the unit cannot be resumed. A person removes the worktree after saving its work, or sets `max_parallel` back above 1 |
 
 ### 4.3 Concurrency and Thread Safety
 
@@ -239,7 +240,7 @@ N/A.
 | README | `Parallel delivery` section with its limits | `README.md` |
 | Template | commented example | `templates/agentic-backlog.yaml` |
 
-Limits the README states: only delivery runs in parallel; keys are only the declared ones; a worker's ignored files are removed with its worktree; no end-to-end eval runs a batch.
+Limits the README states: only delivery runs in parallel; keys are only the declared ones; a worker's ignored files are removed with its worktree; no end-to-end eval runs a batch; a unit blocked with a kept worktree cannot be resumed once `max_parallel` is 1 and no worker entry is left (EC-9).
 
 ### Changed lint pins
 
