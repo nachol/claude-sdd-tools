@@ -688,6 +688,7 @@ backlog ──→ │ triage-agent ─→ SDD: agentic-spec --then plan         
 - **Reasons:** <criteria that fired, quoting the item>
 - **Split proposal:** <SPLIT only: child items, each with title + expected outcome>
 - **Missing input:** <NEEDS_INPUT only: concrete questions>
+- **Missing dependency:** <only when the prompt lists dependency candidates: id[, id…] — reason; or n/a>
 ```
 
 **Responsibilities:**
@@ -898,7 +899,7 @@ The two `keys` lines are written only when `conflict_keys` has at least one key.
 
 #### Item dependencies (optional)
 
-With the file source, an item can name the items that must be finished before the loop starts it. Declare them in the item's `yaml` block, at column 0, inline or as a block, with reasons as comments:
+An item can name the items that must be finished before the loop starts it. With the file source, declare them in the item's `yaml` block, at column 0, inline or as a block, with reasons as comments:
 
 ```yaml
 depends_on: [BL-1, BL-2]   # the reason
@@ -910,7 +911,7 @@ depends_on:
 
 These are alternatives: an item has the key once. An id matches `[A-Za-z0-9][A-Za-z0-9._-]*` and is not quoted. Anything else is bad syntax and stops the loop from starting items: the key spelled `depends-on`, an indented or quoted key, a scalar value, an empty block, a list that an indented or `-` line continues, a quoted or invalid id, or the key twice in one item.
 
-The loop notices that a backlog declares dependencies by searching for an unquoted `depends_on` or `depends-on` line. A backlog whose only dependency keys are quoted is not noticed: its items start as if they had no dependencies.
+With the file source, the loop notices that a backlog declares dependencies by searching for an unquoted `depends_on` or `depends-on` line. A backlog whose only dependency keys are quoted is not noticed: its items start as if they had no dependencies.
 
 - A dependency is finished when it is `done`, or archived, or `split` with every child finished (at least one child). An ODD item is `done` only when its whole map is delivered. A split child inherits its parent's dependencies, at any depth.
 - Dependencies only remove items from the eligible ones; the file order is unchanged. An item is eligible only with `status` `ready` or missing. Every tick that reaches Step 3 (starting the next ready item) names the waiting items.
@@ -924,7 +925,33 @@ The loop notices that a backlog declares dependencies by searching for an unquot
 python3 -I -B "<plugin>/scripts/agentic_backlog_deps.py" check --backlog backlog.md --state .agentic-backlog/state.json --map .agentic-backlog/map.md
 ```
 
-Limits: file source only. An archived id is found through its `done` state entry or, when it is found nowhere else (no state entry, not listed in the backlog or among the split children), in `backlog-archive.md` next to the backlog file. A custom archive path (`--archive`) is not seen, so an id archived there and without a state entry is reported as unknown. When the loop runs the check and what its lines mean: [`references/backlog-dependencies.md`](references/backlog-dependencies.md).
+**Proposals.** When some item declares dependencies and the loop is about to start a listed item that declares none, has no parent and has no recorded proposal, it asks `triage-agent` whether the item is missing one. If triage names other items, the loop records the proposal in `state.json` (`dep_proposals`), says so in its response, and the item waits on them as on declared dependencies. To confirm, write `depends_on: [...]` in the item; to reject, write `depends_on: []`. A written field always wins over a proposal. A proposal whose dependencies are all finished no longer holds the item. A proposed dependency that would close a cycle is ignored and reported.
+
+**GitHub labels.** With the GitHub source, dependencies are issue labels:
+
+| Label | Meaning | Set by |
+|-------|---------|--------|
+| `depends-on:<n>` | The issue depends on issue `<n>`; one label per dependency | People only |
+| `depends-on:none` | Analyzed, none | People only |
+| `parent:<n>` | The issue is a split child of issue `<n>` and inherits its dependencies | The loop, on each child it creates |
+
+The loop never sets a `depends-on:` label. A proposal is also posted once as an issue comment: confirm it with `depends-on:<n>` labels, or reject it with `depends-on:none`. When the check runs, a mistyped dependency label (any other label that starts with `depends`, for example `depends on:2` or `depends:2`) is a syntax error, never ignored: that prefix is reserved. Proposals live only in the local `state.json`, so a fresh checkout or container loses them: the item may then start unless a person wrote the field or label. To run the check by hand, write the issue list to a file and pass it with `--issues` instead of `--backlog`:
+
+```bash
+gh issue list --label agent-ready --state all --limit 1000 --json number,title,state,labels > .agentic-backlog/issues.json
+python3 -I -B "<plugin>/scripts/agentic_backlog_deps.py" check --issues .agentic-backlog/issues.json --state .agentic-backlog/state.json
+```
+
+Limits of the GitHub labels:
+
+- They work only on GitHub-hosted repositories.
+- The source label must be on fewer than 1000 issues, closed ones included.
+- The GitHub map has no PR links.
+- A dependency must carry the source label too.
+- A closed issue without `agent:done` keeps its dependents waiting.
+- Issues split before this version need `parent:<n>` labels added by hand.
+
+Limits of the file source: an archived id is found through its `done` state entry or, when it is found nowhere else (no state entry, not listed in the backlog or among the split children), in `backlog-archive.md` next to the backlog file. A custom archive path (`--archive`) is not seen, so an id archived there and without a state entry is reported as unknown. When the loop runs the check and what its lines mean: [`references/backlog-dependencies.md`](references/backlog-dependencies.md).
 
 ### Backlog sources and state
 
@@ -950,7 +977,7 @@ Loop state lives in `.agentic-backlog/state.json` (including the global `infligh
 - `agent:triaged`, `agent:in-progress`, `agent:in-review`, `agent:done`
 - `agent:blocked`, `agent:needs-input`, `agent:split`, `agent:unblocked`
 
-Other state lives in a hidden JSON block in the latest loop comment; triage results, gate reports and PR links are posted as comments. PRs say `Refs #<issue>`, and the issue is closed when the item is done. SPLIT creates child issues.
+Other state lives in a hidden JSON block in the latest loop comment; triage results, gate reports and PR links are posted as comments. PRs say `Refs #<issue>`, and the issue is closed when the item is done. SPLIT creates child issues, each labelled `parent:<n>` with the parent's number (see [Item dependencies](#item-dependencies-optional)).
 
 ### Unblocking and resuming items
 

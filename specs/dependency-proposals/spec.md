@@ -6,10 +6,10 @@
 
 ### 1.1 Constraints
 
-- **Hard:** a backlog with no `depends_on` field and no `depends-on:` label behaves exactly as before.
+- **Hard:** a backlog with no `depends_on` field and no `depends-on:` label behaves exactly as before. Two exceptions: a label that starts with `depends` is reserved for this feature, and every split creates `parent:<n>` labels.
 - **Hard:** a mistake in a declaration or a missing piece of data never starts an item early and silently.
 - **Hard:** the loop never writes the backlog file, and never sets a `depends-on:` label.
-- **Hard:** `skills/agentic-backlog/SKILL.md` does not change (it is at its size ceiling).
+- **Hard:** `skills/agentic-backlog/SKILL.md` does not grow (it is at its size ceiling). Only its dependency trigger line changes: a non-empty `dep_proposals` fires it too, so that a proposal still holds when no `depends_on` line is left.
 - **Hard:** the helper keeps its pinned standard-library imports and parses as Python 3.8.
 - **Soft:** eval cost stays low: script behaviour is verified by self-tests, not by evals.
 
@@ -97,6 +97,7 @@ Mapping of an issue to a node:
 
 - id = the number as text; listed; order = ascending number (the loop's oldest first).
 - `depends-on:<n>` → a dependency; `depends-on:none` → declared, none. `<n>` that is not digits, or `none` together with an id, is `deps: error syntax <id> (labels)` (exit 3). Any `depends-on:` label makes the item declared.
+- A mistyped dependency label (any other label that starts with `depends`) is `deps: error syntax <id> (labels)` (exit 3).
 - `parent:<n>` → parent `<n>` (parent and child rules of the file source apply). A child inherits its parent's dependencies. Two `parent:` labels, a non-numeric one, a parent loop, or an open issue whose parent is not in the list is `deps: error read issues: …`.
 - Status: `agent:done` → `done`; else closed → `closed`; else the `agent:*` label without its prefix; `agent:unblocked` → `ready`; no `agent:*` label → no entry. With several, `done` wins, then any other than `split`, then `split`.
 - A closed or done issue is never eligible. `hold` does not exist on GitHub.
@@ -126,7 +127,7 @@ As `specs/backlog-dependencies/spec.md` 3.5. Proposed edges are drawn dotted. On
 
 ### 4.1 Proposals (both sources)
 
-1. In Step 3, when the chosen item has a `deps: unanalyzed` line, give `triage-agent` the candidates: id and title of every other listed item that is not finished or done, at most 50.
+1. In Step 3, when the chosen item has a `deps: unanalyzed` line, give `triage-agent` the candidates: id and title of every other listed item that is not finished or done (GitHub: open issues only), at most 50.
 2. No `Missing dependency` in the result, or `n/a`: proceed as today.
 3. Otherwise keep only ids that are candidates. None left: proceed as today.
 4. Write `dep_proposals[<id>]`, set no status and no item entry, append the Triage Result to the report, and put in the response text: `dependency proposed: <id> on <dep>, … — confirm by writing depends_on in the item ([] rejects)`. On GitHub the sentence names the labels `depends-on:<n>` / `depends-on:none`, and the loop also posts it once as an issue comment.
@@ -136,7 +137,7 @@ As `specs/backlog-dependencies/spec.md` 3.5. Proposed edges are drawn dotted. On
 
 ### 4.2 GitHub source
 
-- **Trigger** (in `backlog-github-source.md`): when an issue the tick listed has a `depends-on:` label, or `state.json` has a non-empty `dep_proposals`, read `references/backlog-dependencies.md` at once.
+- **Trigger** (in `backlog-github-source.md`): when an issue the tick listed has a label that starts with `depends` (mistyped spellings included) or with `parent:`, or `state.json` has a non-empty `dep_proposals`, read `references/backlog-dependencies.md` at once.
 - **Fetch.** Before every check and map run, write `.agentic-backlog/issues.json` from `gh issue list --label <label> --state all --limit 1000 --json number,title,state,labels`; REST fallback `gh api "repos/{o}/{r}/issues?labels=<label>&state=all&per_page=100" --paginate`. A failed fetch counts as a failed check.
 - **SPLIT.** Each child issue also gets the label `parent:<parent number>` (created when missing), for every split, with or without dependencies, so that a later dependency sees the children.
 

@@ -212,7 +212,7 @@ references/backlog-dependencies.md
   A failed fetch counts as a failed check
 
 references/backlog-github-source.md
-  - **Dependencies.** When an issue that the tick listed has a label that starts with `depends-on:` or `depends_on:` (in any case), or `dep_proposals` in `.agentic-backlog/state.json` is not empty, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once.
+  - **Dependencies.** When an issue that the tick listed has a label that starts with `depends` (in any case, leading spaces ignored; a mistyped one included) or with `parent:`, or `dep_proposals` in `.agentic-backlog/state.json` is not empty, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once.
   `parent:<parent number>`
 
 agents/triage-agent.md
