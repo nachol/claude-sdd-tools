@@ -35,6 +35,13 @@ The toolkit is **polyglot**: skills and agents adapt to the project's language a
                                                  └────────────┘
 ```
 
+## What's new in 1.9.0
+
+These are the changes since 1.8.0. The release is tagged `v1.9.0` on `main`.
+
+- **Usage log.** The loop records the tokens and duration of each stage in `.agentic-backlog/usage.jsonl`, and `workflow-status` shows them. Every number comes from files that machines wrote. With `usage.command_cost` it also records the cost a gate command prints. See [workflow-status](#workflow-status-1).
+- **Smaller loop skill.** The PR servicing rules are now a reference file that the loop reads only when a tick services a PR.
+
 ## What's new in 1.8.0
 
 These are the changes since 1.7.0. The release is tagged `v1.8.0` on `main`.

@@ -5,7 +5,7 @@ version: 1
 
 commands:
   lint: "python3 -I scripts/lint_plugin.py"
-  # Smoke evals: real Claude runs of the plugin's agents on fixtures (40 cases, ~$6 list price on Sonnet, 2026-12).
+  # Smoke evals: real Claude runs of the plugin's agents on fixtures (42 cases, ~$6.30 list price on Sonnet, 2026-12).
   # No Bash is granted, so they also run where the Bash sandbox is unavailable.
   # --keep-temp keeps each run's trace, so a failing answer can be read without paying for another
   # run: cases[].arms.with[].tracePath in evals/results/<run>/aggregate-result.json.
@@ -32,6 +32,10 @@ commands:
       - "README.md"
       - "CLAUDE.md"
       - "backlog.md"
+
+# Usage log: the cost that `claude plugin eval` prints in its summary line.
+usage:
+  command_cost: '· \$(?P<cost>[0-9]+\.[0-9]+)'
 
 cleanup:
   paths:
