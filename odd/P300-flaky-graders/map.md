@@ -67,14 +67,15 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | `h-head-moved` passes correct answers about a moved head and fails answers that do not report it | probe table has 0 misclassified rows, built from answers of real runs | — | pending | high |
+| O-01 | The `*-no-counters` graders of `backlog-automerge-guard` pass `exactly none` and fail a counter change or an event | probe over saved answers and wrong lines has 0 misclassified rows | — | delivered | low |
 | O-02 | After a failed gate run the maintainer reads the failing answer without paying for another run | helper self-test on a fixture result writes the answer of each failing case | O-01 | pending | medium |
 | O-03 | The gate applies a written rule to a single failing grader instead of running the whole suite again | the gate reference states the rule and lint pins it; a grader is never retried until it passes | O-02 | pending | high |
+| O-04 | `h-head-moved` passes correct answers about a moved head and fails answers that do not report it | the failing line is read from a kept answer; probe has 0 misclassified rows | O-02 | pending | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
 |---|---------------------------------|--------------|
-| SC-1 | find the failing line; fix the grader without loosening it | O-01 |
+| SC-1 | find the failing line; fix the grader without loosening it | O-01, O-04 |
 | SC-2 | keep the failing answer of a gate run | O-02 |
 | SC-3 | decide what the gate does with one failing grader | O-03 |
 
@@ -82,7 +83,7 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-| | | None yet. | |
+| 2026-12-26 | O-01 | `h-head-moved` passed 10/10 (not reproduced); five other graders of the case failed on `exactly none` | O-01 reshaped to them; O-04 added for `h-head-moved`, after O-02 |
 
 ## 6. Decision Log
 
@@ -92,6 +93,9 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 | D-2 | 2 | Grader or skill text | follow the observed line | advisor-reviewed | R-1 |
 | D-3 | 3 | Reproduction budget | 10 runs cap, all traces kept, no full suite | advisor-reviewed | NFR-1 |
 | D-4 | 1 | Outcomes O-02 and O-03 kept apart | yes; merge them if each would select many cases | from-evidence | 8 cases cover the gate reference |
+| D-5 | deliver/O-01 | Do non-goal 2.4 answers cover the saved answers of this case? | no: 2.4 is about gate-run output; answers to a synthetic eval fixture are kept as test input | advisor-reviewed | temp paths in them are written as TMPDIR/ |
+| D-6 | deliver/O-01 | What O-01 changes after "not reproduced" | the five *-no-counters graders that failed on `exactly none`; h-head-moved stays | advisor-reviewed | card gate approved |
+| D-7 | deliver/O-01 | Backlog changes after the delivery | reshape the O-01 row; add O-04 after O-02 | advisor-reviewed | Gate 2 |
 
 ## 7. Open Questions for the Requester
 
