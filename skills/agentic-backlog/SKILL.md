@@ -164,6 +164,7 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `remote.mark_ready` / `remote.mark_draft` | unset | [Remote operations](#remote-operations) (the ready/draft endpoint paragraph there). Each a mapping with `method` (`POST`, `PUT`, `PATCH` or `DELETE`) and a relative `path` (non-empty, no `..`, starting with a letter, digit or placeholder; characters `A-Za-z0-9/_.-` and the placeholders `{o}`, `{r}`, `{n}`), and no other fields: the REST request that marks a PR ready or puts it back to draft, for environments that expose one. Used in `rest` mode, and under `auto` when `gh pr ready` fails for a reason other than authentication. An invalid key gets a warning in the tick report and is treated as unset |
 | `merge_queue` | unset | When the key is present, whatever its value, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-merge-queue.md` right after this config: it validates the key and `conflict_keys` (ignored without `merge_queue`) and holds what changes in Steps 1–3, triage and the end of tick |
 | `max_parallel` | `1` | Integer ≥ 1, else report `config: invalid max_parallel (<value>); using 1`. Above 1, or with a `worker: true` entry in `inflight`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-parallel.md` right after this config: it delivers units in parallel |
+| `usage.command_cost` | unset | Usage log: a Python `re` with group `cost`, applied to each gate command log. Invalid: warning, unset |
 | `version` | `1` | Config format version |
 
 Reserved keys are read by later versions and ignored now, without a warning: `gate_steps`, `routing`.
@@ -228,11 +229,11 @@ When `origin` is on a host other than `github.com` (a missing `origin` or a loca
 - **After** the stage's outcome is persisted (its [stage commit](#stage-commits) is made, or its result is recorded in state), move the entry to the next stage. When the unit ends, remove the entry. A unit ends when it is `in-review`, `blocked`, `needs-input`, or advanced after a merge.
 - **Branch renames** (Step 2 item 5): commit first, then write the new name to `branch` and the old one to `prev_branch` in the entry and the item state, persist, and only then `git branch -m`.
 - Stage names: `spec` = `agentic-spec --then plan`; `implement` = `agentic-implement`; `map` = `agentic-odd-map` (create); `refine` = `agentic-odd-map` (refine); `deliver` = `agentic-odd-deliver`; `fix-pass` = a fix pass (a conflict fix pass instead runs inside `gate-build`, see [Quality gate](#quality-gate) step 2.1); `gate-build` = gate step 2 (catch-up merge, verifier integrity, `pre_gate`, build/lint/test); `gate-qga` = gate step 3; `push-pr` = [Push and PR](#push-and-pr), or the push of a fix or re-gate to an existing PR; `ci` = a CI rerun.
-- **One machine per repository.** `inflight`, `consecutive_blocked` and the file-source state are local, so this version supports a loop on **one machine** per repository (any number of sessions there, of which only one owns a unit at a time). Two machines consuming the same GitHub source would see each other's units as orphans.
+- **One machine per repository.** `inflight`, `consecutive_blocked` and the file-source state are local, so this version supports a loop on **one machine** per repository (any number of sessions there, of which only one owns a unit at a time).
 
 ## Stage commits
 
-Every stage that changes files ends with a **local** commit on the unit branch. That makes a dead session cost at most one stage, and it means the gate always diffs committed work:
+Every stage that changes files ends with a **local** commit on the unit branch:
 
 | Stage | Commit message |
 |-------|----------------|
@@ -505,8 +506,6 @@ When a PR's CI is red, and before rerunning failed CI jobs (Step 1b's `failed_st
    - if every in-review PR is **waiting for a human merge** (CI finished, the loop cannot merge), `--watch` would return at once, so poll their state instead in a single bounded command, e.g. `timeout <s> bash -c 'while [ "$(gh pr view <pr> --json state -q .state)" = OPEN ]; do sleep 60; done'` (or the REST fallback inside the loop), rather than separate foreground `sleep` calls.
 2. If something changed (CI finished, or a human merged), service it as Step 1 would in this same tick. It is still one unit.
 3. Otherwise end the turn `WAITING_EXTERNAL`.
-
-The recommended goal conditions end only on `IDLE`, `STOPPED` or `ERROR` (see the README).
 
 **Single tick** (neither `/loop` nor `/goal`): do not call `ScheduleWakeup`. State the recommended next action in the Result.
 

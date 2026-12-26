@@ -856,6 +856,13 @@ Every tick ends with an `## Agentic Backlog Tick Result` block. Fields:
 
 **Event log.** Every item-level change is appended to `.agentic-backlog/events.jsonl`, one JSON object per line with the fields `ts, item, type, from, to, ref, summary, tick` and one of 14 types, so dashboards can read the loop's history. The log is advisory: `state.json` stays authoritative. The only writer is `scripts/agentic_events.py`, which rejects malformed events (for example a transition from `null` to `null`). The schema is in [`references/event-log.md`](references/event-log.md). Each tick has an id (`tick` in `state.json`, `YYYYMMDDTHHMMSSZ-<pid>`) that every event of the tick carries. A logging failure never fails, blocks or retries a unit: it is noted in the item's report and shows as `event log` in `Fallbacks used`. `decision` events record how many decisions each stage resolved per source (`advisor-reviewed`, `self-decided`, `from-input`, `from-evidence`), and `needs-human` events record the notes a unit in review leaves for the human (open until the item leaves review); the loop appends both with `--clip`.
 
+**Usage log.** The loop records what each stage used in `.agentic-backlog/usage.jsonl`, an append-only file, and summarizes it in `.agentic-backlog/usage-summary.md`, which `workflow-status` shows. The only writer of both is `scripts/agentic_usage.py`, which derives them from the event log, the Claude Code transcripts and the gate logs. A line covers one stage, command, parallel worker or the coordinator's part of a tick: its times and duration, its agents and tokens per model, and, for a command, its cost. A missing number is `null` with a reason, and a usage-log failure never fails, blocks or retries a unit. The format is in [`references/usage-log.md`](references/usage-log.md). Limits:
+
+- Totals are a lower bound: some Claude Code background calls are in no transcript and are not counted.
+- Runs started by hand are not counted.
+- There are no dollars per stage.
+- Only commands that print their cost have one: it is read from the gate command logs with `usage.command_cost`.
+
 **Responsibilities:**
 
 - One unit of work per tick (one batch with `max_parallel` above 1); never waits for human input
@@ -1048,6 +1055,7 @@ An optional, versioned file at the repository root. Change it with a normal PR; 
 | `merge_queue` | unset | Turns on the [merge queue](#merge-queue-optional) (github.com and gitlab.com). The only valid value is `{}`; anything else ends the tick `STOPPED` |
 | `conflict_keys` | unset | Read only with `merge_queue` set. A mapping of name (`[a-z0-9-]+`) to exactly `paths` (non-empty list of repository-relative globs, no leading `/` or `:`, no `..`) and `on_update` (non-empty text). An invalid value ends the tick `STOPPED` |
 | `max_parallel` | `1` | Integer ≥ 1. Above 1, one tick may deliver several units at the same time: see [Parallel delivery](#parallel-delivery-optional). Any other value is reported and treated as 1 |
+| `usage.command_cost` | unset | [Usage log](references/usage-log.md): a Python `re` with a group `cost`, applied to each gate command log; every match is summed. An invalid pattern is warned about and leaves the cost empty |
 
 Reserved for later versions: `gate_steps`, `routing`.
 
@@ -1486,7 +1494,7 @@ Blocked and needs-input items never restart from scratch. For the file source, e
 | `--item <id>` | all items | Full detail of one backlog item (state, triage, report, branch, PR, CI, artifacts) |
 | `--out <file>` | none | Also write the report to a file (the only write it ever does) |
 
-**Report sections:** Summary · **Needs human attention** (blocked items with the exact unblock action, needs-input questions, PRs awaiting review or with red CI, Open Questions for the Requester, `self-decided` decisions to review, a `plugin version mismatch` line when the project's `.claude/settings.json` pins this plugin's own GitHub repository to a release tag other than the running version, inconsistencies) · Backlog table · ODD maps (delivered/in-progress/pending, next eligible outcome, refine pending) · SDD specs · Recommended next actions · Recent activity (the last 10 events of the loop's event log) · Handoff summary (one line per item that is not `done`, the pending human decisions, and the recommended `/goal` condition, for a new session or an owner on a phone). For the file source with no `state.json`, item state is read from the PR state blocks of the loop's own PRs.
+**Report sections:** Summary · **Needs human attention** (blocked items with the exact unblock action, needs-input questions, PRs awaiting review or with red CI, Open Questions for the Requester, `self-decided` decisions to review, a `plugin version mismatch` line when the project's `.claude/settings.json` pins this plugin's own GitHub repository to a release tag other than the running version, inconsistencies) · Backlog table · ODD maps (delivered/in-progress/pending, next eligible outcome, refine pending) · SDD specs · Recommended next actions · Recent activity (the last 10 events of the loop's event log) · Handoff summary (one line per item that is not `done`, the pending human decisions, and the recommended `/goal` condition, for a new session or an owner on a phone) · Usage (the loop's usage summary, copied as written, or `Usage: no data`). For the file source with no `state.json`, item state is read from the PR state blocks of the loop's own PRs.
 
 **Merge queue:** when the project config has `merge_queue` and the PR list was read, the report has these lines under the Backlog table:
 
@@ -1570,6 +1578,7 @@ claude-sdd-tools/
 │   ├── defensive-programming.md  # Shared defensive programming baseline
 │   ├── contract-sweep.md      # Contract-claim sweep used by quality-gate-agent and docs-agent
 │   ├── event-log.md           # Event-log schema (agentic-backlog writes, workflow-status reads)
+│   ├── usage-log.md           # Usage-log format (agentic-backlog writes, workflow-status reads)
 │   ├── workflow-status-gitlab.md # GitLab reads of workflow-status
 │   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
 ├── templates/
@@ -1583,6 +1592,7 @@ claude-sdd-tools/
 │   ├── agentic_gate_summary.py # Gate-log summary helper (display only) used by agentic-backlog
 │   ├── agentic_parallel.py    # Batch selection, worktree release and worker state used by agentic-backlog
 │   ├── agentic_test_summary.py # Test-summary gate helper (validate / check) used by agentic-backlog
+│   ├── agentic_usage.py       # Usage-log writer (tokens, duration, command cost) used by agentic-backlog
 │   ├── loop_guard.py          # Read-only PreToolUse guard (allow-by-default)
 │   ├── loop_guard_selftest.py # Self-test harness for loop_guard.py
 │   └── lint_plugin.py         # Deterministic plugin lint

@@ -123,4 +123,9 @@ inflight:
 # its issue) are not put in the same batch.
 #   max_parallel: 2
 
+# Usage log: the loop records tokens and duration per stage. To record the cost of a gate command
+# that prints one, give a Python `re` with a group cost; it is applied to each gate command log.
+# usage:
+#   command_cost: '· \$(?P<cost>[0-9]+\.[0-9]+)'
+
 # Reserved for later versions (ignored now): gate_steps, routing

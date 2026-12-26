@@ -103,6 +103,14 @@ Checks, with the standard library only:
       several inflight entries; the helper imports exactly its pinned standard-library modules and
       parses as Python 3.8; self-tested on every run.
 
+  23. Usage-log contract: the key table and vocabularies of references/usage-log.md equal the
+      constants of scripts/agentic_usage.py; the helper imports exactly its pinned
+      standard-library modules, parses as Python 3.8, has the STAGES of agentic_events.py and its
+      self-test passes with every named case; the agentic-backlog skill has the usage.command_cost
+      row right after the max_parallel row and no `usage log` in its Result section; the template,
+      the emission reference, workflow-status and README.md carry their pinned texts; `summary` of
+      the eval fixture's usage lines is the fixture's summary; self-tested on every run.
+
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
   and the fix list; contract-sweep names the exception; gate step 3 of the
@@ -4303,7 +4311,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 74298
+CORE_CEILING_BYTES = 74155
 
 
 def _core_size(path: Path) -> Optional[int]:
@@ -6166,6 +6174,355 @@ def check_parallel_contract(root: Path) -> None:
             fail(f"self-test has no passing case '{case}'")
 
 
+# --- Usage-log contract, check 23 (spec: specs/usage-log/spec.md) ---
+
+USAGE_PREFIX = "usage-log contract: "
+USAGE_HELPER = "scripts/agentic_usage.py"
+USAGE_REF = "references/usage-log.md"
+USAGE_SKILL = "skills/agentic-backlog/SKILL.md"
+USAGE_TEMPLATE = "templates/agentic-backlog.yaml"
+USAGE_EMISSION = "references/backlog-event-emission.md"
+USAGE_STATUS_SKILL = "skills/workflow-status/SKILL.md"
+USAGE_README = "README.md"
+USAGE_FIXTURE = "evals/workflow-status-shows-usage/fixture.sh"
+USAGE_FILES: Tuple[Tuple[str, str], ...] = (      # (input of _usage_findings, repository file)
+    ("reference", USAGE_REF), ("helper", USAGE_HELPER), ("skill", USAGE_SKILL),
+    ("template", USAGE_TEMPLATE), ("emission", USAGE_EMISSION), ("status", USAGE_STATUS_SKILL),
+    ("readme", USAGE_README),
+)
+USAGE_SELFTEST_TIMEOUT_S = 60
+USAGE_IMPORTS: FrozenSet[str] = frozenset((
+    "__future__", "argparse", "contextlib", "datetime", "decimal", "io", "json", "math", "os",
+    "re", "stat", "subprocess", "sys", "tempfile", "typing",
+))
+USAGE_CASES: Tuple[str, ...] = (
+    "totals-once-per-message", "totals-depth-3", "totals-compaction", "workers-kept-apart",
+    "worker-not-split", "worker-unfinished", "fix-pass-attempt", "overlapping-windows",
+    "coordinator-loop-turns", "coordinator-human-turn", "coordinator-next-tick",
+    "coordinator-open-stage", "no-event-log", "stage-not-finished", "no-end-time",
+    "log-overwritten", "message-in-two-files", "second-sync", "unknown-format", "no-transcript", "running-tick-session",
+    "earlier-session", "malformed-lines", "cost-sum", "cost-no-match", "cost-invalid-pattern",
+    "cost-bad-value", "suite-reused", "worker-delivery-lines", "infra-retry", "open-run-dropped", "input-handling", "compaction-by-agent", "session-earliest-wins", "suite-reused-other-stage", "suite-reused-stale-line", "command-not-found",
+    "background-command", "gate-capture-lines", "summary-text", "summary-partial-null", "privacy",
+    "not-regular-file", "usage-errors", "default-transcript-folder", "self-test-failure",
+    "coordinator-local-commands", "coordinator-interrupted-tool",
+    "coordinator-compaction-summary", "coordinator-turn-markers", "coordinator-other-session",
+    "session-fallback", "session-lookup-once", "gate-without-stage-events",
+    "worker-failed-launch", "worker-retried", "delivery-fix-pass", "delivery-result-untied",
+    "delivery-none-reason", "gate-exit-unknown", "gate-shared-call",
+    "worker-relaunched-run", "blocked-run-not-scanned",
+)
+USAGE_KEY_ROW = re.compile(r"^\| `([^`]+)` \|", re.M)
+USAGE_VOCABULARIES: Tuple[Tuple[str, str], ...] = (   # (label in the reference, helper constant)
+    ("Kinds", "KINDS"), ("Command names", "COMMAND_NAMES"), ("Cost sources", "COST_SOURCES"),
+    ("Reasons", "REASONS"),
+)
+USAGE_CONSTANTS: Tuple[str, ...] = ("LINE_KEYS", "STAGES", *(name for _, name in USAGE_VOCABULARIES))
+USAGE_ROW_BEFORE = "| `max_parallel` |"
+USAGE_CORE_ROW = (
+    "| `usage.command_cost` | unset | Usage log: a Python `re` with group `cost`, applied to each "
+    "gate command log. Invalid: warning, unset |"
+)
+USAGE_TEMPLATE_LINES: Tuple[str, ...] = (
+    "# usage:",
+    r"#   command_cost: '· \$(?P<cost>[0-9]+\.[0-9]+)'",
+)
+USAGE_TEMPLATE_PATTERN = re.compile(r"^#   command_cost: '(.*)'$", re.M)
+USAGE_REF_PINS: Tuple[str, ...] = (
+    "## Summary file",
+    "## Running the helper",
+    "## When the loop calls it",
+    "## Degradation",
+    "## Limits",
+    "Lines are final",
+    "The log never affects a unit",
+)
+USAGE_EMISSION_PINS: Tuple[str, ...] = (      # read in the `## Usage log` section only
+    'timeout 110 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" sync \\',
+    '--root "$(git rev-parse --show-toplevel)" [--close-tick <tick from state.json>] <<\'EOF\'',
+    "<usage.command_cost exactly as in agentic-backlog.yaml, or an empty line>",
+    "Call it after appending a `stage-end`, `gate-pass` or `gate-fail` event",
+    "Call it at End of tick, after the state is persisted, with `--close-tick`.",
+    "Only the coordinator calls it, never a worker.",
+    "A non-zero exit, a timeout or a missing `python3` adds `usage log` to `Fallbacks used` and one "
+    "report line `usage log: not updated (<reason>)`, and nothing else: no retry, no failed or "
+    "blocked unit, no change of the tick's status.",
+    "A `config: invalid usage.command_cost` line on stderr is copied into the tick report, "
+    "once per tick.",
+)
+USAGE_STATUS_PINS: Tuple[str, ...] = (
+    "### 9. Usage",
+    "`.agentic-backlog/usage-summary.md`",
+    "`Usage: no data`",
+    "With `--item`, copy only that item's section and the `Stages without data` line.",
+)
+USAGE_README_PINS: Tuple[str, ...] = (
+    "| `usage.command_cost` | unset |",
+    "`.agentic-backlog/usage.jsonl`",
+    "Totals are a lower bound",
+    "some Claude Code background calls are in no transcript and are not counted.",
+    "Runs started by hand are not counted.",
+    "There are no dollars per stage.",
+    "Only commands that print their cost have one",
+)
+
+
+def _usage_constants(helper: str) -> Dict[str, Tuple[str, ...]]:
+    """The module-level literal tuples of USAGE_CONSTANTS in the helper's source, by name.
+
+    Validates:  none — internal, unreadable text arrives as ""
+    Fails with: never raises; a source that does not parse gives {}, and a name that is absent
+                or not a literal tuple of strings is left out
+    Invariants: pure; never imports or runs the helper
+    """
+    try:
+        body = ast.parse(helper).body
+    except (SyntaxError, ValueError):
+        return {}
+    found: Dict[str, Tuple[str, ...]] = {}
+    for node in body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if not isinstance(target, ast.Name) or target.id not in USAGE_CONSTANTS:
+                continue
+            try:
+                literal = ast.literal_eval(value)
+            except (ValueError, TypeError, SyntaxError):
+                continue
+            if isinstance(literal, tuple) and all(isinstance(item, str) for item in literal):
+                found[target.id] = literal
+    return found
+
+
+def _usage_heredoc(fixture: str, tag: str) -> Optional[str]:
+    """The body of the fixture's quoted heredoc <<'tag', each line with its newline.
+
+    Validates:  none — internal, unreadable text arrives as ""
+    Fails with: never raises; no such heredoc, or an unterminated one -> None
+    Invariants: pure
+    """
+    body: Optional[List[str]] = None
+    for line in fixture.split("\n"):
+        if body is None:
+            if line.endswith(f"<<'{tag}'"):
+                body = []
+        elif line == tag:
+            return "".join(f"{row}\n" for row in body)
+        else:
+            body.append(line)
+    return None
+
+
+def _usage_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
+    """Pure core of check 23's text rules: (repo-relative file, message without USAGE_PREFIX).
+
+    Validates:  texts -> one entry per name of USAGE_FILES; a missing file arrives as ""
+    Fails with: never raises; an empty text is one finding and its rules are skipped
+    Invariants: pure, in memory
+    """
+    paths = dict(USAGE_FILES)
+    found = [(rel, "missing or unreadable") for name, rel in USAGE_FILES if not texts[name]]
+
+    reference, helper = texts["reference"], texts["helper"]
+    if reference and helper:
+        constants = _usage_constants(helper)
+        found += [(paths["helper"], f"no literal tuple {name}")
+                  for name in USAGE_CONSTANTS if name not in constants]
+        section = _section(reference, "## Usage line")
+        keys = tuple(USAGE_KEY_ROW.findall("" if section is None else section[1]))
+        if "LINE_KEYS" in constants and keys != constants["LINE_KEYS"]:
+            found.append((USAGE_REF, "the key table differs from LINE_KEYS"))
+        section = _section(reference, "## Vocabularies")
+        rows = [] if section is None else section[1].split("\n")
+        for label, name in USAGE_VOCABULARIES:
+            values = tuple(value for row in rows if row.startswith(f"- **{label}:**")
+                           for value in re.findall(r"`([^`]+)`", row))
+            if name in constants and values != constants[name]:
+                found.append((USAGE_REF, f"the '{label}' list differs from {name}"))
+    if reference:
+        found += [(USAGE_REF, f"missing '{pin}'") for pin in USAGE_REF_PINS if pin not in reference]
+    if helper:
+        found += [(USAGE_HELPER, message) for message in _dep_helper_findings(helper, USAGE_IMPORTS)]
+
+    skill = texts["skill"]
+    if skill:
+        lines = skill.splitlines()
+        if not any(line.startswith(USAGE_ROW_BEFORE) and following == USAGE_CORE_ROW
+                   for line, following in zip(lines, lines[1:])):
+            found.append((USAGE_SKILL, "the usage.command_cost row is not the pinned line right "
+                                       "after the max_parallel row"))
+        section = _section(skill, "## Result")
+        if section is None:
+            found.append((USAGE_SKILL, "no '## Result' section"))
+        elif "usage log" in section[1].lower():
+            found.append((USAGE_SKILL, "the Result section names 'usage log'"))
+
+    template = texts["template"]
+    if template:
+        found += [(USAGE_TEMPLATE, f"no line '{pin}'")
+                  for pin in USAGE_TEMPLATE_LINES if pin not in template.splitlines()]
+        for pattern in USAGE_TEMPLATE_PATTERN.findall(template):
+            try:
+                groups = re.compile(pattern).groupindex
+            except re.error:
+                groups = {}
+            if "cost" not in groups:
+                found.append((USAGE_TEMPLATE, "the command_cost pattern does not compile with a "
+                                              "group 'cost'"))
+
+    emission = texts["emission"]
+    if emission:
+        section = _section(emission, "## Usage log")
+        body = "" if section is None else section[1]
+        found += [(USAGE_EMISSION, f"'## Usage log' is missing '{pin}'")
+                  for pin in USAGE_EMISSION_PINS if pin not in body]
+    for name, pins in (("status", USAGE_STATUS_PINS), ("readme", USAGE_README_PINS)):
+        if texts[name]:
+            found += [(paths[name], f"missing '{pin}'") for pin in pins if pin not in texts[name]]
+    return found
+
+
+def _selftest_usage() -> List[str]:
+    """A clean fixture gives no finding; each mutant of it gives at least one.
+
+    Validates:  none — internal
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: pure, in memory
+    """
+    constants = {name: (f"{name.lower()}-a", f"{name.lower()}-b") for name in USAGE_CONSTANTS}
+    rows = [f"| `{key}` | string | rule |" for key in constants["LINE_KEYS"]]
+    vocabularies = [f"- **{label}:** " + ", ".join(f"`{value}`" for value in constants[name])
+                    for label, name in USAGE_VOCABULARIES]
+    imports = "".join(f"import {name}\n" for name in sorted(USAGE_IMPORTS - {"__future__"}))
+    helper = ("from __future__ import annotations\n" + imports
+              + "".join(f"{name} = {value!r}\n" for name, value in constants.items()))
+    before = USAGE_ROW_BEFORE + " `1` |"
+    clean = {
+        "reference": "\n".join(("## Usage line", *rows, "## Vocabularies", *vocabularies,
+                                *USAGE_REF_PINS)),
+        "helper": helper,
+        "skill": "\n".join((before, USAGE_CORE_ROW, "## Result", "Status", "## Rules")),
+        "template": "\n".join(USAGE_TEMPLATE_LINES),
+        "emission": "\n".join(("## Usage log", *USAGE_EMISSION_PINS)),
+        "status": "\n".join(USAGE_STATUS_PINS),
+        "readme": "\n".join(USAGE_README_PINS),
+    }
+    reference = clean["reference"]
+    mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
+        ("key-removed", "reference", reference.replace(rows[0] + "\n", "")),
+        ("key-added", "reference", reference.replace(rows[0], rows[0] + "\n| `extra` | x | y |")),
+        ("key-reordered", "reference", reference.replace("\n".join(rows), "\n".join(rows[::-1]))),
+        ("row-missing", "skill", clean["skill"].replace(USAGE_CORE_ROW, "")),
+        ("row-moved", "skill", clean["skill"].replace(
+            before + "\n" + USAGE_CORE_ROW, USAGE_CORE_ROW + "\n" + before)),
+        ("result-names-log", "skill", clean["skill"].replace("Status", "Fallbacks: usage log")),
+        ("result-missing", "skill", clean["skill"].replace("## Result", "")),
+        ("row-reworded", "skill", clean["skill"].replace("Invalid: warning", "Invalid: stop")),
+        ("row-separated", "skill", clean["skill"].replace(before + "\n", before + "\n\n")),
+        # A second command_cost line leaves the pinned lines intact: only the pattern rule fires.
+        ("template-no-group", "template", clean["template"] + "\n#   command_cost: '[0-9]+'"),
+        ("template-bad-pattern", "template", clean["template"] + "\n#   command_cost: '('"),
+        ("emission-section-renamed", "emission",
+         clean["emission"].replace("## Usage log", "## Emission points")),
+        ("import-added", "helper", helper + "import socket\n"),
+        ("import-removed", "helper", helper.replace("import os\n", "")),
+        ("syntax-after-3.8", "helper", helper + "match 1:\n    case 1:\n        pass\n"),
+        ("constant-not-literal", "helper",
+         helper.replace(f"STAGES = {constants['STAGES']!r}", "STAGES = tuple(())")),
+    ]
+    for (label, name), row in zip(USAGE_VOCABULARIES, vocabularies):
+        first, second = (f"`{value}`" for value in constants[name])
+        head = f"- **{label}:** "
+        mutants += [
+            (f"{name}-value-removed", "reference", reference.replace(row, head + first)),
+            (f"{name}-value-added", "reference", reference.replace(row, row + ", `extra`")),
+            (f"{name}-reordered", "reference",
+             reference.replace(row, f"{head}{second}, {first}")),
+        ]
+    mutants += [(f"{name}-file-missing", name, "") for name, _ in USAGE_FILES]
+    for name, pins in (("reference", USAGE_REF_PINS), ("template", USAGE_TEMPLATE_LINES),
+                       ("emission", USAGE_EMISSION_PINS), ("status", USAGE_STATUS_PINS),
+                       ("readme", USAGE_README_PINS)):
+        mutants += [(f"{name}-pin-{number}-missing", name, clean[name].replace(pin, ""))
+                    for number, pin in enumerate(pins, start=1)]
+    failures: List[str] = []
+    if _usage_findings(clean):
+        failures.append("self-test: clean fixture not detected as clean")
+    failures += [f"self-test: {label} not detected"
+                 for label, name, text in mutants
+                 if not _usage_findings({**clean, name: text})]
+    if _usage_heredoc("cat > f <<'T'\na\n\nT\n", "T") != "a\n\n":
+        failures.append("self-test: heredoc body not reproduced")
+    if _usage_heredoc("cat > f <<'T'\na\n", "T") is not None:
+        failures.append("self-test: unterminated heredoc not detected")
+    return failures
+
+
+def check_usage_log_contract(root: Path) -> None:
+    """Check 23: the usage-log reference, helper, core row, config template, emission reference,
+    workflow-status and README agree; the helper's STAGES equal those of agentic_events.py, its
+    self-test passes with every named case, and `summary` of the eval fixture's usage lines is the
+    fixture's summary; self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main()); a missing file is one
+                report line
+    Fails with: never raises; each violation -> one report line with USAGE_PREFIX
+    Invariants: read-only on the repository; runs the helper only through _run_helper from a
+                temporary directory
+    """
+    def fail(rel: str, message: str) -> None:
+        """Report one violation against a repository file.
+
+        Validates:  none — internal, `rel` is repo-relative
+        Fails with: never raises
+        Invariants: appends one report line to `problems`; writes no file
+        """
+        report(root / rel, 1, USAGE_PREFIX + message, root)
+
+    texts = {name: _cg_read(root, rel) for name, rel in USAGE_FILES}
+    for rel, message in _usage_findings(texts):
+        fail(rel, message)
+    for message in _selftest_usage():
+        fail("scripts/lint_plugin.py", message)
+    helper = root / USAGE_HELPER
+    if not helper.is_file():
+        return                                     # _usage_findings reported it
+    fixture = _cg_read(root, USAGE_FIXTURE)
+    lines_in, expected = (_usage_heredoc(fixture, tag) for tag in ("USAGE_JSONL", "USAGE_SUMMARY"))
+    if not fixture:
+        fail(USAGE_FIXTURE, "missing or unreadable")
+    elif lines_in is None or expected is None:
+        fail(USAGE_FIXTURE, "no USAGE_JSONL or no USAGE_SUMMARY heredoc")
+    with tempfile.TemporaryDirectory() as folder:
+        tmp = Path(folder)
+        schema, reason = _helper_schema(root / EVENT_HELPER, tmp)
+        stages = _usage_constants(texts["helper"]).get("STAGES")
+        if schema is None:
+            fail(EVENT_HELPER, f"cannot read the schema stages ({reason})")
+        elif stages is not None and list(stages) != schema["stages"]:
+            fail(USAGE_HELPER, f"STAGES differ from the stages of {EVENT_HELPER}")
+        code, out, err = _run_helper(helper, ["self-test"], "", tmp, USAGE_SELFTEST_TIMEOUT_S)
+        results = out.splitlines()
+        if code != 0 or not results or not results[-1].endswith("failed: 0"):
+            detail = next((line for line in results if ": FAILED " in line), err.strip())
+            fail(USAGE_HELPER, f"self-test failed (exit {code}): {detail}")
+        for case in USAGE_CASES:
+            if f"{case}: ok" not in results:
+                fail(USAGE_HELPER, f"self-test has no passing case '{case}'")
+        if lines_in is not None and expected is not None:
+            usage = tmp / "usage.jsonl"
+            usage.write_bytes(lines_in.encode("utf-8"))
+            code, out, _ = _run_helper(helper, ["summary", "--usage", str(usage)], "", tmp)
+            if code != 0 or out != expected:
+                fail(USAGE_FIXTURE, f"USAGE_SUMMARY is not the output of `summary` for "
+                                    f"USAGE_JSONL (exit {code})")
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -6195,6 +6552,7 @@ def main() -> int:
     check_backlog_dependencies_contract(root)
     check_merge_queue_template_contract(root)
     check_parallel_contract(root)
+    check_usage_log_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
