@@ -180,7 +180,7 @@ references/backlog-pr-servicing.md
 | AC-1 | `mut_pr_servicing_ondemand.py` B0–B2 | B1 failed, B2 pending (ceiling 77991) | ok |
 | AC-2 | same, T1–T6 | pending: no registry entry | ok |
 | AC-3 | same, C1 | passed on the baseline (regression row) | ok |
-| AC-4 | same, P1–P4, N1, N2; `mut_pr_servicing.py` | pending: no reference | ok; 22/22 |
+| AC-4 | same, P1–P4, N1, N2; `mut_pr_servicing.py` | P1–P4 pending: no reference; N1, N2 were added with the review fix and are not in the saved red run | ok; 22/22 |
 | AC-5 | `verbatim_pr_servicing.py` | four checks failed | `verbatim: ok` |
 | AC-6 | six earlier runners | not run | only G8 and B1 not ok |
 | AC-7 | five J-5 eval cases | green on the baseline by design | recorded by the gate in `evidence/eval-green-o10.txt` |
