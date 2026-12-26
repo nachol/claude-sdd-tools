@@ -120,7 +120,7 @@ The tick in `state.json` is the running one: its session is `CLAUDE_CODE_SESSION
 
 ## Degradation
 
-- A missing number is `null`, with a reason in `reasons`; it is never 0. The only zero cost is that of a reused suite. `exit` alone can be `null` without a reason of its own.
+- A missing number is `null`, with a reason in `reasons`; it is never 0. The only zero cost is that of a reused suite. `exit` alone can be `null` without a reason of its own; so can the `end`, `duration_s` and `exit` of a reused suite, which ran nothing.
 - A gate event whose `from` is not the open stage (the gate stage's own events are missing) ends that stage's line there, with `stage not split`; when that `from` is `gate-build` or `gate-qga`, the gate command lines of the window are written under that stage.
 - Lines are final: a line with `null` values is never rewritten.
 - The log never affects a unit: a usage-log failure never fails, blocks or retries a unit, and never changes a tick's status.

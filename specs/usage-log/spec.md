@@ -264,7 +264,7 @@ The transcript format is not a documented contract: a row without these keys is 
 
 - Count each `message.id` once.
 - Windows are half-open; a row belongs to at most one line.
-- A missing number is `null` with a reason, never 0. Zero appears only for a reused suite.
+- A missing number is `null` with a reason, never 0. Zero appears only for a reused suite. Two nulls have no reason of their own: the `exit` of a command that failed, ran in the background or does not end in its redirect, and the `end`, `duration_s` and `exit` of a reused suite, which ran nothing.
 - The Project config row is exactly (about 150 bytes): ``| `usage.command_cost` | unset | Usage log: a Python `re` with group `cost`, applied to each gate command log. Invalid: warning, unset |``
 - `usage log` MUST NOT be added to the Result template.
 - Done-when before the gate: `sync` is run once on the delivering session and only its line counts and reasons go into the report; nothing from that run is committed.

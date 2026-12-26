@@ -6202,7 +6202,7 @@ USAGE_CASES: Tuple[str, ...] = (
     "coordinator-open-stage", "no-event-log", "stage-not-finished", "no-end-time",
     "log-overwritten", "message-in-two-files", "second-sync", "unknown-format", "no-transcript", "running-tick-session",
     "earlier-session", "malformed-lines", "cost-sum", "cost-no-match", "cost-invalid-pattern",
-    "cost-bad-value", "suite-reused", "suite-reused-other-stage", "suite-reused-stale-line", "command-not-found",
+    "cost-bad-value", "suite-reused", "compaction-by-agent", "session-earliest-wins", "suite-reused-other-stage", "suite-reused-stale-line", "command-not-found",
     "background-command", "gate-capture-lines", "summary-text", "summary-partial-null", "privacy",
     "not-regular-file", "usage-errors", "default-transcript-folder", "self-test-failure",
     "coordinator-local-commands", "coordinator-interrupted-tool",
@@ -6247,11 +6247,14 @@ USAGE_EMISSION_PINS: Tuple[str, ...] = (      # read in the `## Usage log` secti
     "A non-zero exit, a timeout or a missing `python3` adds `usage log` to `Fallbacks used` and one "
     "report line `usage log: not updated (<reason>)`, and nothing else: no retry, no failed or "
     "blocked unit, no change of the tick's status.",
+    "A `config: invalid usage.command_cost` line on stderr is copied into the tick report, "
+    "once per tick.",
 )
 USAGE_STATUS_PINS: Tuple[str, ...] = (
     "### 9. Usage",
     "`.agentic-backlog/usage-summary.md`",
     "`Usage: no data`",
+    "With `--item`, copy only that item's section and the `Stages without data` line.",
 )
 USAGE_README_PINS: Tuple[str, ...] = (
     "| `usage.command_cost` | unset |",

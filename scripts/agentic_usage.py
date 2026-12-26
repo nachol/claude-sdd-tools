@@ -2347,6 +2347,40 @@ def _case_totals_compaction(tmp: str) -> None:
     _expect((_input(line), sorted(line["models"])), (501, ["model-a"]))
 
 
+def _case_compaction_by_agent(tmp: str) -> None:
+    """A compaction row that names a subagent goes to that subagent's run, not by its time.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Fixture(tmp)
+    box.run("implement", 10, 100)
+    box.thread([_anchor(), _said(20, "m1", _use("Agent", "t1", {"prompt": "do it"}), tokens=_one(1))])
+    box.agent("a1", "t1", [_said(30, "s1", tokens=_one(2))])
+    row = {"timestamp": _at(5000), "agentId": "a1", "attachment": {
+        "type": "model_call", "source": "compact",
+        "came": {"requestId": "r1", "usage": dict(zip(_USAGE_FIELDS, _one(500)))}}}
+    _put(os.path.join(box.transcripts, "session-a", "subagents", "model-calls",
+                      "calls.jsonl.record"), json.dumps(row) + "\n")
+    line, = box.synced()
+    _expect(_input(line), 503)
+
+
+def _case_session_earliest_wins(tmp: str) -> None:
+    """When two sessions ran the event helper for one tick, the earliest call names it.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    for first, second in (("session-a", "session-b"), ("session-b", "session-a")):
+        box = _Fixture(tmp)
+        box.thread([_anchor(at=1)], session=first)
+        box.thread([_anchor(at=50)], session=second)
+        _expect(find_sessions(box.transcripts, {_TICK: _BASE + 100}), {_TICK: first})
+
+
 def _commit(repo: str, branch: str, at: float, subject: str) -> None:
     """An empty commit on a branch with a fixed committer date.
 
@@ -3650,6 +3684,8 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("cost-invalid-pattern", _case_cost_invalid_pattern),
     ("cost-bad-value", _case_cost_bad_value),
     ("suite-reused", _case_suite_reused),
+    ("compaction-by-agent", _case_compaction_by_agent),
+    ("session-earliest-wins", _case_session_earliest_wins),
     ("suite-reused-other-stage", _case_suite_reused_other_stage),
     ("suite-reused-stale-line", _case_suite_reused_stale_line),
     ("command-not-found", _case_command_not_found),

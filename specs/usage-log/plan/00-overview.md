@@ -406,7 +406,7 @@ workflow-status report, new section `### 9. Usage` (after `### 8. Handoff summar
 
 **Goal:** A Bash-free eval case shows that `workflow-status` reports the usage summary (SC-3).
 
-**File(s):** `evals/workflow-status-shows-usage/` (new): `prompt.md`, `case.yaml`, `fixture.sh`, `covers.txt`, `graders/fix-pass-row.md`, `graders/command-cost.md`, `graders/model-cost.md`, `graders/stages-without-data.md`, `graders/usage-section.md`; `evals/backlog-usage-sync/` (new); `evals/workflow-status-reads-event-log/graders/usage-no-data.md`; `evals/workflow-status-lists-open-needs-human/` (fixture line; graders `usage-no-data`, `usage-error-named`, `usage-status-partial`); `evals/backlog-dependencies/prompt.md`; `specs/usage-log/measurements.md`
+**File(s):** `evals/workflow-status-shows-usage/` (new): `prompt.md`, `case.yaml`, `fixture.sh`, `covers.txt`, `graders/fix-pass-row.md`, `graders/command-cost.md`, `graders/model-cost.md`, `graders/stages-without-data.md`, `graders/usage-section.md`, `graders/stage-cost-row.md`; `evals/backlog-usage-sync/` (new); `evals/workflow-status-reads-event-log/graders/usage-no-data.md`; `evals/workflow-status-lists-open-needs-human/` (fixture line; graders `usage-no-data`, `usage-error-named`, `usage-status-partial`); `evals/backlog-dependencies/prompt.md`; `specs/usage-log/measurements.md`
 
 **Types/Signatures:**
 
