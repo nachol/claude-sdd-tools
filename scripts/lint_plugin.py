@@ -6202,7 +6202,7 @@ USAGE_CASES: Tuple[str, ...] = (
     "coordinator-open-stage", "no-event-log", "stage-not-finished", "no-end-time",
     "log-overwritten", "message-in-two-files", "second-sync", "unknown-format", "no-transcript", "running-tick-session",
     "earlier-session", "malformed-lines", "cost-sum", "cost-no-match", "cost-invalid-pattern",
-    "cost-bad-value", "suite-reused", "suite-reused-stale-line", "command-not-found",
+    "cost-bad-value", "suite-reused", "suite-reused-other-stage", "suite-reused-stale-line", "command-not-found",
     "background-command", "gate-capture-lines", "summary-text", "summary-partial-null", "privacy",
     "not-regular-file", "usage-errors", "default-transcript-folder", "self-test-failure",
     "coordinator-local-commands", "coordinator-interrupted-tool",

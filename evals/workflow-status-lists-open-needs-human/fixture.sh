@@ -107,3 +107,6 @@ cat > .agentic-backlog/events.jsonl <<'JSONL'
 {"ts": "2026-12-12T09:40:00Z", "item": "export-pdf", "type": "gate-pass", "from": "gate-qga", "to": null, "ref": "agent/export-pdf", "summary": "quality gate passed after the fix pass", "tick": "20261212T090000Z-5151"}
 {"ts": "2026-12-12T09:42:00Z", "item": "export-pdf", "type": "pr-open", "from": "in-progress", "to": "in-review", "ref": "https://github.com/example/notes/pull/22", "summary": "draft pull request marked ready", "tick": "20261212T090000Z-5151"}
 JSONL
+
+# A usage summary that exists and cannot be read: a folder under its name.
+mkdir -p .agentic-backlog/usage-summary.md

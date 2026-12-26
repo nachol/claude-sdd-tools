@@ -84,6 +84,12 @@ skills/workflow-status/SKILL.md              # usage section
 templates/agentic-backlog.yaml, README.md    # key and limits
 scripts/lint_plugin.py                       # contract check and self-tests
 evals/workflow-status-shows-usage/           # smoke case with covers.txt
+evals/backlog-usage-sync/                    # smoke case: when sync runs and what a failure changes
+evals/workflow-status-reads-event-log/       # grader: no usage summary
+evals/workflow-status-lists-open-needs-human/  # unreadable usage summary: fixture line and graders
+evals/backlog-dependencies/prompt.md         # its plan lines leave the usage sync out
+specs/usage-log/measurements.md              # the measured time limits
+CLAUDE.md                                    # names lint check 23
 ```
 
 ### 3.2 The line format

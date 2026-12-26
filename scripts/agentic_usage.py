@@ -1190,7 +1190,8 @@ def _gate_lines(run: Run, session: Session, root: str, report: str,
         calls = [call for call in writers if _contains(run, call.at)]
         if not calls:
             found = _SUITE_RE.findall(report) if name == "test" else []
-            if (run.closed_by == "gate-pass" and found and found[-1][0] == "reused"
+            if (run.stage == "gate-build" and run.closed_by == "gate-pass"
+                    and found and found[-1][0] == "reused"
                     and SHA_RE.fullmatch(found[-1][1])):
                 lines.append(_line(
                     kind="command", session=session.id, item=run.item, stage=run.stage,
@@ -1815,6 +1816,25 @@ def _new_lines(root: str, events: List[Dict[str, object]], existing: List[Dict[s
                 found.append(line)
         return found
 
+    def _mark_earlier(index: int, session: Session, marked: List[Dict[str, object]]) -> None:
+        """Add `earlier run in another session` to `marked`, the lines of run `index`, when the
+        run of the same stage that replaced it belongs to another session."""
+        run = runs[index]
+        if run.closed_by not in ("relaunch", "infra-retry"):
+            return
+        successor = next((other for other in runs[index + 1:]
+                          if other.item == run.item and other.start == run.end), None)
+        if successor is None or successor.stage != run.stage:
+            return
+        later = session_of(successor.tick)
+        if later is None or later.id == session.id:
+            return
+        for line in marked:
+            reasons = line["reasons"]
+            assert isinstance(reasons, list)
+            line["reasons"] = [reason for reason in REASONS
+                               if reason in reasons or reason == "earlier run in another session"]
+
     # The running tick belongs to this session, however its commands wrote the tick id.
     current = _running_tick(os.path.join(root, STATE_DIR, STATE_FILE))
     running = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
@@ -1861,22 +1881,16 @@ def _new_lines(root: str, events: List[Dict[str, object]], existing: List[Dict[s
         session = session_of(run.tick)
         calls = worker_of(index)
         if session is not None and calls:
-            lines.extend(of_worker(index, session, calls))
+            found = of_worker(index, session, calls)
+            _mark_earlier(index, session, [line for line in found
+                                           if line["kind"] in ("stage", "worker")])
+            lines.extend(found)
             continue
         entry = items.get(run.item, {})
         narrowed = None if session is None else owned(session, index)
         line = stage_line(run, narrowed, _method(entry))
-        if session is not None and run.closed_by in ("relaunch", "infra-retry"):
-            successor = next((other for other in runs[index + 1:]
-                              if other.item == run.item and other.start == run.end), None)
-            if successor is not None and successor.stage == run.stage:
-                later = session_of(successor.tick)
-                if later is not None and later.id != session.id:
-                    reasons = line["reasons"]
-                    assert isinstance(reasons, list)
-                    line["reasons"] = [reason for reason in REASONS
-                                       if reason in reasons
-                                       or reason == "earlier run in another session"]
+        if session is not None:
+            _mark_earlier(index, session, [line])
         lines.append(line)
         if session is not None and narrowed is not None:
             whole = run.stage == "gate-build"
@@ -2931,6 +2945,22 @@ def _case_suite_reused(tmp: str) -> None:
     _expect(_reuse(tmp, report), [("test", 0, "reused", 0, "b" * 40)])
 
 
+def _case_suite_reused_other_stage(tmp: str) -> None:
+    """A run of another stage that a gate event ended has no reused `test` line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Fixture(tmp)
+    box.event(10, "stage-start", "implement")
+    box.event(100, "gate-pass", source="gate-build")
+    box.thread([_anchor(), _said(20, "m1")])
+    _put(os.path.join(box.state, "reports", _ITEM + ".md"),
+         "Suite reused: " + "a" * 40 + " (gate head abc) - same tree\n")
+    _expect(_of(box.synced(), "command"), [])
+
+
 def _case_suite_reused_stale_line(tmp: str) -> None:
     """A later `Suite not reused:` line, a bad head, or a failed gate gives no line.
 
@@ -3307,8 +3337,11 @@ def _case_worker_relaunched_run(tmp: str) -> None:
         box.thread(rows, session=later, agent="a2")
         _put(os.path.join(box.transcripts, later, "subagents", "agent-a2.meta.json"),
              json.dumps({"toolUseId": "t2", "finished": True}))
-        _expect([(line["session"], _input(line)) for line in box.synced()],
+        lines = box.synced()
+        _expect([(line["session"], _input(line)) for line in lines],
                 [("session-a", 1), (later, 2)])
+        _expect(["earlier run in another session" in line["reasons"] for line in lines],
+                [later != "session-a", False])
 
 
 def _case_blocked_run_not_scanned(tmp: str) -> None:
@@ -3617,6 +3650,7 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("cost-invalid-pattern", _case_cost_invalid_pattern),
     ("cost-bad-value", _case_cost_bad_value),
     ("suite-reused", _case_suite_reused),
+    ("suite-reused-other-stage", _case_suite_reused_other_stage),
     ("suite-reused-stale-line", _case_suite_reused_stale_line),
     ("command-not-found", _case_command_not_found),
     ("background-command", _case_background_command),
