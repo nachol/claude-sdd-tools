@@ -60,7 +60,7 @@ Run the steps in numeric order. `python3 -I scripts/lint_plugin.py` exits 0 at t
 |---|-------|----------|
 | P-1 | Invalid cost pattern: the spec wants a warning, but stdout has one fixed line | The helper prints `config: invalid usage.command_cost (<reason>)` on **stderr**, exit 0. Stdout stays the line of spec 3.3 |
 | P-2 | Summary layout | Fixed in Step 1.1 |
-| P-3 | Recognising a loop turn (spec section 6 has no key for it) | The rules of Step 1.2, "Loop turns" |
+| P-3 | Recognising a loop turn (spec 4.1 step 8 and the row shapes of spec section 6) | The rules of Step 1.2, "Loop turns" |
 | P-4 | Model of a compaction row (its keys hold no model) | The model of the nearest earlier counted row of the same thread, else the nearest later one; with neither, the row is skipped |
 | P-5 | Stage run open when the item is blocked | `end`, `duration_s` and `models` are `null`, reason `stage not finished`. The window has no reliable end: a dead stage can be blocked days later |
 | P-6 | Reused suite | Only a `gate-build` run closed by `gate-pass`, with no `test` call, and only when the report's latest `Suite reused:` / `Suite not reused:` line is a `Suite reused:` one. This stops an old line from giving a false 0 |
@@ -137,7 +137,10 @@ usage.jsonl (persisted format)
   - There are no dollars per stage.
   - The transcript format is not a public contract.
   - Sub-agents launched outside every stage window (triage, for example) are not counted: the coordinator line is main thread only.
-  - A worker tree that never reaches `finished: true` gives no line.
+  - A run whose latest worker tree never reaches `finished: true` gives no line until a later run of the item has a finished tree.
+  - A fix pass has no delivery command lines.
+  - Delivery command lines exist only for the latest delivery run of an item.
+  - A gate command's `exit` is null in most real gates.
   - Rows between a worker stage's end and its commit count to that stage.
   - A session started outside the repository root is not found.
   - Depth-3 agents are assumed to link through `parentAgentId`.
@@ -170,6 +173,7 @@ class Run(NamedTuple):            # one stage run
     item: str; stage: str; tick: str; attempt: int
     start: float; end: Optional[float]     # end None: open when the item was blocked
     closed_by: str                         # event type that ended it
+    gate: str = ""                         # `from` of a gate event that ended another stage
 class Call(NamedTuple):           # one tool_use, joined with its result
     id: str; name: str; at: float; text: str          # text: command, prompt or skill; never written out
     end: Optional[float]; ok: bool; background: Optional[str]
@@ -183,7 +187,7 @@ class Session(NamedTuple):
 def read_events(path: str) -> List[Dict[str, object]]: ...
 def stage_runs(events: List[Dict[str, object]]) -> Tuple[List[Run], List[Run]]: ...   # finished, still open
 def load_session(folder: str, session: str) -> Optional[Session]: ...
-def find_session(folder: str, tick: str) -> Optional[str]: ...
+def find_sessions(folder: str, last: Dict[str, float]) -> Dict[str, str]: ...   # tick -> last event time; tick -> session
 def stage_line(run: Run, session: Optional[Session], method: Optional[str]) -> Dict[str, object]: ...
 def coordinator_line(session: Optional[Session], tick: str, held: List[Run],
                      previous_end: Optional[float]) -> Optional[Dict[str, object]]: ...
@@ -213,18 +217,18 @@ sync --root <dir> [--close-tick <tick>] [--transcripts <dir>]   (pattern on stdi
   - `attempt` is 1 plus the item's earlier `fix-pass` runs since its last `pr-merge`.
 - **Settled runs.** A run is skipped when `usage.jsonl` has a `stage` or `worker` line of the same item whose `start` is in the run's window (equal to the run's `start` when `end` is null). This covers the spec key and also worker lines. Apply the spec key `(kind, item, stage, start, name)` to every candidate line as well. With no unsettled run and no `--close-tick`, open no transcript.
 - **Transcript folder.** `--transcripts`, else `<config>/projects/<slug>`: `<config>` is `CLAUDE_CONFIG_DIR` or `~/.claude`, and `<slug>` is the absolute `--root` with every character outside `[A-Za-z0-9]` replaced by `-`. A missing folder means `no transcript`, never an error.
-- **Session.** As spec 4.1 step 3. `find_session` reads only `<folder>/*.jsonl` files whose mtime is not before the tick id's time, tests the raw line for both strings before `json.loads`, and takes the session with the earliest matching `Bash` call. When a run was ended by a `relaunch` or `infra-retry` of the same stage and that event's tick belongs to another session, add `earlier run in another session` to the earlier line.
+- **Session.** As spec 4.1 step 3. `find_sessions` makes one pass for all ticks in use (unsettled runs, the worker runs that overlap them, the runs of the item that follow them, and for `--close-tick` the runs that can hold rows of its line; never a blocked run unless it is unsettled). It reads only `<folder>/*.jsonl` files whose mtime is not before the oldest tick, tests literal strings before any regex or `json.loads`, and decides after the pass: a helper call wins over the tick-id fallback in any file. When a run was ended by a `relaunch` or `infra-retry` of the same stage and that event's tick belongs to another session, add `earlier run in another session` to the earlier line.
 - **Reading a transcript.** Line by line; keep only the tuples above. One message is written as several rows with the same `message.id`: count its usage once, at its earliest time, but collect the tool calls of **every** row. Skip the model `<synthetic>`. A usage field that is not a non-negative int makes the row unreadable. Convert `Z` to `+00:00` before `datetime.fromisoformat` (Python 3.8).
 - **Model names** must match `[A-Za-z0-9._:@\[\]-]{1,100}`; any other name is counted under `other`, so a path in a gateway name cannot reach the log.
 - **Trees.** `Agent` call id → meta `toolUseId` → descendants by `parentAgentId`, with a visited set. The agent id comes from the file name. All rows of a tree belong to the run that holds its `Agent` call.
 - **Overlaps.** A row in several windows belongs to the run with the latest `start`; on a tie, to the later one in the log. Runs that are still open take part in this test, so their rows are never counted as coordinator rows and again later.
 - **Compaction.** `subagents/model-calls/calls.jsonl.record`, type `model_call`, source `compact`, one per `requestId`; by `agentId`, else main thread by time. Model as P-4.
 - **Reasons of a stage line.** Always `not reported per message`. No session: `no transcript`. A session with no readable usage: `unknown transcript format`. In both cases `models` and `agents` are `null`. A readable session with no row in the window gives `models: {}` and `agents: 0`.
-- **Loop turns (P-3).** Text user rows are those without a `tool_result`.
-  - A text user row opens a turn only when no `tool_result` row came after the last assistant row. Otherwise the turn goes on: this covers a skill's body and a prompt typed while a tool runs.
-  - The turn is a loop turn when the row's text matches `(?<![A-Za-z0-9_./}-])/(claude-sdd-tools:)?agentic-backlog(?![A-Za-z0-9_/-])`, or when the turn has a `Skill` call for `agentic-backlog`, with or without the plugin prefix. A `/loop` wakeup repeats the command, so it matches.
-  - A task notification opens a loop turn when the previous turn that has an assistant row is a loop turn.
-- **Coordinator line.** Only for the `--close-tick` session. `start` is the `end` of that session's previous coordinator line, else the latest loop invocation before the tick id's time. `end` is the last row's time cut to the second, plus 1 s, so the half-open window holds that row. `duration_s` sums, for each unbroken stretch of rows in a loop turn outside the held windows, last minus first. `agents` is 0. Runs that a worker delivers (Step 1.3) are not held windows. No loop row: no line. No session: one line with the tick id's time as `start`, `end: null` and reason `no transcript`.
+- **Loop turns (P-3).** Only a user row without a `tool_result`, without `isMeta` and `isCompactSummary`, and with `origin.kind` `human` or `task-notification`, or `turnOrigin` `scheduled`, opens a turn. A turn holds the times of its opener, its assistant rows and its tool results only, so a local command cannot stretch it.
+  - No interrupt marker is read: the next typed prompt opens its own turn.
+  - A typed prompt or a wakeup is a loop turn when its text matches `(?<![A-Za-z0-9_./}-])/(claude-sdd-tools:)?agentic-backlog(?![A-Za-z0-9_/-])`; any turn is one when it has a `Skill` call for `agentic-backlog`, with or without the plugin prefix.
+  - A task notification is a loop turn when the previous turn that has an assistant row is a loop turn.
+- **Coordinator line.** Only for the `--close-tick` session. `start` is the `end` of that session's previous coordinator line, else the latest loop invocation before the tick id's time. `end` is the last row's time cut to the second, plus 1 s, so the half-open window holds that row. `duration_s` sums, for each unbroken stretch of rows in a loop turn outside the held windows, last minus first. `agents` is 0. Held windows are those of runs whose tick belongs to the closing session; runs that a worker delivers (Step 1.3) are not held windows. No loop row: no line. No session: one line with the tick id's time as `start`, `end: null` and reason `no transcript`.
 - **Writing.** Build all lines, then one `os.write` on a descriptor opened with `O_APPEND | O_CREAT | O_NOFOLLOW`. Start with `\n` when the file's last byte is not `\n`. Write the summary to a temporary file in the same folder, then `os.replace`. Rewrite it when lines were added or its content differs. No event log: 0 lines, nothing written (EC-1).
 - Until Step 1.3 the summary writer and the command lines may be missing; do not leave a stub that prints a wrong value.
 
@@ -245,14 +249,15 @@ sync --root <dir> [--close-tick <tick>] [--transcripts <dir>]   (pattern on stdi
 **Types/Signatures:**
 
 ```python
-def worker_call(run: Run, session: Session) -> Optional[Call]: ...
-def worker_lines(run: Run, call: Call, session: Session, commits: List[Tuple[float, str]],
-                 method: Optional[str]) -> List[Dict[str, object]]: ...
+def worker_calls(run: Run, session: Session) -> List[Call]: ...
+def worker_lines(run: Run, calls: List[Call], session: Session, commits: List[Tuple[float, str]],
+                 method: Optional[str], superseded: bool = False) -> List[Dict[str, object]]: ...
 def stage_commits(root: str, branch: str, item: str, method: Optional[str]) -> List[Tuple[float, str]]: ...
 def compile_cost(raw: str) -> Tuple[Optional["re.Pattern[str]"], Optional[str]]: ...   # (pattern, invalid reason)
 def log_cost(pattern: "re.Pattern[str]", data: bytes) -> Tuple[Optional[float], Optional[str]]: ...
 def command_lines(run: Run, session: Session, root: str, report: str,
-                  pattern: Optional["re.Pattern[str]"], invalid: bool) -> List[Dict[str, object]]: ...
+                  pattern: Optional["re.Pattern[str]"], invalid: bool,
+                  tied: bool) -> List[Dict[str, object]]: ...
 def render_summary(lines: List[Dict[str, object]]) -> str: ...
 def self_test() -> int: ...       # "<case>: ok" | "<case>: FAILED <reason>", then "cases: <n>, failed: <m>"
 ```
@@ -277,20 +282,21 @@ self-test
 ```
 
 **Implementation Notes:**
-- **Worker trees.** `worker_call` is the latest main-thread `Agent` call in the window of a `spec`, `map`, `refine`, `deliver` or `implement` run whose prompt names `.agentic-backlog/workers/<item>.md`. Such a run gives no line of its own. Write its tree's lines only when the root meta has `finished: true`; until then the run stays unsettled and the next `sync` tries again.
+- **Worker trees.** `worker_calls` are the main-thread `Agent` calls in the window of a `spec`, `map`, `refine`, `deliver` or `implement` run whose prompt names `.agentic-backlog/workers/<item>.md`, without a failed call that has no meta with its `toolUseId`. Such a run gives no line of its own. Write the lines of the union of their trees only when the root meta of the latest call has `finished: true` or a later run of the item has a finished tree; until then the run stays unsettled and the next `sync` tries again.
 - **Splitting.** `git -C <root> log --max-count=200 --format=%ct%x09%s <branch> --` with a 30 s timeout. The branch comes from the item's `branch` in `state.json`, else from the `ref` of the run's event; refuse a name that starts with `-`. Keep commits not older than the call. Subjects follow the core's Stage commits table: `docs(<id>): spec and plan`, `outcome map` and `refine outcome map`; any other type, or `wip`, is `implement` for SDD and `deliver` for ODD. The first segment starts at the call, each next one at the previous commit; the last also takes the rows after its commit and ends at the later of the two. Each agent counts in the segment of its first row. Any git failure or no commit: one `worker` line with `stage not split`.
-- **Gate commands.** `gate-build` runs only. A `Bash` call of any thread, in the window, whose command redirects (`>`) to a path that ends in `.agentic-backlog/gate/<item>-<name>.log`, for `preflight`, `build`, `lint` and `test`; `--log <path>` of the summary helpers is not a redirection.
-- **End of a call.** The result's time. For a background call, the task notification that names its task id, else the log's mtime when no later call wrote that log, else `null` with `no end time`. One `null` makes `duration_s` null. `exit` is 0 when the last run's `is_error` is false, and `null` otherwise or for a background call.
+- **Gate commands.** `gate-build` runs, and a run that a `gate-build` or `gate-qga` event ended (spec 4.1 step 4). A `Bash` call of any thread, in the window, whose command redirects (`>`) to a path that ends in `.agentic-backlog/gate/<item>-<name>.log`, for `preflight`, `build`, `lint` and `test`; `--log <path>` of the summary helpers is not a redirection.
+- **End of a call.** The result's time. For a background call, the task notification that names its task id, else the log's mtime when no later call wrote that log, else `null` with `no end time`. A gate call that redirects to several gate logs has no end. One `null` makes `end` and `duration_s` null. `exit` is 0 when the last run's `is_error` is false, and `null` otherwise, for a background call, or for a gate command whose redirect does not end the command.
 - **Cost of a gate command.** The log is this run's when there is one call, no later call in the session wrote it, and its mtime is inside [call start, window end], with 1 s of tolerance. Otherwise `log overwritten`. A missing log, no pattern or no match: `not reported by the command`. Remove ANSI sequences and `\r` first, as `agentic_test_summary.py` does. Sum with `Decimal`, then convert to float. `cost_source` is `command-log` only when there is a cost.
 - **Reuse.** As P-6: `cost_usd: 0`, `cost_source: "reused"`, `runs: 0`, `reused_sha` checked as 40 or 64 lowercase hex characters, `start` = the run's start.
-- **Delivery commands** (`implement`, `deliver`, `fix-pass`). Take the latest `## Agentic Implement Result` or `## Agentic ODD Deliver Result` block of the item's report (`report` in `state.json`, else `.agentic-backlog/reports/<item>.md`). Read its `scoped command:` and `lint:` values between backticks. Match them as substrings of the `Bash` calls of the run's main-thread rows and trees, or of the worker segment. The strings stay in memory. Cost: `null`, `not reported by the command`.
+- **Delivery commands** (`implement`, `deliver`; never `fix-pass`). Take the latest `## Agentic Implement Result` or `## Agentic ODD Deliver Result` block of the item's report (`report` in `state.json`, else `.agentic-backlog/reports/<item>.md`), only when spec 4.1 step 6 ties it to the run. Read its `scoped command:` and `lint:` values between backticks (`none` and `none (...)`: no line). Match them as substrings of the `Bash` calls of the run's main-thread rows and trees, or of the worker segment. The strings stay in memory. Cost: `null`, `not reported by the command`.
 - Command lines are written together with their stage line, and only for runs that are not settled.
 - **Self-test.** Build every fixture in code. Every case but `default-transcript-folder` passes `--transcripts`; every case sets `CLAUDE_CONFIG_DIR` to a temporary folder, sets or removes `CLAUDE_CODE_SESSION_ID`, and uses `GIT_CONFIG_GLOBAL=os.devnull`, `GIT_CONFIG_NOSYSTEM=1` and fixed committer dates: lint runs inside real sessions. The marker path of `privacy` must not start with `/home/` or `/root`: rule 2 of `scripts/loop_guard.py` blocks a commit that adds one. Use at most two small git repositories. Named cases, which Step 1.7 pins:
 
 | Covers | Cases |
 |--------|-------|
 | SC-1 | `totals-once-per-message`, `totals-depth-3`, `totals-compaction`, `workers-kept-apart`, `worker-not-split`, `worker-unfinished`, `fix-pass-attempt`, `overlapping-windows` |
-| Coordinator | `coordinator-loop-turns`, `coordinator-human-turn`, `coordinator-next-tick`, `coordinator-open-stage` |
+| Coordinator | `coordinator-loop-turns`, `coordinator-human-turn`, `coordinator-next-tick`, `coordinator-open-stage`, `coordinator-local-commands`, `coordinator-interrupted-tool`, `coordinator-compaction-summary`, `coordinator-turn-markers`, `coordinator-other-session` |
+| Sessions and stages | `session-fallback`, `session-lookup-once`, `gate-without-stage-events`, `worker-failed-launch`, `worker-retried`, `delivery-fix-pass`, `delivery-result-untied`, `delivery-none-reason`, `gate-exit-unknown`, `gate-shared-call`, `worker-relaunched-run`, `blocked-run-not-scanned` |
 | SC-2 | `no-event-log` (EC-1), `stage-not-finished` (EC-2), `no-end-time` (EC-3), `log-overwritten` (EC-4), `message-in-two-files` (EC-5), `second-sync` (EC-6), `unknown-format` (EC-7), `no-transcript`, `earlier-session`, `malformed-lines` |
 | SC-4 | `cost-sum` (two totals, and a line after the last one), `cost-no-match`, `cost-invalid-pattern`, `cost-bad-value`, `suite-reused`, `suite-reused-stale-line`, `command-not-found`, `background-command` |
 | Contract | `summary-text`, `summary-partial-null`, `privacy` (NFR-3: a marker path, message and command reach neither file), `not-regular-file`, `usage-errors`, `default-transcript-folder`, `self-test-failure` |
@@ -436,7 +442,7 @@ fixture.sh  two quoted heredocs that lint extracts:
 ```python
 USAGE_PREFIX = "usage-log contract: "
 USAGE_IMPORTS: FrozenSet[str]        # exactly the helper's imports
-USAGE_CASES: Tuple[str, ...]         # every case name of Step 1.3
+USAGE_CASES: Tuple[str, ...]         # every case name of Step 1.3, plus the cases added by the review fixes
 USAGE_CORE_ROW: str                  # the exact row of Step 1.4
 USAGE_TEMPLATE_LINES: Tuple[str, ...]
 USAGE_REF_PINS, USAGE_EMISSION_PINS, USAGE_STATUS_PINS, USAGE_README_PINS: Tuple[str, ...]

@@ -1,6 +1,6 @@
 # Event log — emission points
 
-This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md`) and holds the emission points of its [Event log](../skills/agentic-backlog/SKILL.md#event-log) section. Every event is appended with the helper command and the rules of that section, and its [Unit Results](../skills/agentic-backlog/SKILL.md#unit-results) and [Logging failures](../skills/agentic-backlog/SKILL.md#logging-failures) rules stay there. Step names (Step 1, Step 1b, Step 2, Step 3) are [Tick algorithm](../skills/agentic-backlog/SKILL.md#tick-algorithm--one-unit-of-work-first-applicable) steps, and "tick-start step" names a step of [Tick start — reconciliation and preconditions](../skills/agentic-backlog/SKILL.md#tick-start--reconciliation-and-preconditions). The loop reads this file before the tick's first item-level change that the event log records.
+This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md`) and holds the emission points of its [Event log](../skills/agentic-backlog/SKILL.md#event-log) section and, under [Usage log](#usage-log), what to do when the usage log is updated. Every event is appended with the helper command and the rules of that section, and its [Unit Results](../skills/agentic-backlog/SKILL.md#unit-results) and [Logging failures](../skills/agentic-backlog/SKILL.md#logging-failures) rules stay there. Step names (Step 1, Step 1b, Step 2, Step 3) are [Tick algorithm](../skills/agentic-backlog/SKILL.md#tick-algorithm--one-unit-of-work-first-applicable) steps, and "tick-start step" names a step of [Tick start — reconciliation and preconditions](../skills/agentic-backlog/SKILL.md#tick-start--reconciliation-and-preconditions). The loop reads this file before the tick's first item-level change that the event log records.
 
 ## Emission points
 
@@ -11,7 +11,7 @@ This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md
    - any other change, e.g. Step 2 item 3 `in-progress` → `needs-input`, or Step 1b `failed_stage: ci` `in-progress` → `in-review`.
 2. `event: stage-start` — when an `inflight` entry is written or moved to a new stage ([Inflight registry](../skills/agentic-backlog/SKILL.md#inflight-registry)); `from` = the previous stage or null, `to` = the new stage. A relaunch or an infra retry emits `relaunch` / `infra-retry` instead.
 3. `event: stage-end` — when a non-gate stage's outcome is persisted (`spec`, `map`, `refine`, `deliver`, `implement`, `fix-pass`, `push-pr`, `ci`); `from` = the stage, `to` null.
-4. `event: gate-pass` — [gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2 or 3 passed; `from` = `gate-build` / `gate-qga`. Gate step 1 passing and a green CI emit no event.
+4. `event: gate-pass` — [gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2 or 3 passed; `from` = `gate-build` / `gate-qga`. Gate step 1 passing and a green CI emit no event. A gate step is preceded by the `stage-end` of the stage that ran before it and the `stage-start` of its gate stage.
 5. `event: gate-fail` — gate step 2 or 3 failed (`from` = `gate-build` / `gate-qga`); gate step 1 failed (`from` = the delivery stage whose Result was judged: `implement`, `deliver` or `fix-pass`); a red PR CI (`from` = `ci`).
 6. `event: pr-open` — a PR is created ([Push and PR](../skills/agentic-backlog/SKILL.md#push-and-pr), the map-only refine PR of Step 2 item 3), or Step 1b item 4 marks the existing draft PR ready: `in-progress` → `in-review`, `ref` = the PR URL. The draft PR opened on a block is part of `block`.
 7. `event: pr-push` — a fix or a re-gate pushed to an existing open PR ([Step 1](../skills/agentic-backlog/SKILL.md#step-1--service-open-prs)): `in-review` → `in-review`.
@@ -44,3 +44,23 @@ This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md
       - `transition` → `in-review` of [Reconstruction](../skills/agentic-backlog/SKILL.md#file-source): nothing (no unit Results are known).
     - **`manual-step` on a failed mark-ready.** When the loop cannot mark a PR ready (the "Mark ready / back to draft" row of [Remote operations](../skills/agentic-backlog/SKILL.md#remote-operations) has no REST equivalent, rule (f) of REST mode, or a configured `remote.mark_ready` request failed) and so records it under **Needs human attention**, and the item is `in-review` after the change, append one `manual-step` event with summary `1 manual-step note: PR not marked ready: <reason>` and `ref` = the PR URL, right after the entry event's needs-human events. A failed back-to-draft on a block appends nothing (the `block` event covers it).
     - Because every entry into `in-review` triggers, notes closed by a `block` are appended again when the item returns to `in-review`. A needs-human event stays **open** until a later status-carrying event of the item has a `to` other than `in-review` (the open rule of `${CLAUDE_PLUGIN_ROOT}/references/event-log.md`, Reading the log); no closing event exists.
+
+## Usage log
+
+The loop updates the usage log with this command:
+
+```bash
+timeout 110 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" sync \
+    --root "$(git rev-parse --show-toplevel)" [--close-tick <tick from state.json>] <<'EOF'
+<usage.command_cost exactly as in agentic-backlog.yaml, or an empty line>
+EOF
+```
+
+- Call it after appending a `stage-end`, `gate-pass` or `gate-fail` event, before any later command can overwrite a gate log; once after the last event when several are appended together.
+- Call it at End of tick, after the state is persisted, with `--close-tick`.
+- The pattern is copied by hand from the YAML value, as `commands.test_summary` is.
+- Only the coordinator calls it, never a worker.
+- Never write or type a number, a time or an agent id for it.
+- A non-zero exit, a timeout or a missing `python3` adds `usage log` to `Fallbacks used` and one report line `usage log: not updated (<reason>)`, and nothing else: no retry, no failed or blocked unit, no change of the tick's status.
+- A `config: invalid usage.command_cost` line on stderr is copied into the tick report, once per tick.
+- The format is in `${CLAUDE_PLUGIN_ROOT}/references/usage-log.md`.

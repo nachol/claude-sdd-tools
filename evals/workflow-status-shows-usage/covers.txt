@@ -1,0 +1,5 @@
+skills/workflow-status/SKILL.md
+skills/agentic-backlog/SKILL.md
+references/event-log.md
+references/usage-log.md
+scripts/agentic_usage.py
