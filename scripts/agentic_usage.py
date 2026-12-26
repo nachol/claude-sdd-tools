@@ -2381,6 +2381,120 @@ def _case_session_earliest_wins(tmp: str) -> None:
         _expect(find_sessions(box.transcripts, {_TICK: _BASE + 100}), {_TICK: first})
 
 
+def _delivery_worker(tmp: str, event: str, fix_pass: bool) -> List[Tuple[object, ...]]:
+    """(stage, name, runs, reasons) of the command lines of a worker's tree, split at the stage
+    commits, with a delivery Result block in the item's report.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; one git repository
+    """
+    box = _Fixture(tmp)
+    done = subprocess.run(["git", "-C", box.root, "init", "-q"], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+    _expect(done.returncode, 0)
+    _commit(box.root, "agent/demo", 40, f"docs({_ITEM}): spec and plan")
+    _commit(box.root, "agent/demo", 80, f"feat({_ITEM}): title")
+    _put(os.path.join(box.state, STATE_FILE), json.dumps({"items": {
+        _ITEM: {"method": "SDD", "branch": "agent/demo"}}}))
+    _put(os.path.join(box.state, "reports", _ITEM + ".md"),
+         "## Agentic Implement Result\n- **Tests:** 1 created, all passing: yes — scoped "
+         "command: `pytest demo` — 1 passed, 0 failed — lint: `ruff check` — exit 0\n")
+    box.event(10, "stage-start", "spec")
+    box.event(100, event, "implement" if event == "relaunch" else None,
+              source=None if event == "relaunch" else "spec")
+    if fix_pass:
+        box.run("fix-pass", 200, 300)
+    box.thread([_anchor(), _said(12, "m1", _use("Agent", "t1", _handoff(box, _ITEM)))])
+    box.agent("a1", "t1", [_said(20, "s1"), _said(60, "s2", _use("Bash", "c1", "pytest demo"),
+                                                  _use("Bash", "c2", "ruff check")),
+                           _result(65, "c1"), _result(70, "c2")])
+    return [(line["stage"], line["name"], line["runs"]) for line in _of(box.synced(), "command")]
+
+
+def _case_worker_delivery_lines(tmp: str) -> None:
+    """A worker's `implement` segment has the delivery command lines, unless a later fix pass or
+    a relaunch took the Result block from it.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _expect(_delivery_worker(tmp, "stage-end", False),
+            [("implement", "scoped", 1), ("implement", "scoped-lint", 1)])
+    _expect(_delivery_worker(tmp, "stage-end", True), [])
+    _expect(_delivery_worker(tmp, "relaunch", False), [])
+
+
+def _case_infra_retry(tmp: str) -> None:
+    """An `infra-retry` ends the open run and opens the next one.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Fixture(tmp)
+    box.event(10, "stage-start", "implement")
+    box.event(100, "infra-retry", "implement")
+    box.event(200, "stage-end", source="implement")
+    box.thread([_anchor(), _said(20, "m1", tokens=_one(1)), _said(150, "m2", tokens=_one(2))])
+    _expect([(line["start"], line["end"], _input(line)) for line in box.synced()],
+            [(_at(10), _at(100), 1), (_at(100), _at(200), 2)])
+
+
+def _case_open_run_dropped(tmp: str) -> None:
+    """A merge, or a status that ends the item, drops the open run: it gives no line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    for kind, status in (("pr-merge", "done"), ("transition", "done"), ("transition", "split"),
+                         ("transition", "needs-input"), ("pr-merge", "triaged")):
+        box = _Fixture(tmp)
+        box.event(10, "stage-start", "implement")
+        box.event(20, kind, status)
+        box.run("spec", 30, 40)
+        box.thread([_anchor(), _said(15, "m1"), _said(35, "m2")])
+        _expect([line["stage"] for line in box.synced()], ["spec"])
+
+
+def _case_input_handling(tmp: str) -> None:
+    """A branch that starts with `-` is not read, the event's `ref` names a missing branch, a
+    malformed session id is ignored, and an unterminated log keeps both lines.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; one git repository
+    """
+    box = _Fixture(tmp)
+    done = subprocess.run(["git", "-C", box.root, "init", "-q"], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+    _expect(done.returncode, 0)
+    _commit(box.root, "agent/demo", 40, f"docs({_ITEM}): spec and plan")
+    _expect(stage_commits(box.root, "--all", _ITEM, "SDD"), [])
+    _put(os.path.join(box.state, STATE_FILE), json.dumps({"tick": _TICK, "items": {}}))
+    box.event(10, "stage-start", "spec")
+    box.event(100, "stage-end", source="spec")
+    event = json.loads(box.events[0])
+    event["ref"] = "agent/demo"
+    box.events[0] = json.dumps(event)
+    _put(os.path.join(box.state, EVENTS_FILE), "\n".join(box.events) + "\n")
+    box.thread([_anchor(), _said(12, "m1", _use("Agent", "t1", _handoff(box, _ITEM)))])
+    box.agent("a1", "t1", [_said(20, "s1")])
+    with _environment(CLAUDE_CODE_SESSION_ID="not/a session"):
+        first = box.synced()
+    _expect([(line["kind"], line["stage"], line["session"]) for line in first],
+            [("stage", "spec", "session-a")])
+    usage = os.path.join(box.state, USAGE_FILE)
+    with open(usage, "rb") as handle:
+        kept = handle.read().rstrip(b"\n")
+    with open(usage, "wb") as handle:
+        handle.write(kept)
+    box.run("implement", 200, 300)
+    _expect([line["stage"] for line in box.synced()], ["spec", "implement"])
+
+
 def _commit(repo: str, branch: str, at: float, subject: str) -> None:
     """An empty commit on a branch with a fixed committer date.
 
@@ -3295,6 +3409,12 @@ def _case_gate_without_stage_events(tmp: str) -> None:
     worker.agent("a1", "t1", [_said(20, "s1")])
     _expect([(line["kind"], line["stage"], line["name"]) for line in worker.synced()],
             [("worker", None, None), ("command", "implement", "test")])
+    second = _Fixture(tmp)
+    second.event(10, "stage-start", "implement")
+    second.event(100, "gate-pass", source="gate-qga")
+    second.thread([_anchor(), _said(20, "m1", _gate("test")), _result(50, "g1")])
+    _expect([(line["stage"], line["name"]) for line in _of(second.synced(), "command")],
+            [("implement", "test")])
     unreadable = _Fixture(tmp)
     unreadable.event(10, "stage-start", "implement")
     unreadable.event(100, "gate-pass", source="gate-build")
@@ -3684,6 +3804,10 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("cost-invalid-pattern", _case_cost_invalid_pattern),
     ("cost-bad-value", _case_cost_bad_value),
     ("suite-reused", _case_suite_reused),
+    ("worker-delivery-lines", _case_worker_delivery_lines),
+    ("infra-retry", _case_infra_retry),
+    ("open-run-dropped", _case_open_run_dropped),
+    ("input-handling", _case_input_handling),
     ("compaction-by-agent", _case_compaction_by_agent),
     ("session-earliest-wins", _case_session_earliest_wins),
     ("suite-reused-other-stage", _case_suite_reused_other_stage),
