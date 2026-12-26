@@ -12,7 +12,7 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 
 | # | Success Criterion | Metric | Verification Method |
 |---|-------------------|--------|---------------------|
-| SC-1 | `h-head-moved` accepts every correct answer observed and still rejects answers that do not report the moved head | 0 misclassified rows in the probe table; the case passes in the runs made after the change | test: offline probes over saved answers and wrong lines; eval runs of the case |
+| SC-1 | A grader that failed on wording alone accepts every correct answer observed and still rejects wrong ones; `h-head-moved` is widened only from a failing line that was read | 0 misclassified rows in the probe table of each widened grader | test: offline probes over saved answers and wrong lines; eval runs of the case |
 | SC-2 | After a failed gate run, the final answer of each failing case can be read without a new run | 1 file or path per failing case | test: helper self-test on a fixture result |
 | SC-3 | A single failing grader has a written rule for what is run again | rule present in the gate reference | inspection and lint |
 
@@ -42,7 +42,7 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 
 ### 2.4 Non-goals
 - Rewriting other graders that have not failed.
-- Publishing traces or answers to the repository or to a PR.
+- Publishing traces or answers of gate runs to the repository or to a PR. Answers to a synthetic eval fixture may be kept in the repository as test input.
 - Retrying a failed grader until it passes.
 
 ### 2.5 Conventions
@@ -68,14 +68,14 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 | The `*-no-counters` graders of `backlog-automerge-guard` pass `exactly none` and fail a counter change or an event | probe over saved answers and wrong lines has 0 misclassified rows | — | delivered | low |
-| O-02 | After a failed gate run the maintainer reads the failing answer without paying for another run | helper self-test on a fixture result writes the answer of each failing case | O-01 | pending | medium |
-| O-03 | The gate applies a written rule to a single failing grader instead of running the whole suite again | the gate reference states the rule and lint pins it; a grader is never retried until it passes | O-02 | pending | high |
-| O-04 | `h-head-moved` passes correct answers about a moved head and fails answers that do not report it | the failing line is read from a kept answer; probe has 0 misclassified rows | O-02 | pending | medium |
+| O-02 | After a failed gate run the maintainer reads the failing answer without paying for another run (dropped by the requester: traces are kept through --keep-temp in the eval commands, so no code is needed) | helper self-test on a fixture result writes the answer of each failing case | O-01 | dropped | medium |
+| O-03 | The gate applies a written rule to a single failing grader instead of running the whole suite again (dropped by the requester: rerunning a failed grader would weaken the gate) | the gate reference states the rule and lint pins it; a grader is never retried until it passes | O-02 | dropped | high |
+| O-04 | `h-head-moved` passes correct answers about a moved head and fails answers that do not report it (dropped: not reproduced in 11 runs after the two failures; its pattern is unchanged) | the failing line is read from a kept answer | O-02 | dropped | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
 |---|---------------------------------|--------------|
-| SC-1 | find the failing line; fix the grader without loosening it | O-01, O-04 |
+| SC-1 | find the failing line; fix the grader without loosening it | O-01 |
 | SC-2 | keep the failing answer of a gate run | O-02 |
 | SC-3 | decide what the gate does with one failing grader | O-03 |
 
@@ -96,9 +96,11 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 | D-5 | deliver/O-01 | Do non-goal 2.4 answers cover the saved answers of this case? | no: 2.4 is about gate-run output; answers to a synthetic eval fixture are kept as test input | advisor-reviewed | temp paths in them are written as TMPDIR/ |
 | D-6 | deliver/O-01 | What O-01 changes after "not reproduced" | the five *-no-counters graders that failed on `exactly none`; h-head-moved stays | advisor-reviewed | card gate approved |
 | D-7 | deliver/O-01 | Backlog changes after the delivery | reshape the O-01 row; add O-04 after O-02 | advisor-reviewed | Gate 2 |
+| D-8 | refine | SC-1 and non-goal 2.4 after O-01 | SC-1 covers any grader that failed on wording; 2.4 is about gate-run output | from-evidence | recommended by the O-01 delivery |
+| D-9 | refine | Does O-04 stay pending? | no: dropped. It could only run when a gate run happened to fail on that grader | advisor-reviewed | 0 failures in 11 runs after the two seen |
+| D-10 | refine | Cost of O-02 as a new script | a path under scripts/ that no case declares forces the full suite, about US$6.3; the requester decides whether to go on | from-evidence | decide() of the affected-cases helper |
+| D-11 | refine | Do O-02 and O-03 go on? | no: add --keep-temp to the eval commands and drop both | from-input | requester's choice; SC-3 is not pursued |
 
 ## 7. Open Questions for the Requester
 
-| # | Question | Assumption adopted | Impact if wrong |
-|---|----------|--------------------|-----------------|
-| 1 | May `agentic-backlog.yaml` gain `--keep-temp` in its eval commands? Only a person can change it | O-02 must not depend on it being there; it reports when no trace was kept | O-02 keeps nothing until the line is added |
+None. `--keep-temp` was approved and added to the eval commands.
