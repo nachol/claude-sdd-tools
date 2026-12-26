@@ -2,3 +2,4 @@ skills/agentic-backlog/SKILL.md
 references/backlog-rest-fallbacks.md
 references/backlog-event-emission.md
 references/backlog-failure-handling.md
+references/backlog-pr-servicing.md

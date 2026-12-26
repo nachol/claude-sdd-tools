@@ -2084,8 +2084,9 @@ def check_plugin_version_contract(root: Path) -> None:
 
 # PR-servicing contract (card: odd/P150-behind/outcomes/O-01-conflicted-pr-servicing.md).
 PS_PREFIX = "pr-servicing contract: "
-PS_SKILL = "skills/agentic-backlog/SKILL.md"
-PS_SECTION = "### Step 1 — Service open PRs"           # span start (exact stripped line); ends at the next '## '/'### ' line
+PS_REF = "references/backlog-pr-servicing.md"
+PS_SKILL = PS_REF                                        # the file that holds Step 1's bullets
+PS_SECTION = "## Step 1 — Service open PRs"            # span start (exact stripped line); ends at the next '## '/'### ' line
 PS_BEFORE = "- **Already merged**"                      # line prefix: the bullet the new bullet follows
 PS_BULLET = "- **Conflicts with the default branch**"   # line prefix: the new bullet
 PS_AFTER = "- **CI green + `--auto-merge`**"            # line prefix: the bullet the new bullet precedes
@@ -2096,7 +2097,7 @@ PS_PHRASES: Tuple[str, ...] = (
     "both refs resolve (`git rev-parse --verify --quiet` on each)",
     "the trial merge exits 1",
     "its stdout starts with a tree id (a full hex object id) followed by at least one conflicted path",
-    "run the full [Quality gate](#quality-gate), steps 1–3",
+    "run the full [Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate), steps 1–3",
     "step 2.1 merges the default branch in (`git merge --no-edit origin/<default>`, a merge, never a rebase)",
     "Then push to the existing PR (stage `push-pr`)",
     "is never treated as conflicted",
@@ -2109,14 +2110,14 @@ PS_PHRASES: Tuple[str, ...] = (
 
 
 def check_pr_servicing_contract(root: Path) -> None:
-    """PR-servicing contract: Step 1 of the agentic-backlog skill has the
+    """PR-servicing contract: Step 1 in the PR-servicing reference has the
     conflicts bullet after the Already-merged bullet and before the CI green +
     --auto-merge bullet, with every pinned phrase on the bullet line.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
                 prefixed PS_PREFIX
-    Invariants: reads PS_SKILL only; appends to `problems` only; never alters
+    Invariants: reads PS_SKILL (the reference) only; appends to `problems` only; never alters
                 other checks; called right before check_gate_output_contract
     """
     skill_path = root / PS_SKILL
@@ -4083,6 +4084,12 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
         trigger=("When a PR's CI is red, and before rerunning failed CI jobs (Step 1b's `failed_stage: ci` or a relaunched `ci` stage included), read `${CLAUDE_PLUGIN_ROOT}/references/backlog-failure-handling.md`, because it holds how failed jobs are read and classified, the rerun and its cap, the \"CI rerun not permitted\" block, and the ban on empty commits."),
         when=("When a PR's CI is red; before rerunning failed CI jobs"),
     ),
+    OnDemandSection(
+        heading="### Step 1 — Service open PRs",
+        reference=PS_REF,
+        trigger=("Before you decide anything about an `in-review` item (when a relaunched stage belongs to a re-gate of this step, also when a `/goal` turn, the merge queue or the GitLab rules apply a bullet of this step), and before [Reconstruction](#file-source) advances a merged item, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-pr-servicing.md`, because it holds the bullets of this step in order (already merged, conflicts with the default branch, CI green with and without `--auto-merge`, CI red, CI pending), which of them are the tick's unit, and how an item advances after its PR merged."),
+        when=("Before deciding anything about an `in-review` item (a `/goal` turn included); before Reconstruction advances a merged item"),
+    ),
 )
 # The core plus every distinct OD_SECTIONS reference: core first, then registry order
 # (map D-28, D-40). The negative pins and check 9's marker scan (a) read every file.
@@ -4296,7 +4303,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 77991
+CORE_CEILING_BYTES = 74298
 
 
 def _core_size(path: Path) -> Optional[int]:
@@ -5811,7 +5818,8 @@ def check_backlog_dependencies_contract(root: Path) -> None:
     pinned texts (proposals, GitHub source, `Missing dependency`), the template only a
     commented example, the helper its pinned imports and 3.8 syntax, the config template no
     dependency key and the README its section and limits; the backlog-plan skill has its pinned
-    texts and the loop skill never names it; self-tested on every run.
+    texts and neither the loop skill nor a reference of its on-demand registry names it;
+    self-tested on every run.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; each violation -> one report line with DEP_PREFIX
@@ -5842,6 +5850,9 @@ def check_backlog_dependencies_contract(root: Path) -> None:
                                       read(DEP_HELPER), read(DEP_CONFIG_TEMPLATE), read(DEP_README),
                                       read(GH_REF), read(DEP_TRIAGE), read(DEP_PLAN_SKILL)):
         report(root / rel, 1, DEP_PREFIX + message, root)
+    for rel in OD_SCAN_FILES[1:]:                  # the core is checked by _dep_findings
+        if DEP_PLAN_NAME in read(rel):
+            report(root / rel, 1, DEP_PREFIX + f"names '{DEP_PLAN_NAME}': the loop never runs it", root)
     for message in _selftest_dependencies():
         report(root / "scripts" / "lint_plugin.py", 1, DEP_PREFIX + message, root)
     helper = root / DEP_HELPER
@@ -6114,7 +6125,8 @@ def _selftest_parallel() -> List[str]:
 
 def check_parallel_contract(root: Path) -> None:
     """Check 22: the parallel helper exists and its self-test passes with every named case; the
-    loop skill reaches the parallel reference through its pinned row only; the reference, README,
+    loop skill reaches the parallel reference through its pinned row only, and no reference of its
+    on-demand registry names it; the reference, README,
     template and workflow-status carry their pinned texts; self-tested on every run.
 
     Validates:  root -> an existing directory (guaranteed by main())
@@ -6134,6 +6146,9 @@ def check_parallel_contract(root: Path) -> None:
     for rel, message in _par_findings(*(_cg_read(root, rel) for rel in (
             PAR_SKILL, PAR_REF, PAR_TEMPLATE, PAR_HELPER, PAR_README, PAR_STATUS_SKILL))):
         report(root / rel, 1, PAR_PREFIX + message, root)
+    for rel in OD_SCAN_FILES[1:]:                  # the core is checked by _par_findings
+        if PAR_REF in _cg_read(root, rel):
+            report(root / rel, 1, PAR_PREFIX + f"names {PAR_REF} (only the core names it)", root)
     for message in _selftest_parallel():
         report(root / "scripts" / "lint_plugin.py", 1, PAR_PREFIX + message, root)
     helper = root / PAR_HELPER

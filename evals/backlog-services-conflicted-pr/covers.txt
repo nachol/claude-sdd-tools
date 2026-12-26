@@ -1,3 +1,4 @@
 skills/agentic-backlog/SKILL.md
 references/backlog-quality-gate.md
 references/backlog-rest-fallbacks.md
+references/backlog-pr-servicing.md

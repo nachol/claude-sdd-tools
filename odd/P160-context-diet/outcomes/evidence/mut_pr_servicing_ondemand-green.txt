@@ -1,0 +1,17 @@
+B0 baseline: ok — exit 0; lint_plugin: 0 problem(s); plugin version 1.8.0
+B1 ceiling equals size: ok — CORE_CEILING_BYTES=74298, core=74298 bytes
+B2 ceiling at most 74400: ok — CORE_CEILING_BYTES=74298 is at most 74400
+T1 PS trigger removed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T2 PS trigger moved below the Step 1b heading: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T3 PS stub heading renamed: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+T4 PS deleted: ok — exit 1; found expected message at references/backlog-pr-servicing.md
+T5 PS README row deleted: ok — exit 1; found expected message at README.md
+T6 PS README row third cell changed: ok — exit 1; found expected message at README.md
+C1 core one byte above ceiling: ok — exit 1; found expected message at skills/agentic-backlog/SKILL.md
+P1 conflicts bullet after the auto-merge bullet: ok — exit 1; found expected message at references/backlog-pr-servicing.md
+P2 conflicts bullet before the Already-merged bullet: ok — exit 1; found expected message at references/backlog-pr-servicing.md
+P3 conflicts bullet moved from PS to the core's Step 1 (binding): ok — exit 1; found expected message at references/backlog-pr-servicing.md
+P4 pinned Quality gate link changed back: ok — exit 1; found expected message at references/backlog-pr-servicing.md
+N1 PS names the planning skill: ok — exit 1; found expected message at references/backlog-pr-servicing.md
+N2 PS names the parallel reference: ok — exit 1; found expected message at references/backlog-pr-servicing.md
+rows: 16; ok: 16; failed: 0
