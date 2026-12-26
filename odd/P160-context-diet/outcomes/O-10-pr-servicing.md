@@ -180,14 +180,15 @@ references/backlog-pr-servicing.md
 | AC-1 | `mut_pr_servicing_ondemand.py` B0–B2 | B1 failed, B2 pending (ceiling 77991) | ok |
 | AC-2 | same, T1–T6 | pending: no registry entry | ok |
 | AC-3 | same, C1 | passed on the baseline (regression row) | ok |
-| AC-4 | same, P1–P4; `mut_pr_servicing.py` | pending: no reference | ok; 22/22 |
+| AC-4 | same, P1–P4, N1, N2; `mut_pr_servicing.py` | pending: no reference | ok; 22/22 |
 | AC-5 | `verbatim_pr_servicing.py` | four checks failed | `verbatim: ok` |
 | AC-6 | six earlier runners | not run | only G8 and B1 not ok |
 | AC-7 | five J-5 eval cases | green on the baseline by design | recorded by the gate in `evidence/eval-green-o10.txt` |
 
-**Files changed:** `skills/agentic-backlog/SKILL.md` (bullets replaced by the trigger), `references/backlog-pr-servicing.md` (new), `scripts/lint_plugin.py` (pins moved, scans widened, ceiling), `README.md` and `CLAUDE.md` (layout row, lint wording), five `covers.txt`, this card, its two runners and the map.
+**Files changed:** `skills/agentic-backlog/SKILL.md` (bullets replaced by the trigger), `references/backlog-pr-servicing.md` (new), `scripts/lint_plugin.py` (pins moved, scans widened, ceiling), `README.md` and `CLAUDE.md` (layout row, lint wording), five `covers.txt`, this card, its two runners, the evidence files under `evidence/` and the map.
+**Runner method:** five of the six earlier runners ran from temporary copies with `max_workers=1`, see `evidence/runners-regression-o10.txt`.
 **Tests:** 16 runner rows and 4 verbatim checks added — command: `python3 -I -B odd/P160-context-diet/outcomes/evidence/mut_pr_servicing_ondemand.py <repo> <scratch>` — result: 16 passed, 0 failed; lint 0 problems.
 **Review findings:** 2 found, 2 fixed, 0 open — the backlog-plan and parallel-reference scans did not cover the moved rules; a relaunched re-gate could skip the new file.
 **Docs updated:** `README.md`, `CLAUDE.md`
 **Deviations from card:** the trigger also names a relaunched re-gate; the two scans now cover every reference; the core is 74,298 bytes, not 74,239. Card sections 5, AC and J rows were updated to match. Steps 1–3 were implemented in one implement-agent launch.
-**Learnings:** (1) A move can silently narrow a "must not name" check that reads only the core: the next move must scan for them. (2) The older runners fail their clean rows under machine load because lint self-tests have timeouts; with one worker they pass. A full regression run took about three hours on a loaded machine.
+**Learnings:** (1) A move can silently narrow a "must not name" check that reads only the core: the next move must scan for them. (2) Six concurrent lints make the forge self-test pass its timeout, so the older runners fail their clean rows even on an idle machine; with one worker they pass.
