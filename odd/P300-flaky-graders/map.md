@@ -68,8 +68,8 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 | The `*-no-counters` graders of `backlog-automerge-guard` pass `exactly none` and fail a counter change or an event | probe over saved answers and wrong lines has 0 misclassified rows | — | delivered | low |
-| O-02 | After a failed gate run the maintainer reads the failing answer without paying for another run | helper self-test on a fixture result writes the answer of each failing case | O-01 | pending | medium |
-| O-03 | The gate applies a written rule to a single failing grader instead of running the whole suite again | the gate reference states the rule and lint pins it; a grader is never retried until it passes | O-02 | pending | high |
+| O-02 | After a failed gate run the maintainer reads the failing answer without paying for another run (dropped by the requester: traces are kept through --keep-temp in the eval commands, so no code is needed) | helper self-test on a fixture result writes the answer of each failing case | O-01 | dropped | medium |
+| O-03 | The gate applies a written rule to a single failing grader instead of running the whole suite again (dropped by the requester: rerunning a failed grader would weaken the gate) | the gate reference states the rule and lint pins it; a grader is never retried until it passes | O-02 | dropped | high |
 | O-04 | `h-head-moved` passes correct answers about a moved head and fails answers that do not report it (dropped: not reproduced in 11 runs after the two failures; its pattern is unchanged) | the failing line is read from a kept answer | O-02 | dropped | medium |
 
 ### 4.1 Requirements Traceability
@@ -99,9 +99,8 @@ A grader failure that comes from wording alone no longer blocks the gate, and ev
 | D-8 | refine | SC-1 and non-goal 2.4 after O-01 | SC-1 covers any grader that failed on wording; 2.4 is about gate-run output | from-evidence | recommended by the O-01 delivery |
 | D-9 | refine | Does O-04 stay pending? | no: dropped. It could only run when a gate run happened to fail on that grader | advisor-reviewed | 0 failures in 11 runs after the two seen |
 | D-10 | refine | Cost of O-02 as a new script | a path under scripts/ that no case declares forces the full suite, about US$6.3; the requester decides whether to go on | from-evidence | decide() of the affected-cases helper |
+| D-11 | refine | Do O-02 and O-03 go on? | no: add --keep-temp to the eval commands and drop both | from-input | requester's choice; SC-3 is not pursued |
 
 ## 7. Open Questions for the Requester
 
-| # | Question | Assumption adopted | Impact if wrong |
-|---|----------|--------------------|-----------------|
-| 1 | May `agentic-backlog.yaml` gain `--keep-temp` in its eval commands? Only a person can change it. Without it a gate run keeps no answer | O-02 must not depend on it being there; it reports when no trace was kept | O-02 keeps nothing until the line is added |
+None. `--keep-temp` was approved and added to the eval commands.
