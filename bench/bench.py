@@ -153,6 +153,7 @@ class _Job(NamedTuple):
     plugin_repo: Path
     commit: Optional[str]
     results_dir: Path
+    keep_run_folder: bool
 
 
 class Outcome(NamedTuple):
@@ -378,7 +379,9 @@ def _git(folder: Path, *args: str) -> bytes:
 
 def make_workspace(task: Task, run_dir: Path, backlog: bool = False) -> Path:
     """Copy the task's start/ to <run_dir>/workspace and commit it on `main`. With `backlog`,
-    the commit also holds a backlog.md whose one item carries the task's prompt.
+    the commit also holds a backlog.md whose one item carries the task's prompt, and
+    `origin/main` and `origin/HEAD` name that commit, with no remote: the workflow compares
+    its work with them.
 
     Validates:  none — internal, inputs validated by `bench.py run`
     Fails with: a git command that fails, a copy that fails, or a backlog.md that cannot be
@@ -404,6 +407,9 @@ def make_workspace(task: Task, run_dir: Path, backlog: bool = False) -> Path:
         _git(workspace, "config", "--local", key, value)
     _git(workspace, "add", "--all", "--force")
     _git(workspace, "commit", "--quiet", "--message", "start")
+    if backlog:
+        _git(workspace, "update-ref", "refs/remotes/origin/main", "HEAD")
+        _git(workspace, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     return workspace
 
 
@@ -1674,7 +1680,8 @@ def _run(options: argparse.Namespace) -> int:
     _check_temporary_folder()
     results_dir = _prepare_results_dir(options.results_dir)
 
-    job = _Job(arm, task, words, timeout_s, plugin_repo, commit, results_dir)
+    job = _Job(arm, task, words, timeout_s, plugin_repo, commit, results_dir,
+               options.keep_run_folder)
     record: Dict[str, object] = {
         "version": VERSION, "arm": arm.id, "task": task.id, "planned": planned,
         "max_spend_usd": float(maximum), "run_limit_usd": float(limit), "runs": [],
@@ -1715,6 +1722,7 @@ def _deliver(job: _Job, record: Dict[str, object],
     Validates:  none — internal, inputs validated by `bench.py run`
     Fails with: a preparation, record or CLI start that fails -> BenchError
     Invariants: the record names no run whose session did not start; the run folder is removed
+                unless the job keeps it
     """
     task = job.task
     try:
@@ -1787,7 +1795,11 @@ def _deliver(job: _Job, record: Dict[str, object],
         print("result: " + path.name)
         return result
     finally:
-        _remove_tree(run_dir)
+        if job.keep_run_folder:
+            # Only on stderr: no result, record or report holds a path.
+            print("bench: run folder kept: %s" % run_dir, file=sys.stderr)
+        else:
+            _remove_tree(run_dir)
 
 
 # -- command line --------------------------------------------------------------------------
@@ -1823,6 +1835,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--results-dir", default=str(_HERE / "results"))
     run.add_argument("--plugin-repo", default=str(_HERE.parent))
     run.add_argument("--plugin-ref", help="the plugin ref, for an arm that takes it from here")
+    run.add_argument("--keep-run-folder", action="store_true",
+                     help="keep each run folder, with the session stream and the workspace")
     run.set_defaults(handler=_run)
 
     report = commands.add_parser("report", allow_abbrev=False,

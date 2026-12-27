@@ -891,6 +891,37 @@ def case_session_env(case: Case) -> None:
     equal(call["branch"], "main", "branch")
 
 
+def case_kept_folder(case: Case) -> None:
+    """--keep-run-folder leaves the folder of a failed run; a workflow workspace has an
+    origin/main to compare with, and no remote."""
+    def refs(workspace: Path) -> str:
+        return git(workspace, "for-each-ref", "--format=%(refname) %(objectname) %(symref)",
+                   "refs/remotes/").strip()
+
+    for name, entry in (("entry", "/do it"), ("plain", None)):
+        case.results = case.root / ("results-" + name)
+        done = case.run("exit-code", arms_dir=case.arm(entry=entry), arm="plain",
+                        extra=("--keep-run-folder",))
+        data = case.one_result(done)
+        kept = [line.partition("kept: ")[2] for line in done.err.splitlines()
+                if line.startswith("bench: run folder kept: ")]
+        equal(kept, [str(path.resolve()) for path in case.tmp.iterdir()], f"{name}: folders")
+        folder = Path(kept[0])
+        check((folder / "stream.jsonl").is_file(), f"{name}: no stream in the kept folder")
+        workspace = folder / "workspace"
+        equal(git(workspace, "remote").strip(), "", f"{name}: remotes")
+        start = git(workspace, "rev-parse", "main").strip()
+        expected = "" if entry is None else (
+            f"refs/remotes/origin/HEAD {start} refs/remotes/origin/main\n"
+            f"refs/remotes/origin/main {start} ")
+        equal(refs(workspace), expected.strip(), f"{name}: remote-tracking refs")
+        written = json.dumps(data) + "".join(
+            path.read_text(encoding="utf-8") for path in case.results.iterdir())
+        written += "\n".join(report_lines(case, 1, name + ".md"))
+        check(str(case.tmp) not in written, f"{name}: the kept path was written")
+        shutil.rmtree(str(folder))
+
+
 def case_workspace_git(case: Case) -> None:
     hooks = case.home / "hooks"
     for name in ("pre-commit", "commit-msg"):
@@ -3303,6 +3334,7 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("no-plugin", case_no_plugin),
     ("session-env", case_session_env),
     ("workspace-git", case_workspace_git),
+    ("kept-folder", case_kept_folder),
     ("process-group", case_process_group),
     ("timeout-result", case_timeout_result),
     ("exit-code", case_exit_code),

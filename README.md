@@ -1542,7 +1542,7 @@ The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backl
 
 ```bash
 python3 -I bench/bench.py estimate --usage <file> [--price <model>=<input>,<output>,<cache read>,<cache write>]... [--plain-run <usd>]   # free: what one run is likely to cost
-python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd> [--runs <n>] [--run-limit <usd>] [--plugin-ref <ref>]   # one result file per run in bench/results/
+python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd> [--runs <n>] [--run-limit <usd>] [--plugin-ref <ref>] [--keep-run-folder]   # one result file per run in bench/results/
 python3 -I bench/bench.py report --out <file>   # report from the result files
 python3 -I bench/bench.py check [--tasks-dir <dir>]   # free: test the hidden tests of each task, no session
 python3 -I -B bench/selftest.py   # offline self-test
@@ -1572,6 +1572,8 @@ python3 -I -B bench/selftest.py   # offline self-test
 - **Which runs count:** those with `contamination` `clean` and `deliverable` other than `not checked`. A `none` run counts, as not accepted. `accepted` does not look at contamination, so a contaminated run can show as accepted.
 - **Contamination:** a run is contaminated when its session stream names the absolute path of the harness directory, `<tasks folder name>/<task id>` or the file name of a hidden test of the task.
 - **What the check cannot see:** it reads only the session stream and there is no sandbox, so a session that reads the harness without any of those texts in its stream (a relative `bench/` or another copy of the harness, for example) shows as `clean`. A session that gives a file of its own the name of a hidden test shows as `contaminated`.
+- **`--keep-run-folder`:** leaves each run folder, with `stream.jsonl` and `workspace/`, and prints `bench: run folder kept: <path>` on stderr. It is for finding out why a run went wrong. The folder holds what the session wrote and can hold hidden tests, and the harness never deletes it: keep it private and delete it when you are done.
+- **The workflow arm's workspace:** an arm with `entry` gets `origin/main` and `origin/HEAD` at the start commit, with no remote, because the quality gate compares with `origin/<default>`.
 - **Several runs:** `--runs` is 1 to 20 (default 1) and `--run-limit` is the most one run can get (default `--max-spend`).
 - **Budget:** `--max-spend` is per command; nothing carries over to the next one. Each run's budget, passed to the CLI, is the smaller of `--run-limit` and what is left, rounded down to the cent. A run that starts on only a few cents is likely to end on its budget. With less than 0.01 left, no further run starts: the command prints a `stopped:` line and exits 0. A run can exceed its budget by the response in progress when the budget is reached, so a command can pass the maximum by that much.
 - **Charging:** a run that left no cost or no result file is charged its whole budget; one that ended `timeout` or `error` is charged the larger of its budget and its cost.

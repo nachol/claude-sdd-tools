@@ -120,8 +120,9 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 | O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02, pilot | pending | Medium |
 | O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02, pilot | pending | Medium |
 | O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03, pilot | pending | Low |
+| O-11 | The pilot's runs can be diagnosed, and the workflow arm finds its base | `run --keep-run-folder` leaves the run folder and prints its path; the workspace of an arm with `entry` has `origin/main` and `origin/HEAD` with no remote | O-02 | delivered | High |
 
-O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies. They depend on the pilot: a run that the person starts and pays, then a note of its result here.
+O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies. They depend on the pilot: a run that the person starts and pays, then a note of its result here.
 
 ### 4.1 Requirements Traceability
 
@@ -178,6 +179,7 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | D-21 | deliver/O-04 | How do prices arrive? | Repeated `--price` options; a model without one gives `no price` | advisor-reviewed | No file format; token figures stay useful |
 | D-22 | deliver/O-04 | Gate 1: is the card approved? | Approved with edits: the committed usage fixture must be accepted, only the keys read are required, no `push-pr` row, the sums say how many stages they cover | advisor-reviewed | A hand-written fixture would only prove the card's reading of the format |
 | D-23 | deliver/O-04 | Gate 2: may O-05 to O-07 start now? | No: they depend on the pilot, which the person runs | advisor-reviewed | The map already says they rest on settings that only the pilot verifies |
+| D-24 | refine | What must be in place before the pilot spends? | O-11: keep the run folder on request, and an `origin/main` tracking ref in the workflow arm's workspace | advisor-reviewed | The harness deleted the session stream; the quality gate compares with `origin/<default>`, which a workspace without a remote lacks |
 
 ## 7. Open Questions for the Requester
 
