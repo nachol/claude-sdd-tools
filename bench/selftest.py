@@ -2133,25 +2133,48 @@ def case_deliverable_git_fails(case: Case) -> None:
 
 
 def case_branch_score(case: Case) -> None:
-    bench = harness(case, "_score_delivery")
-    arm = bench.load_arm(case.arm(deliverable="state-branch"), "plain")
-    task = bench.load_task(TASKS, TASK_ID)
-    for name, lost, want in (("export-ignore", False, ("branch", 2)),
-                             ("lost blob", True, ("not checked", None))):
-        run_dir = case.root / name
-        repo = run_dir / "workspace"
-        repo.mkdir(parents=True)
-        shutil.copyfile(str(SAMPLE / "reference" / "median.py"), str(repo / "median.py"))
-        write(repo / ".gitattributes", "median.py export-ignore\n")
-        git(repo, "init", "-q", "-b", "main")
-        git(repo, "add", "--all")
-        git(repo, "commit", "-q", "-m", "start")
-        write(repo / ".agentic-backlog" / "state.json",
-              json.dumps({"items": {"BL-1": {"branch": "main"}}}))
-        if lost:
-            blob = git(repo, "rev-parse", "main:median.py").strip()
-            (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
-        equal(bench._score_delivery(arm, task, repo, run_dir), want, name)
+    arms = case.arm(deliverable="state-branch")
+    for scenario, want in (("branch-export-ignore", ("branch", 2)),
+                           ("branch-lost-blob", ("not checked", None))):
+        case.results = case.root / scenario
+        data = case.one_result(case.run(scenario, arm="plain", arms_dir=arms))
+        equal((data["deliverable"], data["hidden_passed"]), want, scenario)
+        case.nothing_left()
+
+
+def case_signal_during_delivery(case: Case) -> None:
+    # The signal that stops the harness also stops the git child, which then fails.
+    arms = case.arm(deliverable="state-branch")
+    script = case.patched(
+        "import os, signal\n"
+        "_real = bench._git\n"
+        "def _git(folder, *args):\n"
+        "    if 'for-each-ref' in args:\n"
+        "        os.kill(os.getpid(), signal.SIGTERM)\n"
+        "        raise bench.BenchError('git was stopped')\n"
+        "    return _real(folder, *args)\n"
+        "bench._git = _git")
+    done = case.run("branch", arm="plain", arms_dir=arms, bench=script)
+    equal(done.code, 128 + signal.SIGTERM, "exit code")
+    equal(case.result_files(), [], "result files")
+    case.nothing_left()
+
+
+def case_deep_folder_left(case: Case) -> None:
+    # rmtree before Python 3.12 raises RecursionError on a very deep folder; raised here on any.
+    script = case.patched(
+        "import shutil\n"
+        "_real = shutil.rmtree\n"
+        "def _rmtree(path, *args, **kwargs):\n"
+        "    if os.path.basename(str(path)).startswith('bench-run-'):\n"
+        "        raise RecursionError\n"
+        "    return _real(path, *args, **kwargs)\n"
+        "import os\n"
+        "shutil.rmtree = _rmtree")
+    done = case.run(bench=script)
+    data = case.one_result(done)
+    equal(data["deliverable"], "workspace", "deliverable")
+    equal(done.err.splitlines(), ["bench: the run folder could not be removed"], "stderr")
 
 
 def case_reject_arm_deliverable(case: Case) -> None:
@@ -2501,6 +2524,8 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("delivered-branch", case_delivered_branch),
     ("contamination-before-score", case_contamination_before_score),
     ("branch-score", case_branch_score),
+    ("signal-during-delivery", case_signal_during_delivery),
+    ("deep-folder-left", case_deep_folder_left),
     ("no-deliverable", case_no_deliverable),
     ("deliverable-git-fails", case_deliverable_git_fails),
     ("reject-arm-deliverable", case_reject_arm_deliverable),

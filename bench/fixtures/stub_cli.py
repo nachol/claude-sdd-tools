@@ -11,7 +11,8 @@ does item n, and the last item repeats. `cost:<usd>` ends well with that cost, a
 branch `work`, goes back to `main`, leaves wrong code there and names `work` in state.json;
 `branch-dirty` stays on `work` with the wrong code uncommitted; `branch-drop-hidden` is `branch`
 and removes the task's hidden tests. `missing-branch` names a branch that does not exist.
-`state-no-git` names a branch and removes the workspace's .git.
+`state-no-git` names a branch and removes the workspace's .git. `branch-export-ignore` is `branch`
+with the code marked export-ignore; `branch-lost-blob` deletes the git object of that code.
 """
 import hashlib
 import json
@@ -267,12 +268,21 @@ def main():
             "Path(__file__).resolve().parent.parent.joinpath('stream.jsonl').write_text('')\n"
             + solution.read_text(encoding="utf-8"), encoding="utf-8")
         result(0.11)
-    elif scenario in ("branch", "branch-dirty", "branch-drop-hidden"):
+    elif scenario in ("branch", "branch-dirty", "branch-drop-hidden", "branch-export-ignore",
+                      "branch-lost-blob"):
         git_done("checkout", "-q", "-b", "work")
         git_done("add", "--", "median.py")
+        if scenario == "branch-export-ignore":
+            (workspace / ".gitattributes").write_text("median.py export-ignore\n",
+                                                      encoding="utf-8")
+            git_done("add", "--", ".gitattributes")
         git_done(*COMMIT_CONFIG, "commit", "-q", "-m", "work")
         if scenario != "branch-dirty":
             git_done("checkout", "-q", "main")
+        if scenario == "branch-lost-blob":
+            # The branch is listed, and its files cannot be copied.
+            blob = git("rev-parse", "work:median.py")[1]
+            (workspace / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
         solution.write_text(WRONG_CODE, encoding="utf-8")
         write_state(workspace, "work")
         if scenario == "branch-drop-hidden":

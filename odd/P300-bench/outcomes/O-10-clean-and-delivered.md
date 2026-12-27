@@ -118,6 +118,8 @@ Red evidence: 60 of 89 lines failed before the implementation. With a throwaway 
 | AC-4 | `deliverable-git-fails` | failed: the arm key was refused | passed |
 | AC-5 | `reject-arm-deliverable` | failed: no `DELIVERABLES` | passed |
 
-**Beyond the card:** the review added two fixes (a folder too deep to remove no longer ends the command with a traceback; a signal that stops git is not recorded as `not checked`) and two cases, `contamination-before-score` and `branch-score`. The first fix has no test, because it depends on the Python version. A branch is scored from a fetched copy, so files marked `export-ignore` are scored. A `state.json` that is a symbolic link or cannot be read names no branch.
+**Beyond the card:** the review added two fixes (a folder too deep to remove no longer ends the command with a traceback; a signal that stops git is not recorded as `not checked`) and the cases `contamination-before-score`, `branch-score`, `signal-during-delivery` and `deep-folder-left`; the last one injects the error that only Python below 3.12 raises by itself. A branch is scored from a fetched copy, so files marked `export-ignore` are scored. A `state.json` that is a symbolic link or cannot be read names no branch.
+
+**Self-test time:** 48 s for 93 lines, measured on the delivery machine (limit 60 s).
 
 **Files changed:** `bench/bench.py`, `bench/selftest.py`, `bench/fixtures/stub_cli.py`, `bench/fixtures/arms/sample-plugin.json`, `scripts/lint_plugin.py` (case names of check 24), `README.md` (Benchmark section), this card, the map.
