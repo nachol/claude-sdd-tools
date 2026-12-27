@@ -236,6 +236,42 @@ def load_task(tasks_dir: Path, task_id: str) -> Task:
     return Task(task_id, prompt, tuple(command), tuple(names), folder)
 
 
+# -- signals -------------------------------------------------------------------------------
+
+# The first signal received by the current run, and whether it may raise right now. A signal
+# is only recorded, except inside `_interruptible`, so that it can never land between the
+# creation of a resource and the block that releases it, or in the middle of that release.
+_received: Optional[int] = None
+_raising = False
+
+
+def _note_signal(number: int, frame: object) -> None:
+    global _received, _raising
+    if _received is None:
+        _received = number
+    if _raising:
+        _raising = False        # raise once
+        raise SystemExit(128 + _received)
+
+
+def _check_signal() -> None:
+    if _received is not None:
+        raise SystemExit(128 + _received)
+
+
+@contextlib.contextmanager
+def _interruptible() -> Iterator[None]:
+    """Let a signal raise while the body waits. Use it only inside a try/finally that already
+    owns what has to be released."""
+    global _raising
+    _raising = True
+    try:
+        _check_signal()
+        yield
+    finally:
+        _raising = False
+
+
 # -- workspace and plugin copy -------------------------------------------------------------
 
 
@@ -388,18 +424,20 @@ def run_session(argv: List[str], workspace: Path, stream: Path,
     timed_out = False
     with stream.open("wb") as out:
         started = time.monotonic()
+        _check_signal()         # no session starts after a signal
         process = subprocess.Popen(argv, cwd=str(workspace), env=env, stdin=subprocess.DEVNULL,
                                    stdout=out, start_new_session=True)
         try:
-            try:
-                process.wait(timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                _signal_group(process, signal.SIGTERM)
+            with _interruptible():
                 try:
-                    process.wait(timeout=KILL_GRACE_S)
+                    process.wait(timeout=timeout_s)
                 except subprocess.TimeoutExpired:
-                    pass        # SIGKILL follows
+                    timed_out = True
+                    _signal_group(process, signal.SIGTERM)
+                    try:
+                        process.wait(timeout=KILL_GRACE_S)
+                    except subprocess.TimeoutExpired:
+                        pass        # SIGKILL follows
             seconds = time.monotonic() - started
         finally:
             _signal_group(process, signal.SIGKILL)
@@ -503,6 +541,7 @@ def read_stream(stream: Path, timed_out: bool, exit_code: int) -> Outcome:
 
 
 def _hidden_test_passes(command: List[str], workspace: Path, env: Dict[str, str]) -> bool:
+    _check_signal()
     try:
         process = subprocess.Popen(
             command, cwd=str(workspace), env=env, stdin=subprocess.DEVNULL,
@@ -510,7 +549,8 @@ def _hidden_test_passes(command: List[str], workspace: Path, env: Dict[str, str]
     except (OSError, ValueError):
         return False        # a command that does not start is not a pass
     try:
-        return process.wait(timeout=TEST_TIMEOUT_S) == 0
+        with _interruptible():
+            return process.wait(timeout=TEST_TIMEOUT_S) == 0
     except subprocess.TimeoutExpired:
         return False
     finally:
@@ -798,31 +838,29 @@ def _prepare_results_dir(text: str) -> Path:
 
 @contextlib.contextmanager
 def _exit_on_signals() -> Iterator[None]:
-    """Make SIGTERM and SIGHUP raise SystemExit(128 + n), so that the cleanup blocks run.
+    """Make SIGINT, SIGTERM and SIGHUP end the body with SystemExit(128 + n), after its
+    cleanup blocks have run.
 
-    A SIGHUP that is already ignored stays ignored. The previous handlers come back on exit.
-    Only the main thread can set handlers; in another one nothing changes.
+    A SIGINT or SIGHUP that is already ignored stays ignored. The previous handlers come back
+    on exit. Only the main thread can set handlers; in another one nothing changes.
     """
+    global _received
+    _received = None
     previous = {}
-
-    def stop(number: int, frame: object) -> NoReturn:
-        for name in previous:
-            signal.signal(name, signal.SIG_IGN)     # a second signal must not cut the cleanup
-        raise SystemExit(128 + number)
-
     if threading.current_thread() is threading.main_thread():
-        for number in (signal.SIGTERM, signal.SIGHUP):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             handler = signal.getsignal(number)
-            if number == signal.SIGHUP and handler == signal.SIG_IGN:
+            if number != signal.SIGTERM and handler == signal.SIG_IGN:
                 continue
             previous[number] = handler
-            signal.signal(number, stop)
+            signal.signal(number, _note_signal)
     try:
         yield
     finally:
         for number, handler in previous.items():
             # None: set outside Python, which signal() cannot put back.
             signal.signal(number, signal.SIG_DFL if handler is None else handler)
+        _check_signal()         # one that was only recorded still ends the run
 
 
 def _run(options: argparse.Namespace) -> int:

@@ -6657,6 +6657,10 @@ def _selftest_bench() -> List[str]:
         failures.append("self-test: clean output not detected as clean")
     failures += [f"self-test: {label} not detected"
                  for label, code, out, err in mutants if not _bench_findings(code, out, err)]
+    for label, out, err, detail in (("a FAILED line", "report: FAILED x", "", "report: FAILED x"),
+                                    ("a timeout", "", "timeout", "timeout")):
+        if detail not in " ".join(_bench_findings(-1, out, err)[:1]):
+            failures.append(f"self-test: {label} not in the detail")
     return failures
 
 

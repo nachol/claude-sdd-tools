@@ -83,8 +83,8 @@ bench.py run
               session -> exit 1; a session that fails in any way is not an error: 5.5
   Invariants: the CLI starts at most once, never through a shell; the budget it gets is the text
               of --max-spend; no hidden test is in the run folder before the session's process
-              group is gone; the run folder is removed on every exit; the process group is killed
-              on every exit, a timeout included; the checkout is not changed outside
+              group is gone; the run folder is removed on every exit of the Limits paragraph; the process group is killed
+              on every exit of the Limits paragraph, a timeout included; the checkout is not changed outside
               --results-dir
 
 bench.py report
@@ -221,11 +221,11 @@ run_session, place_hidden_tests
 
 parse_result
   Validates:  data -> the table of 5.3; run -> equal to the `run` key
-  Fails with: any difference -> BenchError that names the key, never its value
+  Fails with: any difference -> BenchError that names a missing or invalid key of 5.3, never its value; an unknown key or a whole-file error is described without quoting the file
   Invariants: reads nothing but its arguments
 ```
 
-**Limits:** SIGTERM and SIGHUP (unless already ignored, as under `nohup`) end the run with exit 128 + signal and clean up; SIGKILL cannot be handled. A process that leaves the session's process group is not killed. `stream.jsonl` has no size limit of its own; the budget and the timeout bound the session.
+**Limits:** SIGINT, SIGTERM and SIGHUP end the run with exit 128 + signal after its cleanup (an ignored SIGINT or SIGHUP, as under `nohup`, stays ignored); a signal only raises while the harness waits for the session or a hidden test, and is otherwise recorded until the cleanup is done. SIGKILL cannot be handled. A process that leaves the session's process group is not killed. `stream.jsonl` has no size limit of its own; the budget and the timeout bound the session.
 
 **Report**, rows in the order of `run`:
 
@@ -443,8 +443,8 @@ Red evidence for every row but the lint half of AC-7: the case failed with `NotI
 | AC-7 | `bench/selftest.py` › `mutant early-hidden`; `scripts/lint_plugin.py` › `_selftest_bench` | mutant: its control run could not pass; lint: 18 `bench contract:` problems | passed |
 
 **Files changed:** `bench/bench.py` (harness), `bench/selftest.py` (cases and mutant), `bench/fixtures/` (stub CLI, sample arm and task), `bench/.gitignore`, `scripts/lint_plugin.py` (check 24), `README.md` (Benchmark section), `CLAUDE.md` (check 24), this card, the map.
-**Tests:** 63 added — command: `python3 -I -B bench/selftest.py` — result: 63 passed, 0 failed; lint `python3 -I scripts/lint_plugin.py` exit 0
+**Tests:** 65 added — command: `python3 -I -B bench/selftest.py` — result: 65 passed, 0 failed; lint `python3 -I scripts/lint_plugin.py` exit 0
 **Review findings:** 6 found, 6 fixed, 0 open (signals left a paid session running; path errors gave a traceback; git attributes applied; partial report file; two tests passed emptily as root; host-name check could fail). The review also listed stated rules without a case; cases were added for them.
 **Docs updated:** `README.md`, `CLAUDE.md`
-**Deviations from card:** one implement-agent run for the four steps, not one per step; two sentences of the card corrected to match the code (the default failure message, and an ignored SIGHUP).
-**Learnings:** the self-test adds about 27 s to every lint run; Ctrl-C cleans up but ends with a traceback on stderr.
+**Deviations from card:** one implement-agent run for the four steps, not one per step; two sentences of the card corrected to match the code (the default failure message, and an ignored SIGHUP). After Gate 1, changed in this card: the default failure message, an ignored SIGHUP, the `--cli` exceptions of the self-test, the stub's timeout order, the Limits paragraph (signals), the invariants that refer to it, and the error message rule of `parse_result`.
+**Learnings:** the self-test adds about 27 s to every lint run.

@@ -143,7 +143,7 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 |------|---------|----------|------------|
 | 2026-12-27 | O-01 | The skeleton needs at least 10 criteria, over the card limit | Split into O-08, O-09, O-10. A-4, A-5 and A-11 are checked in O-08; A-10 in O-09; A-6 and A-7 in O-10 |
 | 2026-12-27 | O-08 | Notes for later cards: a run ending `budget` below the per-run limit was cut by the total (O-09 lists it, it does not count against its arm); cost per accepted task divides the cost of every run by the accepted count (O-05); an installed plugin copy may also hold `bench/`, so contamination must match hidden-test paths and names (O-10) | none |
-| 2026-12-27 | O-08 | The harness self-test adds about 27 s to every lint run, so later cases must stay cheap; Ctrl-C ends with a traceback on stderr (O-09 handles interrupts) | none |
+| 2026-12-27 | O-08 | The harness self-test adds about 27 s to every lint run, so later cases must stay cheap; an interrupted run leaves no result file (O-09 decides how to charge it) | none |
 
 ## 6. Decision Log
 

@@ -612,11 +612,12 @@ def case_report_rejects(case: Case) -> None:
     out = case.root / "rejected.md"
     marker = "LEAKED_VALUE_" + secrets.token_hex(8).upper()
 
-    def refused(what: str, hidden: str = marker) -> None:
+    def refused(what: str, hidden: str = marker) -> str:
         line = case.rejected(case.report(out), what)
         check(hidden not in line, f"{what}: the message holds a value of the file")
         check(str(case.root) not in line, f"{what}: the message holds an absolute path")
         check(not out.exists(), f"{what}: a report was written")
+        return line
 
     def mutated(**changes: Any) -> bytes:
         data = dict(good)
@@ -670,9 +671,11 @@ def case_report_rejects(case: Case) -> None:
         ("not UTF-8", b"\xff" + text.encode("utf-8")),
         ("too large", (text + " " * RESULT_MAX_BYTES).encode("utf-8")),
     ]
+    named = {"missing key": "missing key cost_usd", "cost text": "invalid value of cost_usd"}
     for what, body in variants:
         path.write_bytes(body)
-        refused(what)
+        line = refused(what)
+        check(named.get(what, "") in line, f"{what}: the message does not name the key: {line}")
     path.write_bytes(text.encode("utf-8"))
     stray = case.results / (marker + ".json")
     stray.write_bytes(b"{}")
@@ -1039,6 +1042,34 @@ def case_signal_hup_ignored(case: Case) -> None:
     case.nothing_left()
 
 
+def case_signal_during_popen(case: Case) -> None:
+    patch = ("import os, signal, subprocess, time\n"
+             "_Popen = subprocess.Popen\n"
+             "def _popen(argv, **kw):\n"
+             "    child = _Popen(argv, **kw)\n"
+             "    if kw.get('start_new_session') and argv[0] != 'git':\n"
+             "        ready = os.path.join(os.environ['BENCH_STUB_DIR'], 'ready')\n"
+             "        while not os.path.exists(ready):\n"
+             "            time.sleep(0.02)\n"
+             "        os.kill(os.getpid(), signal.SIGTERM)\n"
+             "    return child\n"
+             "bench.subprocess.Popen = _popen")
+    case.run("hang", bench=case.patched(patch))
+    equal(gone(case), [], "session processes still alive")
+    case.nothing_left()
+
+
+def case_signal_during_removal(case: Case) -> None:
+    patch = ("import os, signal\n"
+             "_real = bench._remove_tree\n"
+             "def _remove(path):\n"
+             "    os.kill(os.getpid(), signal.SIGTERM)\n"
+             "    return _real(path)\n"
+             "bench._remove_tree = _remove")
+    case.run(bench=case.patched(patch))
+    case.nothing_left()
+
+
 def gone(case: Case) -> List[int]:
     """The processes the stub noted that are still alive; they are killed."""
     pids = [int(word) for word in
@@ -1401,6 +1432,8 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("signal-int", case_signal_int),
     ("signal-hup-ignored", case_signal_hup_ignored),
     ("git-timeout", case_git_timeout),
+    ("signal-popen", case_signal_during_popen),
+    ("signal-removal", case_signal_during_removal),
     ("background-poll", case_background_poll),
     ("hidden-replaced", case_hidden_replaced),
     ("hidden-timeout", case_hidden_timeout),
