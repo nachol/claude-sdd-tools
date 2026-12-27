@@ -116,12 +116,12 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 | O-10 | A run counts only when it stayed away from the harness, scored on the delivered code | A session naming the harness directory is contaminated and not counted; work on the branch named in `state.json` is what is tested; a missing state or branch is "no deliverable" | O-08 | delivered | Medium |
 | O-02 | The three arms are data and produce the right command line | `plain`, `current`, `variant` build the expected argv and environment; a ref that does not exist fails before spending; route and end state of a workflow run are recorded, a route other than a finished SDD unit in its own class | O-09, O-10 | delivered | High |
 | O-03 | The three pilot tasks (small, medium, contract) | A free check shows hidden tests fail on `start/` and pass on `reference/` for both languages; without `node` it prints a fixed skip line | O-08 | delivered | Medium |
-| O-04 | Cost estimate from the usage log before spending | With a fixture log, a figure per stage, the number of units behind it and the range; the runner prints it before asking for the maximum | O-09 | pending | Medium |
-| O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02 | pending | Medium |
-| O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02 | pending | Medium |
-| O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03 | pending | Low |
+| O-04 | Cost estimate from the usage log before spending | With a fixture log, a figure per stage, the number of units behind it and the range; `bench.py estimate` prints it, and `run` without a maximum names that command | O-09 | delivered | Medium |
+| O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02, pilot | pending | Medium |
+| O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02, pilot | pending | Medium |
+| O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03, pilot | pending | Low |
 
-O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies.
+O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies. They depend on the pilot: a run that the person starts and pays, then a note of its result here.
 
 ### 4.1 Requirements Traceability
 
@@ -148,6 +148,7 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | 2026-12-27 | O-10 | Contamination markers have no left boundary, so a session's own file with a hidden-test name counts: task ids and hidden-test names must be distinctive and absent from `prompt.md` and `start/` (O-03). Every arm file needs `deliverable`; the workflow arm uses `state-branch` (O-02). The check is tested with the stub only: the pilot's first real streams must be read for false `contaminated` (O-04). A session that replaces its stream with a named pipe would hang the harness | none |
 | 2026-12-27 | O-02 | Check at the pilot (O-04 and the first real run): `dontAsk` may deny writes under `.git`, which the first tick needs for `.git/info/exclude`; the quality gate compares with `origin/<default>`, which a workspace without a remote lacks; tools outside the allow list (task tracking, tool search) are denied; `plain` must load no plugin; a login set in user settings is not read. O-03: no `.claude/` in `start/`. A finished SDD unit is `SDD` with `in-review`; naming the other route classes is O-05 | none |
 | 2026-12-27 | O-03 | The self-test takes 51 s of 60, and O-07 adds seven tasks to `check-shipped` (about 1 s each with `node --test`): O-07 needs a cheaper shipped-task check or a higher limit. Whether the three pilot tasks tell the arms apart is known only after the pilot | O-07: self-test time budget |
+| 2026-12-27 | O-04 | The self-test takes 57 s of 60: the next case needs a faster suite (cases in parallel) or a higher limit. The usage log holds one or two SDD units per stage, so the estimate is an order of magnitude; `fix-pass` has no data | O-05 to O-07: self-test time budget, in the refine after the pilot |
 
 
 ## 6. Decision Log
@@ -172,6 +173,11 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | D-16 | deliver/O-03 | Does `run` refuse a `node` task without `node`? | Yes, before the CLI starts, for `node` only | advisor-reviewed | A run whose tests cannot start would be recorded as a failed delivery and paid for |
 | D-17 | deliver/O-03 | What is the contract task? | `pilot-holds`, a Python class with state, time and declared errors | advisor-reviewed | Many small stated rules; a security task can come with O-07 |
 | D-18 | deliver/O-03 | Gate 1: is the card approved? | Approved with edits: `check-shipped` requires `node` when the machine has it, tagged invariant, static rules first | advisor-reviewed | The self-test PATH hides `node`; both test-file names were run by `unittest` and `node --test` |
+| D-19 | deliver/O-04 | How does the estimate come before the maximum? | A separate `estimate` command; `run` without `--max-spend` refuses and names it. The O-04 row is reworded at close | advisor-reviewed | `--max-spend` is mandatory (A-10) and nothing is asked |
+| D-20 | deliver/O-04 | Which log lines count? | SDD stage lines and the coordinator lines of their ticks | advisor-reviewed | The expected route of the workflow arm; a stage without data is shown as such |
+| D-21 | deliver/O-04 | How do prices arrive? | Repeated `--price` options; a model without one gives `no price` | advisor-reviewed | No file format; token figures stay useful |
+| D-22 | deliver/O-04 | Gate 1: is the card approved? | Approved with edits: the committed usage fixture must be accepted, only the keys read are required, no `push-pr` row, the sums say how many stages they cover | advisor-reviewed | A hand-written fixture would only prove the card's reading of the format |
+| D-23 | deliver/O-04 | Gate 2: may O-05 to O-07 start now? | No: they depend on the pilot, which the person runs | advisor-reviewed | The map already says they rest on settings that only the pilot verifies |
 
 ## 7. Open Questions for the Requester
 

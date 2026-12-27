@@ -6618,6 +6618,7 @@ BENCH_CASES: Tuple[str, ...] = (
     "reject-arm-deliverable",
     "arms-argv", "shipped-arms", "workflow-run", "route-table", "reject-plugin-ref",
     "reject-entry", "check-shipped", "check-no-node", "check-failures", "run-no-node",
+    "estimate", "estimate-no-price", "estimate-rejects", "run-asks-estimate",
 )
 BENCH_MUTANT = "mutant early-hidden"
 
