@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Benchmark harness (card O-08): deliver one task with one arm, once, and report the results.
+"""Benchmark harness (cards O-08 and O-09): deliver one task with one arm, one or more times
+within a maximum, and report the results.
 
 Usage:
-    bench.py run --arm <id> --task <id> --max-spend <usd> [options]
+    bench.py run --arm <id> --task <id> --max-spend <usd>
+                 [--runs <n>] [--run-limit <usd>] [options]
     bench.py report --out <file> [--results-dir <dir>]
 
-Exit codes: 0 done; 1 the session ran but its result could not be written; 2 invalid input, and
-nothing was spent or written. Python 3.8, standard library only. Needs `git` and POSIX process
+Exit codes: 0 done, also when the maximum ended the runs early; 1 a session ran and then a result
+could not be written, or a later run could not be recorded, prepared or started; 2 invalid input,
+and nothing was spent or written. Python 3.8, standard library only. Needs `git` and POSIX process
 groups.
 """
 from __future__ import annotations
@@ -29,8 +32,10 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timezone
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
-from typing import Dict, Iterator, List, NamedTuple, NoReturn, Optional, Tuple
+from typing import (Callable, Dict, Iterator, List, NamedTuple, NoReturn, Optional, Sequence, Set,
+                    Tuple)
 
 VERSION = 1
 ID_PATTERN = r"[a-z0-9][a-z0-9-]{0,39}"
@@ -44,10 +49,13 @@ KILL_GRACE_S = 10          # between SIGTERM and SIGKILL of the session's proces
 TEST_TIMEOUT_S = 60
 GIT_TIMEOUT_S = 60
 RESULT_MAX_BYTES = 65536
+MAX_RUNS = 20
 
 _HERE = Path(__file__).resolve().parent
 _PLUGIN_EXCLUDES = (".", ":(exclude,top)bench", ":(exclude,top)odd", ":(exclude,top)evals")
-_MAX_SPEND_PATTERN = r"[0-9]{1,5}(\.[0-9]{1,2})?"
+_AMOUNT_PATTERN = r"[0-9]{1,5}(\.[0-9]{1,2})?"
+_RUNS_PATTERN = r"[0-9]{1,2}"
+_CENT = Decimal("0.01")
 _TIMEOUT_PATTERN = r"[0-9]{1,5}"
 _TIMEOUT_MAX_S = 86400
 _HIDDEN_NAME_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
@@ -73,6 +81,8 @@ _RESULT_KEYS = (
     "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
     "contamination", "deliverable",
 )
+_RECORD_KEYS = ("version", "arm", "task", "planned", "max_spend_usd", "run_limit_usd", "runs")
+_RECORD_RUN_KEYS = frozenset(("run", "budget_usd"))
 
 
 class BenchError(Exception):
@@ -95,6 +105,18 @@ class Task(NamedTuple):
     test_command: Tuple[str, ...]
     hidden_tests: Tuple[str, ...]
     folder: Path
+
+
+class _Job(NamedTuple):
+    """What every run of one `run` command shares."""
+
+    arm: Arm
+    task: Task
+    words: List[str]
+    timeout_s: int
+    plugin_repo: Path
+    commit: Optional[str]
+    results_dir: Path
 
 
 class Outcome(NamedTuple):
@@ -238,7 +260,7 @@ def load_task(tasks_dir: Path, task_id: str) -> Task:
 
 # -- signals -------------------------------------------------------------------------------
 
-# The first signal received by the current run, and whether it may raise right now. A signal
+# The first signal received by the current command, and whether it may raise right now. A signal
 # is only recorded, except inside `_interruptible`, so that it can never land between the
 # creation of a resource and the block that releases it, or in the middle of that release.
 _received: Optional[int] = None
@@ -252,6 +274,10 @@ def _note_signal(number: int, frame: object) -> None:
     if _raising:
         _raising = False        # raise once
         raise SystemExit(128 + _received)
+
+
+class _NotStarted(SystemExit):
+    """A recorded signal ended the run before its session started."""
 
 
 def _check_signal() -> None:
@@ -416,7 +442,7 @@ def run_session(argv: List[str], workspace: Path, stream: Path,
 
     Validates:  none — internal, inputs validated by `bench.py run`
     Fails with: OSError
-    Invariants: the CLI starts once, without a shell
+    Invariants: the CLI starts at most once per call, without a shell
     """
     env = _without_git_names()
     env.pop("OLDPWD", None)
@@ -424,7 +450,8 @@ def run_session(argv: List[str], workspace: Path, stream: Path,
     timed_out = False
     with stream.open("wb") as out:
         started = time.monotonic()
-        _check_signal()         # no session starts after a signal
+        if _received is not None:       # no session starts after a signal
+            raise _NotStarted(128 + _received)
         process = subprocess.Popen(argv, cwd=str(workspace), env=env, stdin=subprocess.DEVNULL,
                                    stdout=out, start_new_session=True)
         try:
@@ -691,6 +718,82 @@ def write_result(results_dir: Path, result: Dict[str, object]) -> Path:
     return target
 
 
+# -- batch records -------------------------------------------------------------------------
+
+
+def parse_record(data: bytes, batch: str) -> Dict[str, object]:
+    """Return the record of 5.2, or raise BenchError.
+
+    Validates:  data -> the table of 5.2, at most RESULT_MAX_BYTES
+    Fails with: any difference -> BenchError without a value of the file
+    Invariants: none
+    """
+    if len(data) > RESULT_MAX_BYTES:
+        raise BenchError("larger than %d bytes" % RESULT_MAX_BYTES)
+    try:
+        record = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        raise BenchError("not UTF-8 JSON") from None
+    if not isinstance(record, dict) or set(record) != set(_RECORD_KEYS):
+        raise BenchError("not an object with exactly the keys " + ", ".join(_RECORD_KEYS))
+    _require(_is_version(record["version"]), "version")
+    _require(_is_id(record["arm"]), "arm")
+    _require(_is_id(record["task"]), "task")
+    planned = record["planned"]
+    _require(type(planned) is int and 1 <= planned <= MAX_RUNS, "planned")
+    for key in ("max_spend_usd", "run_limit_usd"):
+        _require(_is_amount(record[key]) and record[key] > 0, key)
+    runs = record["runs"]
+    _require(isinstance(runs, list) and 1 <= len(runs) <= planned, "runs")
+    for entry in runs:
+        _require(isinstance(entry, dict) and set(entry) == _RECORD_RUN_KEYS, "runs")
+        _require(_is_run(entry["run"]), "run")
+        _require(_is_amount(entry["budget_usd"]) and entry["budget_usd"] > 0, "budget_usd")
+    names = [entry["run"] for entry in runs]
+    _require(len(set(names)) == len(names) and names[0] == batch, "run")
+    return record
+
+
+def write_record(results_dir: Path, record: Dict[str, object]) -> None:
+    """Write `record` as <results_dir>/<batch>.batch, replacing its earlier state.
+
+    Validates:  passes its own output through parse_record before the rename
+    Fails with: OSError or BenchError
+    Invariants: the record file is replaced whole or not changed; no temporary file is left
+    """
+    batch = str(record["runs"][0]["run"])
+    data = (json.dumps(record, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    parse_record(data, batch)
+    temporary = results_dir / (batch + ".batch.tmp")
+    created = False
+    try:
+        with temporary.open("xb") as handle:
+            created = True
+            handle.write(data)
+        os.replace(str(temporary), str(results_dir / (batch + ".batch")))
+        created = False
+    finally:
+        if created:
+            temporary.unlink()
+
+
+def _withdraw_run(results_dir: Path, record: Dict[str, object]) -> None:
+    """Take the last run, whose session did not start, out of the record.
+
+    A failure is reported, not raised: it would replace the reason why the session did not start.
+    """
+    runs = record["runs"]
+    batch = str(runs[0]["run"])
+    runs.pop()
+    try:
+        if runs:
+            write_record(results_dir, record)
+        else:
+            (results_dir / (batch + ".batch")).unlink()
+    except (OSError, BenchError):
+        print("bench: the batch record still names a run that did not start", file=sys.stderr)
+
+
 # -- report --------------------------------------------------------------------------------
 
 
@@ -704,10 +807,12 @@ def _plugin_cell(commit: Optional[str], version: Optional[str]) -> str:
     return "%s (%s)" % (version or "unknown", commit[:7])
 
 
-def _report_row(result: Dict[str, object]) -> str:
+def _report_row(result: Dict[str, object], cut: bool) -> str:
+    """The row of one result; `cut` says that the maximum cut the run."""
     passed = result["hidden_passed"]
     cells = (
-        result["run"], result["arm"], result["task"], result["started_at"], result["end"],
+        result["run"], result["arm"], result["task"], result["started_at"],
+        "budget (maximum)" if cut else result["end"],
         "%s/%d" % ("unknown" if passed is None else passed, result["hidden_total"]),
         "yes" if result["accepted"] else "no",
         _money(result["cost_usd"]),
@@ -720,19 +825,81 @@ def _report_row(result: Dict[str, object]) -> str:
     return "| " + " | ".join(str(cell) for cell in cells) + " |"
 
 
-def render_report(results: List[Dict[str, object]], built: str) -> str:
-    """Return the report of 5.3, one row per result in the order of `run`.
+def _missing_row(record: Dict[str, object], entry: Dict[str, object]) -> str:
+    """The row of a run that the record names and that has no result file."""
+    run = str(entry["run"])
+    started = datetime.strptime(run[:16], _RUN_TIME_FORMAT).strftime(_STARTED_FORMAT)
+    cells = (
+        run, record["arm"], record["task"], started, "no result file", "unknown", "no",
+        "unknown", _money(entry["budget_usd"]), "unknown", "unknown", "unknown",
+        "no (no result file)",
+    )
+    return "| " + " | ".join(str(cell) for cell in cells) + " |"
 
-    Validates:  none — internal, results come from parse_result
-    Fails with: never fails for parsed results
+
+def _cut_runs(results: Dict[str, Dict[str, object]],
+              record: Dict[str, object]) -> Set[str]:
+    """The runs of the record that ended on a budget below the run limit."""
+    cut = set()
+    for entry in record["runs"]:
+        result = results.get(entry["run"])
+        if (result is not None and result["end"] == "budget"
+                and result["budget_usd"] < record["run_limit_usd"]):
+            cut.add(entry["run"])
+    return cut
+
+
+def _batch_row(batch: str, record: Dict[str, object],
+               results: Dict[str, Dict[str, object]], partial: bool) -> str:
+    charged = sum((charge(Decimal(repr(entry["budget_usd"])), results.get(entry["run"]))
+                   for entry in record["runs"]), Decimal(0))
+    found = sum(entry["run"] in results for entry in record["runs"])
+    cells = (
+        batch, record["arm"], record["task"], "%d/%d" % (found, record["planned"]),
+        _money(record["max_spend_usd"]), _money(record["run_limit_usd"]),
+        "{:.2f}".format(charged), "partial" if partial else "complete",
+    )
+    return "| " + " | ".join(str(cell) for cell in cells) + " |"
+
+
+def render_report(results: List[Dict[str, object]], built: str,
+                  records: Sequence[Tuple[str, Dict[str, object]]] = ()) -> str:
+    """Return the report of 5.3: one row per result, and per run of a record that has no result
+    file, in the order of `run`; then one row per record.
+
+    Validates:  none — internal, results come from parse_result and records from parse_record
+    Fails with: never fails for parsed results and records
     Invariants: pure
     """
+    by_run = {str(result["run"]): result for result in results}
+    cut: Set[str] = set()
+    rows: List[Tuple[str, str]] = []
+    batch_rows: List[str] = []
+    missing = partial = 0
+    for batch, record in sorted(records, key=lambda item: item[0]):
+        lost = [entry for entry in record["runs"] if entry["run"] not in by_run]
+        missing += len(lost)
+        rows += [(str(entry["run"]), _missing_row(record, entry)) for entry in lost]
+        batch_cut = _cut_runs(by_run, record)
+        cut |= batch_cut
+        found = len(record["runs"]) - len(lost)
+        is_partial = found < record["planned"] or bool(batch_cut)
+        partial += is_partial
+        batch_rows.append(_batch_row(batch, record, by_run, is_partial))
+    rows += [(run, _report_row(result, run in cut)) for run, result in by_run.items()]
+    counts = "counted: 0; not checked: %d" % len(results)
+    if missing:
+        counts += "; no result file: %d" % missing
     lines = [
         "# Benchmark report",
         "",
         "- Built: " + built,
         # Version 1 has no value that lets a run count.
-        "- Runs: %d (counted: 0; not checked: %d)" % (len(results), len(results)),
+        "- Runs: %d (%s)" % (len(rows), counts),
+    ]
+    if partial:
+        lines.append("- Partial: %d of %d batch(es)" % (partial, len(batch_rows)))
+    lines += [
         "",
         "No run counts yet: contamination and the deliverable are not checked.",
         "",
@@ -740,8 +907,40 @@ def render_report(results: List[Dict[str, object]], built: str) -> str:
         "| Budget (US$) | Wall (s) | Plugin | Models | Counted |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
-    lines += [_report_row(result) for result in sorted(results, key=lambda item: item["run"])]
+    lines += [row for _, row in sorted(rows)]
+    if batch_rows:
+        lines += [
+            "",
+            "## Batches",
+            "",
+            "| Batch | Arm | Task | Results | Maximum (US$) | Run limit (US$) | Charged (US$) "
+            "| State |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        lines += batch_rows
     return "\n".join(lines) + "\n"
+
+
+def _read_inputs(paths: List[Path], suffix: str, kind: str,
+                 parse: Callable[[bytes, str], Dict[str, object]]
+                 ) -> List[Tuple[str, Dict[str, object]]]:
+    """Read and parse the files of one kind, each with its name without `suffix`."""
+    found = []
+    for path in paths:
+        name = path.name[:-len(suffix)]
+        # A name is shown only when it has the form of a run: any other text may be private.
+        label = path.name if _is_run(name) else "a file that is not named after a run"
+        try:
+            if not path.is_file():
+                raise BenchError("not a regular file")
+            with path.open("rb") as handle:
+                data = handle.read(RESULT_MAX_BYTES + 1)
+            found.append((name, parse(data, name)))
+        except OSError:
+            raise BenchError("invalid %s: %s: cannot be read" % (kind, label)) from None
+        except BenchError as error:
+            raise BenchError("invalid %s: %s: %s" % (kind, label, error)) from None
+    return found
 
 
 def _report(options: argparse.Namespace) -> int:
@@ -753,25 +952,15 @@ def _report(options: argparse.Namespace) -> int:
             raise BenchError("the folder of --out does not exist")
     results_dir = Path(options.results_dir)
     with _path_check("--results-dir"):
-        paths = sorted(path for path in results_dir.iterdir() if path.name.endswith(".json"))
-    if not paths:
+        entries = sorted(results_dir.iterdir())
+    paths = [path for path in entries if path.name.endswith(".json")]
+    record_paths = [path for path in entries if path.name.endswith(".batch")]
+    if not paths and not record_paths:
         raise BenchError("--results-dir has no result file")
-    results = []
-    for path in paths:
-        run = path.name[:-len(".json")]
-        # A name is shown only when it has the form of a run: any other text may be private.
-        label = path.name if _is_run(run) else "a file that is not named after a run"
-        try:
-            if not path.is_file():
-                raise BenchError("not a regular file")
-            with path.open("rb") as handle:
-                data = handle.read(RESULT_MAX_BYTES + 1)
-            results.append(parse_result(data, run))
-        except OSError:
-            raise BenchError("invalid result file: %s: cannot be read" % label) from None
-        except BenchError as error:
-            raise BenchError("invalid result file: %s: %s" % (label, error)) from None
-    text = render_report(results, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    results = [result for _, result in _read_inputs(paths, ".json", "result file", parse_result)]
+    records = _read_inputs(record_paths, ".batch", "batch record", parse_record)
+    built = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    text = render_report(results, built, records)
     created = False
     try:
         with out.open("x", encoding="utf-8") as handle:
@@ -783,18 +972,55 @@ def _report(options: argparse.Namespace) -> int:
             with contextlib.suppress(OSError):
                 out.unlink()
         raise BenchError("the report cannot be written") from None
-    print("report: %d run(s)" % len(results))
+    runs = {str(result["run"]) for result in results}
+    missing = sum(entry["run"] not in runs
+                  for _, record in records for entry in record["runs"])
+    print("report: %d run(s)" % (len(results) + missing))
     return 0
 
 
 # -- run -----------------------------------------------------------------------------------
 
 
-def _max_spend(text: str) -> float:
-    if not re.fullmatch(_MAX_SPEND_PATTERN, text) or float(text) <= 0:
-        raise BenchError("--max-spend must be an amount above 0, with at most 5 digits and "
-                         "2 decimals")
-    return float(text)
+def next_budget(limit: Decimal, maximum: Decimal, charged: Decimal) -> Optional[Decimal]:
+    """The smaller of `limit` and what is left, rounded down to the cent; None below 0.01.
+
+    Validates:  none — internal, inputs validated by `bench.py run` or parse_record
+    Fails with: no declared error
+    Invariants: none
+    """
+    budget = min(limit, maximum - charged)
+    # Compared before rounding: quantize fails on a very large negative amount.
+    if budget < _CENT:
+        return None
+    return budget.quantize(_CENT, rounding=ROUND_DOWN)
+
+
+def charge(budget: Decimal, result: Optional[Dict[str, object]]) -> Decimal:
+    """The cost of the run; the budget without a result or a cost; J-3 for a timeout or an error.
+
+    Validates:  none — internal, inputs validated by `bench.py run` or parse_record
+    Fails with: no declared error
+    Invariants: none
+    """
+    if result is None or result["cost_usd"] is None:
+        return budget
+    cost = Decimal(repr(result["cost_usd"]))
+    # A session that was killed or failed may have spent more than the last cost it reported.
+    return max(budget, cost) if result["end"] in ("timeout", "error") else cost
+
+
+def _amount(option: str, text: str) -> Decimal:
+    if not re.fullmatch(_AMOUNT_PATTERN, text) or Decimal(text) <= 0:
+        raise BenchError("%s must be an amount above 0, with at most 5 digits and 2 decimals"
+                         % option)
+    return Decimal(text)
+
+
+def _runs(text: str) -> int:
+    if not re.fullmatch(_RUNS_PATTERN, text) or not 1 <= int(text) <= MAX_RUNS:
+        raise BenchError("--runs must be an integer from 1 to %d" % MAX_RUNS)
+    return int(text)
 
 
 def _timeout_s(text: str) -> int:
@@ -864,7 +1090,10 @@ def _exit_on_signals() -> Iterator[None]:
 
 
 def _run(options: argparse.Namespace) -> int:
-    budget = _max_spend(options.max_spend)
+    maximum = _amount("--max-spend", options.max_spend)
+    planned = _runs(options.runs)
+    limit_text = options.max_spend if options.run_limit is None else options.run_limit
+    limit = _amount("--run-limit", limit_text)
     timeout_s = _timeout_s(options.timeout_s)
     with _path_check("--tasks-dir"):
         tasks_dir = Path(options.tasks_dir).resolve()
@@ -878,15 +1107,49 @@ def _run(options: argparse.Namespace) -> int:
     _check_temporary_folder()
     results_dir = _prepare_results_dir(options.results_dir)
 
+    job = _Job(arm, task, words, timeout_s, plugin_repo, commit, results_dir)
+    record: Dict[str, object] = {
+        "version": VERSION, "arm": arm.id, "task": task.id, "planned": planned,
+        "max_spend_usd": float(maximum), "run_limit_usd": float(limit), "runs": [],
+    }
     with _exit_on_signals():
-        return _deliver(options, budget, timeout_s, words, arm, task, plugin_repo, commit,
-                        results_dir)
+        charged = Decimal(0)
+        for done in range(planned):
+            _check_signal()
+            budget = next_budget(limit, maximum, charged)
+            if budget is None:
+                print("stopped: %d of %d runs, nothing left of --max-spend" % (done, planned))
+                break
+            # An amount that was not rounded keeps the text that was typed.
+            if budget == limit:
+                budget_text = limit_text
+            elif budget == maximum:
+                budget_text = options.max_spend
+            else:
+                budget_text = str(budget)
+            try:
+                result = _deliver(job, record, budget_text)
+            except BenchError as error:
+                if not done:
+                    raise               # nothing was spent: exit 2
+                print("bench: %s" % error, file=sys.stderr)
+                return 1
+            if result is None:
+                return 1
+            charged += charge(budget, result)
+        return 0
 
 
-def _deliver(options: argparse.Namespace, budget: float, timeout_s: int, words: List[str],
-             arm: Arm, task: Task, plugin_repo: Path, commit: Optional[str],
-             results_dir: Path) -> int:
-    """Prepare the run folder, run the session once, score it and write the result."""
+def _deliver(job: _Job, record: Dict[str, object],
+             budget_text: str) -> Optional[Dict[str, object]]:
+    """Prepare a run folder, add the run to the record, run the session once, score it and write
+    the result. Return the result, or None when it could not be written.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: a preparation, record or CLI start that fails -> BenchError
+    Invariants: the record names no run whose session did not start; the run folder is removed
+    """
+    task = job.task
     try:
         run_dir = Path(tempfile.mkdtemp(prefix="bench-run-")).resolve()
     except OSError:
@@ -895,17 +1158,29 @@ def _deliver(options: argparse.Namespace, budget: float, timeout_s: int, words: 
         workspace = make_workspace(task, run_dir)
         plugin_args: List[str] = []
         version = None
-        if commit is not None:
-            plugin, version = export_plugin(plugin_repo, commit, run_dir)
+        if job.commit is not None:
+            plugin, version = export_plugin(job.plugin_repo, job.commit, run_dir)
             plugin_args = ["--plugin-dir", str(plugin)]
-        argv = [*words, "-p", task.prompt, "--output-format", "stream-json", "--verbose",
-                "--max-budget-usd", options.max_spend, *arm.args, *plugin_args]
+        argv = [*job.words, "-p", task.prompt, "--output-format", "stream-json", "--verbose",
+                "--max-budget-usd", budget_text, *job.arm.args, *plugin_args]
         stream = run_dir / "stream.jsonl"
         now = datetime.now(timezone.utc)
+        run = now.strftime(_RUN_TIME_FORMAT) + "-" + secrets.token_hex(4)
+        budget = float(budget_text)
+        _check_signal()             # a run is not recorded after a signal
+        record["runs"].append({"run": run, "budget_usd": budget})
         try:
-            timed_out, exit_code, seconds = run_session(argv, workspace, stream, timeout_s)
+            write_record(job.results_dir, record)
+        except (OSError, BenchError):
+            raise BenchError("the batch record cannot be written") from None
+        try:
+            timed_out, exit_code, seconds = run_session(argv, workspace, stream, job.timeout_s)
+        except _NotStarted:
+            _withdraw_run(job.results_dir, record)
+            raise
         except (OSError, ValueError):
-            # Popen raises before the program runs, so nothing was spent.
+            # Popen raises before the program runs, so this session spent nothing.
+            _withdraw_run(job.results_dir, record)
             raise BenchError("the CLI could not be started") from None
         outcome = read_stream(stream, timed_out, exit_code)
         try:
@@ -916,16 +1191,16 @@ def _deliver(options: argparse.Namespace, budget: float, timeout_s: int, words: 
         total = len(task.hidden_tests)
         result: Dict[str, object] = {
             "version": VERSION,
-            "run": now.strftime(_RUN_TIME_FORMAT) + "-" + secrets.token_hex(4),
+            "run": run,
             "started_at": now.strftime(_STARTED_FORMAT),
-            "arm": arm.id,
+            "arm": job.arm.id,
             "task": task.id,
             "end": outcome.end,
             "budget_usd": budget,
             "cost_usd": outcome.cost_usd,
             "wall_s": round(seconds, 1),
             "models": outcome.models,
-            "plugin_commit": commit,
+            "plugin_commit": job.commit,
             "plugin_version": version,
             "hidden_total": total,
             "hidden_passed": passed,
@@ -934,13 +1209,13 @@ def _deliver(options: argparse.Namespace, budget: float, timeout_s: int, words: 
             "deliverable": NOT_CHECKED,
         }
         try:
-            path = write_result(results_dir, result)
+            path = write_result(job.results_dir, result)
         except (OSError, BenchError):
             print("bench: the session ran but its result could not be written",
                   file=sys.stderr)
-            return 1
+            return None
         print("result: " + path.name)
-        return 0
+        return result
     finally:
         _remove_tree(run_dir)
 
@@ -960,13 +1235,16 @@ class _Parser(argparse.ArgumentParser):
 
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="bench.py", allow_abbrev=False,
-                     description="Run one benchmark task, or report the results.")
+                     description="Run a benchmark task, or report the results.")
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
 
-    run = commands.add_parser("run", allow_abbrev=False, help="deliver one task with one arm")
+    run = commands.add_parser("run", allow_abbrev=False,
+                              help="deliver one task with one arm, one or more times")
     run.add_argument("--arm", required=True)
     run.add_argument("--task", required=True)
     run.add_argument("--max-spend", required=True)
+    run.add_argument("--runs", default="1")
+    run.add_argument("--run-limit")
     run.add_argument("--cli", default="claude")
     run.add_argument("--timeout-s", default=str(DEFAULT_TIMEOUT_S))
     run.add_argument("--arms-dir", default=str(_HERE / "arms"))
@@ -986,7 +1264,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     """Run one command and return its exit code.
 
-    Validates:  argv -> 5.1 of the card; None means sys.argv[1:]
+    Validates:  argv -> 5.1 of the cards; None means sys.argv[1:]
     Fails with: returns the exit codes of 5.1; argparse may raise SystemExit(2)
     Invariants: importing this module runs nothing and prints nothing
     """

@@ -112,7 +112,7 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 |----|---------|-----------------------|------------|--------|------|
 | O-01 | One command runs one arm on one sample task with a stub CLI and another writes a report (split into O-08, O-09, O-10) | Superseded by the three rows below | — | dropped | High |
 | O-08 | One command runs one arm once on one sample task with an injected CLI and another builds a report | Result and report hold only allowed fields and no absolute path; no hidden test in workspace or plugin copy; hidden tests decide `accepted` after the session exits; missing `--max-spend` or unknown task fails before the CLI starts; lint runs the self-test and a harness that copies the tests early fails it | — | delivered | High |
-| O-09 | One command runs an arm several times within the approved maximum | Each run gets min(per-run limit, what is left); the runner stops at `--max-spend` and the report is marked partial; a run without a cost is charged its whole budget and listed | O-08 | pending | Medium |
+| O-09 | One command runs an arm several times within the approved maximum | Each run gets min(per-run limit, what is left); the runner stops at `--max-spend` and the report is marked partial; a run without a cost is charged its whole budget and listed | O-08 | delivered | Medium |
 | O-10 | A run counts only when it stayed away from the harness, scored on the delivered code | A session naming the harness directory is contaminated and not counted; work on the branch named in `state.json` is what is tested; a missing state or branch is "no deliverable" | O-08 | pending | Medium |
 | O-02 | The three arms are data and produce the right command line | `plain`, `current`, `variant` build the expected argv and environment; a ref that does not exist fails before spending; route and end state of a workflow run are recorded, a route other than a finished SDD unit in its own class | O-09, O-10 | pending | High |
 | O-03 | The three pilot tasks (small, medium, contract) | A free check shows hidden tests fail on `start/` and pass on `reference/` for both languages; without `node` it prints a fixed skip line | O-08 | pending | Medium |
@@ -144,6 +144,7 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | 2026-12-27 | O-01 | The skeleton needs at least 10 criteria, over the card limit | Split into O-08, O-09, O-10. A-4, A-5 and A-11 are checked in O-08; A-10 in O-09; A-6 and A-7 in O-10 |
 | 2026-12-27 | O-08 | Notes for later cards: a run ending `budget` below the per-run limit was cut by the total (O-09 lists it, it does not count against its arm); cost per accepted task divides the cost of every run by the accepted count (O-05); an installed plugin copy may also hold `bench/`, so contamination must match hidden-test paths and names (O-10) | none |
 | 2026-12-27 | O-08 | The harness self-test adds about 27 s to every lint run, so later cases must stay cheap; an interrupted run leaves no result file (O-09 decides how to charge it) | none |
+| 2026-12-27 | O-09 | `--max-spend` bounds one command, not the whole pilot; a failed session is charged at least its budget; the self-test now takes about 45 s of its 60 | Open questions 5 and 6 |
 
 ## 6. Decision Log
 
@@ -157,6 +158,8 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | D-6 | deliver/O-01 | Split the walking skeleton? | O-08, O-09, O-10; self-test in `bench/selftest.py` | advisor-reviewed | The dependencies of O-02 keep any real arm behind the spend cap and the contamination check |
 | D-7 | deliver/O-08 | Does `accepted` need a finished session? (card J-4) | Yes: `end: finished` and every hidden test | advisor-reviewed | A run cut by its budget has a truncated cost and would make its arm look cheaper |
 | D-8 | deliver/O-08 | Gate 1: card approved? | Yes, with J-4 decided, extra self-test cases allowed and the Ctrl-C rule dropped | advisor-reviewed | Edits applied by the deliver thread, not a new outcome-agent launch, to save cost |
+| D-9 | deliver/O-09 | How does `report` learn that a batch was cut or a run interrupted? (card J-1) | A batch record `<batch>.batch` next to the result files, written before each session | advisor-reviewed | A harness that dies still leaves its run listed and charged; the result format does not change |
+| D-10 | deliver/O-09 | Gate 1: card approved? | Yes, with the partial rule testable on both halves and the report lines tightened | advisor-reviewed | Edits applied by the deliver thread to save cost |
 
 ## 7. Open Questions for the Requester
 
@@ -166,3 +169,5 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | 2 | The `plain` arm has no history in the usage log | The estimate marks it as without data and uses a person-given figure per run | The first approval rests on a rough figure |
 | 3 | Is unattended Bash without a sandbox acceptable for pilot and baseline runs? | Yes, with fixture tasks only and no skip-permissions default | The runs need a container |
 | 4 | Is the variant's content fixed now? | No: it is a git ref the person names at run time | The arm file needs another form |
+| 5 | Who owns one approved maximum across the pilot's nine commands? | The person divides it among the commands | The pilot can exceed the approved total |
+| 6 | Should a run below a minimum budget not start? | No floor | A few cents are spent on a run that cannot finish |
