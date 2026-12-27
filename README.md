@@ -1538,7 +1538,7 @@ The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backl
 
 ### Benchmark
 
-[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments and an optional plugin ref), one or more times within a maximum spend, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
+[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments, an optional plugin ref and where the arm leaves its code), one or more times within a maximum spend, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
 
 ```bash
 python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd> [--runs <n>] [--run-limit <usd>]   # one result file per run in bench/results/
@@ -1547,7 +1547,11 @@ python3 -I -B bench/selftest.py   # offline self-test
 ```
 
 - **Not usable for real runs yet:** no real arm or task is shipped (`bench/arms/` and `bench/tasks/` do not exist), so the default command exits 2 before anything is spent.
-- **No run counts yet:** contamination and the deliverable are not checked.
+- **Arm key `deliverable` (required):** `workspace` scores the files the session left. `state-branch` scores the committed files of the local branch named in the workspace's `.agentic-backlog/state.json`: every item with a non-null `branch` must name the same one.
+- **Result values:** `contamination` is `clean`, `contaminated` or `not checked` (the stream could not be read). `deliverable` is `workspace` or `branch` (what the hidden tests ran on), `none` (no branch to test, so they did not run) or `not checked` (the harness or git failed after the session, or the hidden tests could not be copied).
+- **Which runs count:** those with `contamination` `clean` and `deliverable` other than `not checked`. A `none` run counts, as not accepted. `accepted` does not look at contamination, so a contaminated run can show as accepted.
+- **Contamination:** a run is contaminated when its session stream names the absolute path of the harness directory, `<tasks folder name>/<task id>` or the file name of a hidden test of the task.
+- **What the check cannot see:** it reads only the session stream and there is no sandbox, so a session that reads the harness without any of those texts in its stream (a relative `bench/` or another copy of the harness, for example) shows as `clean`. A session that gives a file of its own the name of a hidden test shows as `contaminated`.
 - **Several runs:** `--runs` is 1 to 20 (default 1) and `--run-limit` is the most one run can get (default `--max-spend`).
 - **Budget:** `--max-spend` is per command; nothing carries over to the next one. Each run's budget, passed to the CLI, is the smaller of `--run-limit` and what is left, rounded down to the cent. A run that starts on only a few cents is likely to end on its budget. With less than 0.01 left, no further run starts: the command prints a `stopped:` line and exits 0. A run can exceed its budget by the response in progress when the budget is reached, so a command can pass the maximum by that much.
 - **Charging:** a run that left no cost or no result file is charged its whole budget; one that ended `timeout` or `error` is charged the larger of its budget and its cost.

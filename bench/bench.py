@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark harness (cards O-08 and O-09): deliver one task with one arm, one or more times
+"""Benchmark harness (cards O-08, O-09 and O-10): deliver one task with one arm, one or more times
 within a maximum, and report the results.
 
 Usage:
@@ -43,6 +43,8 @@ MODEL_PATTERN = r"claude-[a-z0-9.-]{1,60}(\[1m\])?"
 HARNESS_FLAGS = ("-p", "--print", "--output-format", "--max-budget-usd", "--plugin-dir")
 ENDS = ("finished", "error", "budget", "no-result", "timeout")
 NOT_CHECKED = "not checked"
+DELIVERABLES = ("workspace", "state-branch")     # of an arm
+STATE_MAX_BYTES = 1048576
 HIDDEN_DIR = "hidden_tests"
 DEFAULT_TIMEOUT_S = 7200
 KILL_GRACE_S = 10          # between SIGTERM and SIGKILL of the session's process group
@@ -68,6 +70,12 @@ _STARTED_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _COMMIT_PATTERN = r"[0-9a-f]{40}"
 _PLUGIN_VERSION_PATTERN = r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}"
 _OTHER_MODEL = "other"
+_CONTAMINATED = "contaminated"
+_CLEAN = "clean"
+_NO_DELIVERABLE = "none"
+_CONTAMINATIONS = (_CLEAN, _CONTAMINATED, NOT_CHECKED)
+# Values of the `deliverable` of a result, not of an arm.
+_RESULT_DELIVERABLES = ("workspace", "branch", _NO_DELIVERABLE, NOT_CHECKED)
 # Result key of a model's usage -> key of `modelUsage` in the stream.
 _TOKEN_KEYS = (
     ("input_tokens", "inputTokens"),
@@ -90,11 +98,13 @@ class BenchError(Exception):
 
 
 class Arm(NamedTuple):
-    """One arm: the CLI arguments and the plugin ref that deliver a task."""
+    """One arm: the CLI arguments and the plugin ref that deliver a task, and where the arm
+    leaves what it delivered."""
 
     id: str
     args: Tuple[str, ...]
     plugin_ref: Optional[str]
+    deliverable: str
 
 
 class Task(NamedTuple):
@@ -166,7 +176,7 @@ def _load_object(path: Path, keys: Tuple[str, ...], what: str) -> Dict[str, obje
 def load_arm(arms_dir: Path, arm_id: str) -> Arm:
     """Return the arm `<arms_dir>/<arm_id>.json`.
 
-    Validates:  the rules of 5.2 of the card
+    Validates:  the rules of 5.2 of card O-08; deliverable -> one of DELIVERABLES
     Fails with: any difference -> BenchError
     Invariants: read-only
     """
@@ -176,7 +186,8 @@ def load_arm(arms_dir: Path, arm_id: str) -> Arm:
     with _path_check("--arms-dir"):
         if not path.is_file():
             raise BenchError("unknown arm " + arm_id)
-    data = _load_object(path, ("version", "id", "args", "plugin_ref"), "arm file")
+    data = _load_object(path, ("version", "id", "args", "plugin_ref", "deliverable"),
+                        "arm file")
     if data["id"] != arm_id:
         raise BenchError("arm file: id must equal the file name")
     args = data["args"]
@@ -190,7 +201,10 @@ def load_arm(arms_dir: Path, arm_id: str) -> Arm:
     if ref is not None and (not isinstance(ref, str) or not ref or ref.startswith("-")):
         raise BenchError("arm file: plugin_ref must be null or a git ref that does not start "
                          "with '-'")
-    return Arm(arm_id, tuple(args), ref)
+    deliverable = data["deliverable"]
+    if deliverable not in DELIVERABLES:
+        raise BenchError("arm file: deliverable must be one of " + ", ".join(DELIVERABLES))
+    return Arm(arm_id, tuple(args), ref, deliverable)
 
 
 def _has_file(folder: Path) -> bool:
@@ -319,7 +333,7 @@ def _git(folder: Path, *args: str) -> bytes:
     except (OSError, ValueError, subprocess.TimeoutExpired):
         raise BenchError("a git command could not be run") from None
     if done.returncode != 0:
-        # args[0] is a subcommand named by this module; git's own text may hold paths.
+        # args[0] is a subcommand or an option written in this module; git's text may hold paths.
         raise BenchError("git %s failed" % args[0])
     return done.stdout
 
@@ -420,7 +434,8 @@ def _remove_tree(folder: Path) -> None:
     _make_writable(folder)
     try:
         shutil.rmtree(str(folder))
-    except OSError:
+    # RecursionError: a folder too deep for rmtree, before Python 3.12.
+    except (OSError, RecursionError):
         # Raising here would replace the result of the run that just ended.
         print("bench: the run folder could not be removed", file=sys.stderr)
 
@@ -472,8 +487,58 @@ def run_session(argv: List[str], workspace: Path, stream: Path,
     return timed_out, process.returncode, seconds
 
 
+def state_branch(workspace: Path) -> Optional[str]:
+    """The branch that state.json names, when the workspace has it; else None.
+
+    Validates:  state.json -> 5.3 of card O-10
+    Fails with: a state that breaks a rule of 5.3 -> returns None; git that cannot list the
+                branches -> BenchError
+    Invariants: read-only; no text of state.json is a git argument
+    """
+    path = workspace / ".agentic-backlog" / "state.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as handle:
+            raw = handle.read(STATE_MAX_BYTES + 1)
+        if len(raw) > STATE_MAX_BYTES:
+            return None
+        state = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    items = state.get("items") if isinstance(state, dict) else None
+    if not isinstance(items, dict):
+        return None
+    named = [item["branch"] for item in items.values()
+             if isinstance(item, dict) and item.get("branch") is not None]
+    if not named or not all(isinstance(name, str) and name == named[0] for name in named):
+        return None
+    # --git-dir: without its .git, git would answer for a repository above the workspace.
+    refs = _git(workspace, "--git-dir=.git", "for-each-ref", "--format=%(refname)",
+                "refs/heads/")
+    # Not splitlines(): a branch name may hold characters that it takes as line ends.
+    known = refs.decode("utf-8", errors="surrogateescape").split("\n")
+    return named[0] if "refs/heads/" + named[0] in known else None
+
+
+def _copy_branch(workspace: Path, branch: str, run_dir: Path) -> Path:
+    """Return a new folder of the run folder with the committed files of a local branch.
+
+    Validates:  none — internal, the branch comes from state_branch
+    Fails with: OSError or BenchError
+    Invariants: the workspace is read, never changed
+    """
+    copy = Path(tempfile.mkdtemp(prefix="branch-", dir=str(run_dir)))
+    # Fetch and check out, not `git archive`, which leaves out files marked export-ignore.
+    _git(copy, "init", "--quiet")
+    _git(copy, "fetch", "--quiet", "--no-tags", "--", str(workspace), "refs/heads/" + branch)
+    _git(copy, "checkout", "--quiet", "--detach", "FETCH_HEAD")
+    return copy
+
+
 def place_hidden_tests(task: Task, workspace: Path) -> None:
-    """Replace <workspace>/hidden_tests with a copy of the task's hidden/ folder.
+    """Replace <workspace>/hidden_tests with a copy of the task's hidden/ folder. `workspace`
+    is the folder to score: the run's workspace or the copy of its branch.
 
     Validates:  none — internal, inputs validated by `bench.py run`
     Fails with: OSError
@@ -601,6 +666,85 @@ def score(task: Task, workspace: Path) -> int:
         for name in task.hidden_tests)
 
 
+def _score_delivery(arm: Arm, task: Task, workspace: Path,
+                   run_dir: Path) -> Tuple[str, Optional[int]]:
+    """Run the hidden tests on what the arm delivered; return the `deliverable` of the result
+    and how many passed.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: never raises for a failure of the harness or of git -> (`not checked`, None)
+    Invariants: writes only in the run folder; no hidden test runs without a deliverable
+    """
+    try:
+        folder, delivered = workspace, "workspace"
+        if arm.deliverable == "state-branch":
+            branch = state_branch(workspace)
+            if branch is None:
+                return _NO_DELIVERABLE, None
+            folder, delivered = _copy_branch(workspace, branch, run_dir), "branch"
+        place_hidden_tests(task, folder)
+        return delivered, score(task, folder)
+    # RecursionError: the removal of a very deep hidden_tests that the session left.
+    except (OSError, RecursionError, BenchError):   # shutil.Error is an OSError
+        _check_signal()         # a signal that also stopped git is no git failure
+        return NOT_CHECKED, None
+
+
+# -- contamination -------------------------------------------------------------------------
+
+
+def markers(task: Task) -> Tuple[str, ...]:
+    """The texts that show that a session named the harness (5.2).
+
+    Validates:  none — internal, the task comes from load_task
+    Fails with: never fails
+    Invariants: none
+    """
+    return (str(_HERE), task.folder.parent.name + "/" + task.id, *task.hidden_tests)
+
+
+def _texts(line: str) -> Iterator[str]:
+    """The strings and keys of a JSON line at any depth; any other line as it is."""
+    try:
+        value = json.loads(line)
+    except (ValueError, RecursionError):
+        yield line
+        return
+    pending = [value]
+    while pending:                  # not recursive: the depth is the session's choice
+        value = pending.pop()
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+
+
+def contamination(stream: Path, marks: Tuple[str, ...]) -> str:
+    """`contaminated`, `clean`, or `not checked` when the stream cannot be read.
+
+    Validates:  each line of the stream -> 5.2 of card O-10
+    Fails with: a stream that cannot be read, or is not a regular file -> returns `not checked`
+    Invariants: no text of the stream is returned
+    """
+    # A marker is not named when the text goes on, as in the name of a sibling folder.
+    named = re.compile(r"(?:%s)(?![\w-])" % "|".join(re.escape(mark) for mark in marks))
+    try:
+        # The session could have put a link or a pipe in the place of its stream.
+        if stream.is_symlink() or not stream.is_file():
+            return NOT_CHECKED
+        with stream.open("rb") as handle:
+            for line in handle:
+                if any(named.search(text)
+                       for text in _texts(line.decode("utf-8", errors="replace"))):
+                    return _CONTAMINATED
+    except OSError:
+        return NOT_CHECKED
+    return _CLEAN
+
+
 # -- result files --------------------------------------------------------------------------
 
 
@@ -645,7 +789,9 @@ def _reject_constant(_: str) -> NoReturn:
 def parse_result(data: bytes, run: str) -> Dict[str, object]:
     """Return the result of 5.3, or raise BenchError.
 
-    Validates:  data -> the table of 5.3; run -> equal to the `run` key
+    Validates:  data -> the table of 5.3 and the values of 5.1 of card O-10, where `none` needs
+                hidden_passed null and `workspace` and `branch` need a number; run -> equal to
+                the `run` key
     Fails with: any difference -> BenchError that names the key, never its value
     Invariants: reads nothing but its arguments
     """
@@ -685,8 +831,12 @@ def parse_result(data: bytes, run: str) -> Dict[str, object]:
     _require(passed is None or (type(passed) is int and 0 <= passed <= total), "hidden_passed")
     accepted = result["end"] == "finished" and passed == total
     _require(result["accepted"] is accepted, "accepted")
-    _require(result["contamination"] == NOT_CHECKED, "contamination")
-    _require(result["deliverable"] == NOT_CHECKED, "deliverable")
+    _require(result["contamination"] in _CONTAMINATIONS, "contamination")
+    deliverable = result["deliverable"]
+    _require(deliverable in _RESULT_DELIVERABLES, "deliverable")
+    if deliverable != NOT_CHECKED:
+        _require((passed is None) == (deliverable == _NO_DELIVERABLE),
+                 "hidden_passed for this deliverable")
     return result
 
 
@@ -807,20 +957,33 @@ def _plugin_cell(commit: Optional[str], version: Optional[str]) -> str:
     return "%s (%s)" % (version or "unknown", commit[:7])
 
 
+def _counted(result: Dict[str, object]) -> str:
+    """The Counted cell of a result (5.4 of card O-10); only "yes" counts."""
+    if result["contamination"] == _CONTAMINATED:
+        return "no (contaminated)"
+    if result["contamination"] == _CLEAN and result["deliverable"] != NOT_CHECKED:
+        return "yes"
+    return "no (%s)" % NOT_CHECKED
+
+
 def _report_row(result: Dict[str, object], cut: bool) -> str:
     """The row of one result; `cut` says that the maximum cut the run."""
     passed = result["hidden_passed"]
+    if result["deliverable"] == _NO_DELIVERABLE:
+        hidden = "no deliverable"
+    else:
+        hidden = "%s/%d" % ("unknown" if passed is None else passed, result["hidden_total"])
     cells = (
         result["run"], result["arm"], result["task"], result["started_at"],
         "budget (maximum)" if cut else result["end"],
-        "%s/%d" % ("unknown" if passed is None else passed, result["hidden_total"]),
+        hidden,
         "yes" if result["accepted"] else "no",
         _money(result["cost_usd"]),
         _money(result["budget_usd"]),
         "%.1f" % result["wall_s"],
         _plugin_cell(result["plugin_commit"], result["plugin_version"]),
         ", ".join(sorted(result["models"])) or "none",
-        "no (%s)" % NOT_CHECKED,
+        _counted(result),
     )
     return "| " + " | ".join(str(cell) for cell in cells) + " |"
 
@@ -864,8 +1027,8 @@ def _batch_row(batch: str, record: Dict[str, object],
 
 def render_report(results: List[Dict[str, object]], built: str,
                   records: Sequence[Tuple[str, Dict[str, object]]] = ()) -> str:
-    """Return the report of 5.3: one row per result, and per run of a record that has no result
-    file, in the order of `run`; then one row per record.
+    """Return the report of 5.3, with the changes of 5.4 of card O-10: one row per result, and
+    per run of a record that has no result file, in the order of `run`; then one row per record.
 
     Validates:  none — internal, results come from parse_result and records from parse_record
     Fails with: never fails for parsed results and records
@@ -887,22 +1050,27 @@ def render_report(results: List[Dict[str, object]], built: str,
         partial += is_partial
         batch_rows.append(_batch_row(batch, record, by_run, is_partial))
     rows += [(run, _report_row(result, run in cut)) for run, result in by_run.items()]
-    counts = "counted: 0; not checked: %d" % len(results)
+    counted = [_counted(result) for result in by_run.values()]
+    counts = "counted: %d; not checked: %d" % (
+        counted.count("yes"), counted.count("no (%s)" % NOT_CHECKED))
+    contaminated = counted.count("no (contaminated)")
+    if contaminated:
+        counts += "; contaminated: %d" % contaminated
     if missing:
         counts += "; no result file: %d" % missing
     lines = [
         "# Benchmark report",
         "",
         "- Built: " + built,
-        # Version 1 has no value that lets a run count.
         "- Runs: %d (%s)" % (len(rows), counts),
     ]
     if partial:
         lines.append("- Partial: %d of %d batch(es)" % (partial, len(batch_rows)))
+    lines.append("")
+    if all(result["contamination"] == NOT_CHECKED and result["deliverable"] == NOT_CHECKED
+           for result in results):
+        lines += ["No run counts yet: contamination and the deliverable are not checked.", ""]
     lines += [
-        "",
-        "No run counts yet: contamination and the deliverable are not checked.",
-        "",
         "| Run | Arm | Task | Started | End | Hidden tests | Accepted | Cost (US$) "
         "| Budget (US$) | Wall (s) | Plugin | Models | Counted |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
@@ -1183,11 +1351,9 @@ def _deliver(job: _Job, record: Dict[str, object],
             _withdraw_run(job.results_dir, record)
             raise BenchError("the CLI could not be started") from None
         outcome = read_stream(stream, timed_out, exit_code)
-        try:
-            place_hidden_tests(task, workspace)
-            passed: Optional[int] = score(task, workspace)
-        except OSError:     # shutil.Error is a subclass
-            passed = None
+        # Before the hidden tests run the delivered code, which could change the stream.
+        found = contamination(stream, markers(task))
+        deliverable, passed = _score_delivery(job.arm, task, workspace, run_dir)
         total = len(task.hidden_tests)
         result: Dict[str, object] = {
             "version": VERSION,
@@ -1205,8 +1371,8 @@ def _deliver(job: _Job, record: Dict[str, object],
             "hidden_total": total,
             "hidden_passed": passed,
             "accepted": outcome.end == "finished" and passed == total,
-            "contamination": NOT_CHECKED,
-            "deliverable": NOT_CHECKED,
+            "contamination": found,
+            "deliverable": deliverable,
         }
         try:
             path = write_result(job.results_dir, result)

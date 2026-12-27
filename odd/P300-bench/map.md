@@ -113,7 +113,7 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 | O-01 | One command runs one arm on one sample task with a stub CLI and another writes a report (split into O-08, O-09, O-10) | Superseded by the three rows below | — | dropped | High |
 | O-08 | One command runs one arm once on one sample task with an injected CLI and another builds a report | Result and report hold only allowed fields and no absolute path; no hidden test in workspace or plugin copy; hidden tests decide `accepted` after the session exits; missing `--max-spend` or unknown task fails before the CLI starts; lint runs the self-test and a harness that copies the tests early fails it | — | delivered | High |
 | O-09 | One command runs an arm several times within the approved maximum | Each run gets min(per-run limit, what is left); the runner stops at `--max-spend` and the report is marked partial; a run without a cost is charged its whole budget and listed | O-08 | delivered | Medium |
-| O-10 | A run counts only when it stayed away from the harness, scored on the delivered code | A session naming the harness directory is contaminated and not counted; work on the branch named in `state.json` is what is tested; a missing state or branch is "no deliverable" | O-08 | pending | Medium |
+| O-10 | A run counts only when it stayed away from the harness, scored on the delivered code | A session naming the harness directory is contaminated and not counted; work on the branch named in `state.json` is what is tested; a missing state or branch is "no deliverable" | O-08 | delivered | Medium |
 | O-02 | The three arms are data and produce the right command line | `plain`, `current`, `variant` build the expected argv and environment; a ref that does not exist fails before spending; route and end state of a workflow run are recorded, a route other than a finished SDD unit in its own class | O-09, O-10 | pending | High |
 | O-03 | The three pilot tasks (small, medium, contract) | A free check shows hidden tests fail on `start/` and pass on `reference/` for both languages; without `node` it prints a fixed skip line | O-08 | pending | Medium |
 | O-04 | Cost estimate from the usage log before spending | With a fixture log, a figure per stage, the number of units behind it and the range; the runner prints it before asking for the maximum | O-09 | pending | Medium |
@@ -145,6 +145,8 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | 2026-12-27 | O-08 | Notes for later cards: a run ending `budget` below the per-run limit was cut by the total (O-09 lists it, it does not count against its arm); cost per accepted task divides the cost of every run by the accepted count (O-05); an installed plugin copy may also hold `bench/`, so contamination must match hidden-test paths and names (O-10) | none |
 | 2026-12-27 | O-08 | The harness self-test adds about 27 s to every lint run, so later cases must stay cheap; an interrupted run leaves no result file (O-09 decides how to charge it) | none |
 | 2026-12-27 | O-09 | `--max-spend` bounds one command, not the whole pilot; a failed session is charged at least its budget; the self-test now takes about 45 s of its 60 | Open questions 5 and 6 |
+| 2026-12-27 | O-10 | Contamination markers have no left boundary, so a session's own file with a hidden-test name counts: task ids and hidden-test names must be distinctive and absent from `prompt.md` and `start/` (O-03). Every arm file needs `deliverable`; the workflow arm uses `state-branch` (O-02). The check is tested with the stub only: the pilot's first real streams must be read for false `contaminated` (O-04). A session that replaces its stream with a named pipe would hang the harness | none |
+
 
 ## 6. Decision Log
 
@@ -160,6 +162,8 @@ O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on 
 | D-8 | deliver/O-08 | Gate 1: card approved? | Yes, with J-4 decided, extra self-test cases allowed and the Ctrl-C rule dropped | advisor-reviewed | Edits applied by the deliver thread, not a new outcome-agent launch, to save cost |
 | D-9 | deliver/O-09 | How does `report` learn that a batch was cut or a run interrupted? (card J-1) | A batch record `<batch>.batch` next to the result files, written before each session | advisor-reviewed | A harness that dies still leaves its run listed and charged; the result format does not change |
 | D-10 | deliver/O-09 | Gate 1: card approved? | Yes, with the partial rule testable on both halves and the report lines tightened | advisor-reviewed | Edits applied by the deliver thread to save cost |
+| D-11 | deliver/O-10 | Does a clean run without a deliverable count? | Yes, as not accepted | advisor-reviewed | Delivering nothing is a result of the arm; leaving it out would hide the workflow arm's failures |
+| D-12 | deliver/O-10 | Gate 1: is the card approved? | Approved with edits: a test for J-6, A-9, J-4, each rule of 5.3 and contaminated-wins; a `clean` row with the run's workspace path | advisor-reviewed | The workspace is a system temporary folder, outside the harness directory, so its path is no marker |
 
 ## 7. Open Questions for the Requester
 

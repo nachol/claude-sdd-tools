@@ -6614,6 +6614,8 @@ BENCH_CASES: Tuple[str, ...] = (
     "accept-budget", "accept-no-result", "accept-timeout", "privacy", "report-rejects",
     "reject-max-spend", "reject-task", "reject-arm", "reject-arm-flag", "reject-ref",
     "batch-budgets", "batch-stops", "batch-no-cost", "batch-interrupted", "reject-batch-options",
+    "contaminated-run", "delivered-branch", "no-deliverable", "deliverable-git-fails",
+    "reject-arm-deliverable",
 )
 BENCH_MUTANT = "mutant early-hidden"
 
