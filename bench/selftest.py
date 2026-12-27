@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline self-test of bench/bench.py (card O-08, sections 2 and 5).
+"""Offline self-test of bench/bench.py (cards O-08 and O-09, sections 2 and 5).
 
 Usage: python3 -I -B bench/selftest.py [--bench <path>] [--only <case>]
 
@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
@@ -345,8 +346,14 @@ class Case:
             return []
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
-    def result_files(self) -> List[Path]:
+    def all_files(self) -> List[Path]:
         return sorted(self.results.iterdir()) if self.results.is_dir() else []
+
+    def result_files(self) -> List[Path]:
+        return [path for path in self.all_files() if path.name.endswith(".json")]
+
+    def batch_files(self) -> List[Path]:
+        return [path for path in self.all_files() if path.name.endswith(".batch")]
 
     def one_result(self, done: Done) -> Dict[str, Any]:
         """The one result file of a run that exited 0."""
@@ -377,7 +384,7 @@ class Case:
         """AC-6: exit 2, one line, no call of the stub, no result file, no run folder."""
         self.rejected(self.run(**options), what)
         check(not self.calls(), f"{what}: the stub was called")
-        check(not self.result_files(), f"{what}: a file is in the results folder")
+        check(not self.all_files(), f"{what}: a file is in the results folder")
         self.nothing_left()
 
 
@@ -584,9 +591,17 @@ def case_privacy(case: Case) -> None:
         equal(sorted(values), sorted(MODEL_KEYS), f"keys of model {name}")
     equal(data["models"]["other"]["input_tokens"], 5, "input tokens of the other models")
     equal(data["plugin_version"], None, "plugin_version that is not X.Y.Z")
+    records = case.batch_files()
+    equal(len(records), 1, "batch records")
+    # Before `report`, which would refuse a record with a key it does not know.
+    record = records[0].read_text(encoding="utf-8")
+    for label, value in (("path", leaked), ("token", token), ("home folder", str(case.home)),
+                         ("case folder", str(case.root))):
+        check(value not in record, f"the batch record holds the {label}")
     lines = report_lines(case, 1)
     check(any("| unknown (" in line for line in lines), "the report has no unknown plugin row")
     texts = {"result file": case.result_files()[0].read_text(encoding="utf-8"),
+             "batch record": record,
              "report": "\n".join(lines)}
     forbidden = {"path": leaked, "token": token, "case folder": str(case.root),
                  "temporary folder": tempfile.gettempdir(), "home folder": str(case.home),
@@ -595,6 +610,7 @@ def case_privacy(case: Case) -> None:
     case.results = case.root / "control"
     case.one_result(case.run("pass"))
     control = (case.result_files()[0].read_text(encoding="utf-8")
+               + "".join(path.read_text(encoding="utf-8") for path in case.batch_files())
                + "\n".join(report_lines(case, 1, "control.md")))
     if platform.node() in control:
         del forbidden["host name"]
@@ -1007,7 +1023,7 @@ def case_cli_not_startable(case: Case) -> None:
     program.chmod(0o755)
     case.rejected(case.run(cli=shlex.quote(str(program))), "CLI with invalid content")
     check(not case.calls(), "the stub was called")
-    equal(case.result_files(), [], "result files")
+    equal(case.all_files(), [], "files in the results folder")
     case.nothing_left()
 
 
@@ -1210,6 +1226,12 @@ def case_budget_text(case: Case) -> None:
     argv = case.calls()[0]["argv"]
     equal(argv[argv.index("--max-budget-usd") + 1], "1.5", "--max-budget-usd")
     equal(data["budget_usd"], 1.5, "budget_usd")
+    # The same text when it is the maximum that sets the budget.
+    (case.stub / "calls.jsonl").unlink()
+    case.results = case.root / "by-maximum"
+    case.one_result(case.run(max_spend="1.5", extra=("--run-limit", "2")))
+    argv = case.calls()[0]["argv"]
+    equal(argv[argv.index("--max-budget-usd") + 1], "1.5", "--max-budget-usd from the maximum")
 
 
 def case_defaults(case: Case) -> None:
@@ -1404,6 +1426,552 @@ def case_report_write_fails(case: Case) -> None:
     check(not out.exists(), "a partial report is left")
 
 
+# -- several runs within a maximum (card O-09) ------------------------------------------------
+
+BATCH_HEAD = (
+    "| Batch | Arm | Task | Results | Maximum (US$) | Run limit (US$) | Charged (US$) | State |"
+)
+BATCH_RULE = "|---|---|---|---|---|---|---|---|"
+
+
+def batch_run(case: Case, scenario: str, runs: int, max_spend: str,
+              run_limit: Optional[str] = None, **options: Any) -> Done:
+    extra = ("--runs", str(runs))
+    if run_limit is not None:
+        extra += ("--run-limit", run_limit)
+    return case.run(scenario, max_spend=max_spend, extra=extra, **options)
+
+
+def stopped_line(done: int, planned: int) -> str:
+    return f"stopped: {done} of {planned} runs, nothing left of --max-spend"
+
+
+def printed_runs(case: Case, done: Done, stopped: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The results of a `run` that exited 0, in the order of its `result:` lines."""
+    check(done.code == 0, f"run exit {done.code}, want 0: {last_line(done.err)}")
+    names = [line[len("result: "):] for line in done.out.splitlines()
+             if line.startswith("result: ")]
+    want = "".join(f"result: {name}\n" for name in names)
+    equal(done.out, want + (stopped + "\n" if stopped else ""), "stdout")
+    equal(sorted(names), [path.name for path in case.result_files()], "result files")
+    return [json.loads((case.results / name).read_text(encoding="utf-8")) for name in names]
+
+
+def budgets(case: Case) -> List[str]:
+    """The --max-budget-usd text of each call of the stub."""
+    return [call["argv"][call["argv"].index("--max-budget-usd") + 1] for call in case.calls()]
+
+
+def check_record(case: Case, planned: int, maximum: float, limit: float,
+                 runs: List[Tuple[Optional[str], float]]) -> List[str]:
+    """The one record of 5.2; `runs` holds (run name or None for any, budget). Returns the
+    names."""
+    paths = case.batch_files()
+    equal(len(paths), 1, "batch records")
+    data = json.loads(paths[0].read_text(encoding="utf-8"))
+    equal(sorted(data), sorted(("version", "arm", "task", "planned", "max_spend_usd",
+                                "run_limit_usd", "runs")), "record keys")
+    equal((data["version"], data["arm"], data["task"], data["planned"]),
+          (1, ARM_ID, TASK_ID, planned), "version, arm, task, planned")
+    check(data["max_spend_usd"] == maximum and data["run_limit_usd"] == limit,
+          f"record amounts: {data['max_spend_usd']!r}, {data['run_limit_usd']!r}")
+    check(all(sorted(item) == ["budget_usd", "run"] for item in data["runs"]),
+          "keys of the record's runs")
+    names = [item["run"] for item in data["runs"]]
+    equal(len(names), len(runs), "runs in the record")
+    for item, (name, budget) in zip(data["runs"], runs):
+        check(re.fullmatch(RUN_PATTERN, item["run"]) and name in (None, item["run"]),
+              f"run in the record: {item['run']!r}, want {name!r}")
+        check(item["budget_usd"] == budget, f"budget in the record: {item['budget_usd']!r}")
+    equal(len(set(names)), len(names), "different runs in the record")
+    equal(paths[0].name, names[0] + ".batch", "record name")
+    return names
+
+
+def run_row(data: Dict[str, Any], end: Optional[str] = None) -> str:
+    def money(value: Optional[float]) -> str:
+        return "unknown" if value is None else "%.2f" % value
+
+    plugin = "none" if data["plugin_commit"] is None else "%s (%s)" % (
+        data["plugin_version"], data["plugin_commit"][:7])
+    passed = "unknown" if data["hidden_passed"] is None else data["hidden_passed"]
+    return "| " + " | ".join((
+        data["run"], data["arm"], data["task"], data["started_at"], end or data["end"],
+        f"{passed}/{data['hidden_total']}", "yes" if data["accepted"] else "no",
+        money(data["cost_usd"]), money(data["budget_usd"]), "%.1f" % data["wall_s"], plugin,
+        ", ".join(sorted(data["models"])) or "none", "no (not checked)")) + " |"
+
+
+def missing_row(run: str, budget: str) -> str:
+    started = datetime.strptime(run[:16], "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (f"| {run} | {ARM_ID} | {TASK_ID} | {started} | no result file | unknown | no "
+            f"| unknown | {budget} | unknown | unknown | unknown | no (no result file) |")
+
+
+def batch_row(batch: str, results: str, maximum: str, limit: str, charged: str,
+              state: str) -> str:
+    return (f"| {batch} | {ARM_ID} | {TASK_ID} | {results} | {maximum} | {limit} | {charged} "
+            f"| {state} |")
+
+
+def check_report(case: Case, runs_line: str, partial: Optional[str], rows: List[str],
+                 batches: List[str], count: Optional[int] = None) -> None:
+    """The whole report, line by line. `rows` are sorted here, by the run name they start with.
+
+    `count` is the number of `report: N run(s)`; None when the card does not say it (a run
+    without a result file)."""
+    out = case.root / "batch-report.md"
+    if out.exists():
+        out.unlink()
+    done = case.report(out)
+    check(done.code == 0, f"report exit {done.code}, want 0: {last_line(done.err)}")
+    if count is None:
+        check(re.fullmatch(r"report: \d+ run\(s\)\n", done.out), f"stdout: {done.out!r}")
+    else:
+        equal(done.out, f"report: {count} run(s)\n", "stdout")
+    lines = out.read_text(encoding="utf-8").rstrip("\n").split("\n")
+    built = lines[2] if len(lines) > 2 else ""
+    check(re.fullmatch(r"- Built: \d{4}-\d{2}-\d{2}(, UTC)?", built), f"third line: {built!r}")
+    want = ["# Benchmark report", "", built, runs_line]
+    want += [partial] if partial else []
+    want += ["", "No run counts yet: contamination and the deliverable are not checked.", "",
+             TABLE_HEAD, TABLE_RULE, *sorted(rows), "", "## Batches", "", BATCH_HEAD,
+             BATCH_RULE, *batches]
+    for number, (got, expected) in enumerate(zip(lines, want), start=1):
+        check(got == expected, f"report line {number}: got {got!r}, want {expected!r}")
+    equal(len(lines), len(want), "number of report lines")
+
+
+def one_call_cli(case: Case, before: str) -> str:
+    """A --cli that runs the shell command `before`, then the stub."""
+    program = case.root / "wrapped-cli"
+    write(program, f'#!/bin/sh\n{before}\nexec {STUB_CLI} "$@"\n')
+    program.chmod(0o755)
+    return shlex.quote(str(program))
+
+
+def ended_after_one(case: Case, done: Done, code: int, budget: float) -> str:
+    """A batch of which only the first session ran, and only that run is in the record."""
+    check(done.code == code, f"run exit {done.code}, want {code}: {last_line(done.err)}")
+    equal(len(case.calls()), 1, "calls of the stub")
+    files = case.result_files()
+    equal(len(files), 1, "result files")
+    check_record(case, 2, 1.0, budget, [(files[0].stem, budget)])
+    equal(len(case.all_files()), 2, "files in the results folder")
+    case.nothing_left()
+    return files[0].name
+
+
+def failed_after_one(case: Case, done: Done, budget: float) -> None:
+    name = ended_after_one(case, done, 1, budget)
+    equal(done.out, f"result: {name}\n", "stdout")
+    lines = done.err.splitlines()
+    check(len(lines) == 1 and lines[0].startswith("bench: "),
+          f"stderr is not one 'bench: ' line: {clip(done.err)}")
+
+
+def case_batch_budgets(case: Case) -> None:
+    done = batch_run(case, "cost:0.30", 3, "1.00", "0.50")
+    results = printed_runs(case, done)
+    equal(len(results), 3, "runs")
+    equal(budgets(case), ["0.50", "0.50", "0.40"], "budgets of the sessions")
+    calls = case.calls()
+    equal(len({call["cwd"] for call in calls}), 3, "different workspaces")
+    for call in calls:
+        equal((call["commits"], call["status"]), ("1", ""), "commits and status of a workspace")
+        equal(call["files"].get("workspace/median.py"), sha(SAMPLE / "start" / "median.py"),
+              "workspace/median.py at the start of a session")
+    equal([data["budget_usd"] for data in results], [0.5, 0.5, 0.4], "budget_usd")
+    names = check_record(case, 3, 1.0, 0.5,
+                         [(data["run"], data["budget_usd"]) for data in results])
+    check_report(case, "- Runs: 3 (counted: 0; not checked: 3)", None,
+                 [run_row(data) for data in results],
+                 [batch_row(names[0], "3/3", "1.00", "0.50", "0.90", "complete")], 3)
+    case.nothing_left()
+
+
+def case_batch_stops(case: Case) -> None:
+    done = batch_run(case, "cost:0.42,budget:1.10", 3, "1.50")
+    results = printed_runs(case, done, stopped_line(2, 3))
+    equal(budgets(case), ["1.50", "1.08"], "budgets of the sessions")
+    equal([data["end"] for data in results], ["finished", "budget"], "ends")
+    batch = results[0]["run"]
+    check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", "- Partial: 1 of 1 batch(es)",
+                 [run_row(results[0]), run_row(results[1], "budget (maximum)")],
+                 [batch_row(batch, "2/3", "1.50", "1.50", "1.52", "partial")], 2)
+    case.nothing_left()
+
+
+def case_batch_cut_last(case: Case) -> None:
+    done = batch_run(case, "cost:0.60,budget:0.41", 2, "1.00")
+    results = printed_runs(case, done)
+    equal(budgets(case), ["1.00", "0.40"], "budgets of the sessions")
+    check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", "- Partial: 1 of 1 batch(es)",
+                 [run_row(results[0]), run_row(results[1], "budget (maximum)")],
+                 [batch_row(results[0]["run"], "2/2", "1.00", "1.00", "1.01", "partial")], 2)
+
+
+def case_batch_no_cost(case: Case) -> None:
+    done = batch_run(case, "no-result", 3, "1.00", "0.50")
+    results = printed_runs(case, done, stopped_line(2, 3))
+    equal(budgets(case), ["0.50", "0.50"], "budgets of the sessions")
+    equal([data["cost_usd"] for data in results], [None, None], "cost_usd")
+    check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", "- Partial: 1 of 1 batch(es)",
+                 [run_row(data) for data in results],
+                 [batch_row(results[0]["run"], "2/3", "1.00", "0.50", "1.00", "partial")], 2)
+    case.nothing_left()
+
+
+def case_batch_interrupted(case: Case) -> None:
+    command = case.bench_command(
+        ["run", "--arm", ARM_ID, "--task", TASK_ID, "--max-spend=1.00", "--runs", "3",
+         "--run-limit", "0.50", "--arms-dir", str(ARMS), "--tasks-dir", str(TASKS),
+         "--results-dir", str(case.results), "--plugin-repo", str(case.plugin())])
+    process = subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, cwd=str(case.root),
+        env=case.environment("cost:0.42,hang", None), start_new_session=True,
+        preexec_fn=default_signals)
+    try:
+        ready = case.stub / "ready"
+        deadline = time.monotonic() + 10
+        while not ready.exists() and time.monotonic() < deadline and process.poll() is None:
+            time.sleep(0.02)
+        check(ready.exists(), f"the second session did not start (exit {process.poll()})")
+        first = [path.stem for path in case.result_files()]
+        equal(len(first), 1, "result files while the second session runs")
+        running = check_record(case, 3, 1.0, 0.5, [(first[0], 0.5), (None, 0.5)])
+        process.send_signal(signal.SIGTERM)
+        code = process.wait(timeout=10)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        left = gone(case) if (case.stub / "session.pids").exists() else []
+    equal(code, 143, "exit code")
+    equal(left, [], "processes still alive")
+    equal([path.stem for path in case.result_files()], first, "result files")
+    check_record(case, 3, 1.0, 0.5, [(name, 0.5) for name in running])
+    case.nothing_left()
+    data = json.loads(case.result_files()[0].read_text(encoding="utf-8"))
+    check_report(case, "- Runs: 2 (counted: 0; not checked: 1; no result file: 1)",
+                 "- Partial: 1 of 1 batch(es)",
+                 [run_row(data), missing_row(running[1], "0.50")],
+                 [batch_row(running[0], "1/3", "1.00", "0.50", "0.92", "partial")])
+
+
+def case_reject_batch_options(case: Case) -> None:
+    # Accepted first: a harness without the options refuses everything below as unknown.
+    refused_results, case.results = case.results, case.root / "accepted"
+    done = batch_run(case, "cost:0.30", 20, "0.01", "0.01")
+    check(done.code == 0, f"valid --runs and --run-limit: exit {done.code}: {last_line(done.err)}")
+    equal((len(case.calls()), len(case.result_files())), (1, 1), "calls and result files")
+    (case.stub / "calls.jsonl").unlink()
+    case.results = refused_results
+    for value in ("0", "21", "-1", "1.5", "abc", "", " 2", "1e1"):
+        case.refused_run(f"--runs {value!r}", extra=("--runs=" + value,))
+    for value in ("", "0", "0.00", "-1", "1.234", "1,5", "1e2", "abc", "123456", " 1", ".5",
+                  "nan"):
+        case.refused_run(f"--run-limit {value!r}", extra=("--run-limit=" + value,))
+
+
+def case_batch_late_failure(case: Case) -> None:
+    # The CLI removes itself, so the second start fails.
+    program = case.root / "wrapped-cli"
+    cli = one_call_cli(case, "/bin/rm -- " + shlex.quote(str(program)))
+    failed_after_one(case, batch_run(case, "cost:0.30", 2, "1.00", "0.50", cli=cli), 0.5)
+    # The first session removes the task's start/, so the second preparation fails.
+    (case.stub / "calls.jsonl").unlink()
+    case.results = case.root / "preparation"
+    tasks = case.task()
+    cli = one_call_cli(case, "/bin/rm -rf -- " + shlex.quote(str(tasks / TASK_ID / "start")))
+    failed_after_one(case, batch_run(case, "cost:0.30", 2, "1.00", "0.50", cli=cli,
+                                     tasks_dir=tasks), 0.5)
+
+
+def case_batch_result_not_written(case: Case) -> None:
+    done = batch_run(case, "cost:0.10,many-models", 3, "1.00", "0.50")
+    check(done.code == 1, f"run exit {done.code}, want 1: {last_line(done.err)}")
+    equal(len(case.calls()), 2, "calls of the stub")
+    files = case.result_files()
+    equal(len(files), 1, "result files")
+    equal(done.out, f"result: {files[0].name}\n", "stdout")
+    lines = done.err.splitlines()
+    check(len(lines) == 1 and lines[0].startswith("bench: "),
+          f"stderr is not one 'bench: ' line: {clip(done.err)}")
+    check_record(case, 3, 1.0, 0.5, [(files[0].stem, 0.5), (None, 0.5)])
+    case.nothing_left()
+
+
+def failing_record(at: int, error: str) -> str:
+    """A patch: writing the record that names `at` runs raises `error`."""
+    return ("_real = getattr(bench, 'write_record', None)\n"
+            "def _write(results_dir, record):\n"
+            f"    if len(record['runs']) == {at}:\n"
+            f"        raise {error}\n"
+            "    return _real(results_dir, record)\n"
+            "bench.write_record = _write")
+
+
+def case_batch_record_fails(case: Case) -> None:
+    script = case.patched(failing_record(2, "OSError('no space')"))
+    failed_after_one(case, batch_run(case, "cost:0.30", 2, "1.00", "0.50", bench=script), 0.5)
+    (case.stub / "calls.jsonl").unlink()
+    case.results = case.root / "first"
+    script = case.patched(failing_record(1, "bench.BenchError('the record')"))
+    case.rejected(batch_run(case, "cost:0.30", 2, "1.00", "0.50", bench=script),
+                  "the first record cannot be written")
+    check(not case.calls(), "the stub was called")
+    equal(case.all_files(), [], "files in the results folder")
+    case.nothing_left()
+
+
+def case_batch_start_fails(case: Case) -> None:
+    def again(name: str) -> None:
+        case.results = case.root / name
+        if (case.stub / "calls.jsonl").exists():
+            (case.stub / "calls.jsonl").unlink()
+
+    # A signal between the runs: the second run is never started.
+    script = case.patched(
+        "import os, signal\n"
+        "_real = bench._remove_tree\n"
+        "sent = []\n"
+        "def _remove(path):\n"
+        "    if not sent:\n"
+        "        sent.append(True)\n"
+        "        os.kill(os.getpid(), signal.SIGTERM)\n"
+        "    return _real(path)\n"
+        "bench._remove_tree = _remove")
+    done = batch_run(case, "cost:0.30", 2, "1.00", "0.50", bench=script)
+    ended_after_one(case, done, 143, 0.5)
+
+    # A signal after the record of the second run is written, before its session starts.
+    again("after-record")
+    script = case.patched(
+        "import os, signal\n"
+        "_real = getattr(bench, 'write_record', None)\n"
+        "sent = []\n"
+        "def _write(results_dir, record):\n"
+        "    _real(results_dir, record)\n"
+        "    if len(record['runs']) == 2 and not sent:\n"
+        "        sent.append(True)\n"
+        "        os.kill(os.getpid(), signal.SIGTERM)\n"
+        "bench.write_record = _write")
+    done = batch_run(case, "cost:0.30", 2, "1.00", "0.50", bench=script)
+    ended_after_one(case, done, 143, 0.5)
+
+    # The CLI of the first run cannot start: the record without runs is removed.
+    again("no-start")
+    program = case.root / "broken-cli"
+    program.write_bytes(b"\x00\x01 this is no program\n")
+    program.chmod(0o755)
+    done = batch_run(case, "cost:0.30", 2, "1.00", "0.50", cli=shlex.quote(str(program)))
+    case.rejected(done, "CLI of the first run cannot start")
+    equal(case.all_files(), [], "files in the results folder")
+    case.nothing_left()
+
+
+def make_record(batch: str, runs: List[Tuple[str, float]], **changes: Any) -> Dict[str, Any]:
+    data: Dict[str, Any] = {
+        "version": 1, "arm": ARM_ID, "task": TASK_ID, "planned": 2, "max_spend_usd": 3.0,
+        "run_limit_usd": 1.5, "runs": [{"run": run, "budget_usd": usd} for run, usd in runs],
+    }
+    assert not runs or runs[0][0] == batch
+    data.update(changes)
+    return data
+
+
+def case_report_record_only(case: Case) -> None:
+    case.results.mkdir()
+    write(case.results / (SECOND_RUN + ".batch"),
+          json.dumps(make_record(SECOND_RUN, [(SECOND_RUN, 0.5)])))
+    lost = missing_row(SECOND_RUN, "0.50")
+    lost_batch = batch_row(SECOND_RUN, "0/2", "3.00", "1.50", "0.50", "partial")
+    check_report(case, "- Runs: 1 (counted: 0; not checked: 0; no result file: 1)",
+                 "- Partial: 1 of 1 batch(es)", [lost], [lost_batch], 1)
+    # A second batch, complete: one row per record in the order of the batch names.
+    data = make_result(FIRST_RUN)
+    write(case.results / (FIRST_RUN + ".json"), json.dumps(data))
+    write(case.results / (FIRST_RUN + ".batch"),
+          json.dumps(make_record(FIRST_RUN, [(FIRST_RUN, 1.5)], planned=1)))
+    check_report(case, "- Runs: 2 (counted: 0; not checked: 1; no result file: 1)",
+                 "- Partial: 1 of 2 batch(es)", [run_row(data), lost],
+                 [batch_row(FIRST_RUN, "1/1", "3.00", "1.50", "0.42", "complete"), lost_batch], 2)
+    # The row of a run without a result file keeps its place: before a later run with one.
+    case.results = case.root / "order"
+    case.results.mkdir()
+    write(case.results / (FIRST_RUN + ".batch"),
+          json.dumps(make_record(FIRST_RUN, [(FIRST_RUN, 0.5)])))
+    write(case.results / (SECOND_RUN + ".json"), json.dumps(make_result(SECOND_RUN)))
+    out = case.root / "order.md"
+    equal(case.report(out).code, 0, "report exit")
+    text = out.read_text(encoding="utf-8")
+    check(0 <= text.find(missing_row(FIRST_RUN, "0.50")) < text.find(run_row(make_result(SECOND_RUN))),
+          "the run without a result file is not before the later run")
+
+
+def case_batch_withdraw_fails(case: Case) -> None:
+    # A signal before the second session, and the record cannot be written again to remove it.
+    script = case.patched(
+        "import os, signal\n"
+        "_real = bench.write_record\n"
+        "sent = []\n"
+        "def _write(results_dir, record):\n"
+        "    if sent:\n"
+        "        raise OSError('no')\n"
+        "    _real(results_dir, record)\n"
+        "    if len(record['runs']) == 2:\n"
+        "        sent.append(True)\n"
+        "        os.kill(os.getpid(), signal.SIGTERM)\n"
+        "bench.write_record = _write")
+    done = batch_run(case, "cost:0.30", 2, "1.00", "0.50", bench=script)
+    equal(done.code, 143, "exit code")
+    equal(done.err.strip(), "bench: the batch record still names a run that did not start",
+          "stderr")
+    equal(len(case.calls()), 1, "calls of the stub")
+    first = case.result_files()[0].stem
+    record = json.loads((case.results / (first + ".batch")).read_text(encoding="utf-8"))
+    equal(len(record["runs"]), 2, "runs in the record")
+
+
+def case_batch_record_rejects(case: Case) -> None:
+    first = make_result(FIRST_RUN)
+    # Ended on its budget, which was the whole run limit: not cut by the maximum.
+    second = make_result(SECOND_RUN, end="budget", cost_usd=1.5, accepted=False)
+    for data in (first, second):
+        write(case.results / (data["run"] + ".json"), json.dumps(data))
+    good = make_record(FIRST_RUN, [(FIRST_RUN, 1.5), (SECOND_RUN, 1.5)])
+    path = case.results / (FIRST_RUN + ".batch")
+    write(path, json.dumps(good))
+    check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", None,
+                 [run_row(first), run_row(second)],
+                 [batch_row(FIRST_RUN, "2/2", "3.00", "1.50", "1.92", "complete")], 2)
+
+    marker = "LEAKED_VALUE_" + secrets.token_hex(8).upper()
+    text = json.dumps(good)
+    entry = good["runs"][0]
+    other = good["runs"][1]
+
+    def changed(**changes: Any) -> bytes:
+        return json.dumps(dict(good, **changes)).encode("utf-8")
+
+    def with_entry(**changes: Any) -> bytes:
+        return changed(runs=[dict(entry, **changes), other])
+
+    variants = {
+        "extra key": changed(note=marker),
+        "missing key": json.dumps(
+            {key: value for key, value in good.items() if key != "planned"}).encode(),
+        "version 2": changed(version=2),
+        "version true": changed(version=True),
+        "arm": changed(arm="../" + marker),
+        "task": changed(task=marker),
+        "planned 0": changed(planned=0),
+        "planned 21": changed(planned=21),
+        "planned true": changed(planned=True, runs=[entry]),
+        "planned float": changed(planned=2.0),
+        "maximum 0": changed(max_spend_usd=0),
+        "maximum text": changed(max_spend_usd=marker),
+        "maximum NaN": changed(max_spend_usd=float("nan")),
+        "limit 0": changed(run_limit_usd=0),
+        "limit true": changed(run_limit_usd=True),
+        "limit infinity": changed(run_limit_usd=float("inf")),
+        "no runs": changed(runs=[]),
+        "runs above planned": changed(planned=1),
+        "runs no list": changed(runs=marker),
+        "entry no object": changed(runs=[FIRST_RUN]),
+        "entry extra key": with_entry(note=marker),
+        "entry without budget": changed(runs=[{"run": FIRST_RUN}, other]),
+        "entry run": changed(runs=[entry, dict(other, run=marker)]),
+        "entry run twice": changed(runs=[entry, entry]),
+        "first run is not the batch": changed(runs=[other, entry]),
+        "budget 0": with_entry(budget_usd=0),
+        "budget true": with_entry(budget_usd=True),
+        "budget text": with_entry(budget_usd=marker),
+        "a list": b"[1]",
+        "not JSON": marker.encode("ascii"),
+        "not UTF-8": b"\xff" + text.encode("utf-8"),
+        "too large": (text + " " * RESULT_MAX_BYTES).encode("utf-8"),
+    }
+    out = case.root / "rejected.md"
+
+    def refused(what: str) -> None:
+        line = case.rejected(case.report(out), what)
+        check(marker not in line, f"{what}: the message holds a value of the file")
+        check(str(case.root) not in line, f"{what}: the message holds an absolute path")
+        check(not out.exists(), f"{what}: a report was written")
+
+    for what in ("extra key", "not JSON", "too large"):
+        path.write_bytes(variants[what])
+        refused(what)
+    path.write_bytes(text.encode("utf-8"))
+    write(case.results / (marker + ".batch"), text)
+    refused("a record that is not named after its first run")
+
+    folder = case.root / "variants"
+    folder.mkdir()
+    for what, body in dict(variants, valid=text.encode("utf-8")).items():
+        (folder / what).write_bytes(body)
+    got = case.probe(
+        "from pathlib import Path\n"
+        f"for path in sorted(Path({str(folder)!r}).iterdir()):\n"
+        "    try:\n"
+        f"        bench.parse_record(path.read_bytes(), {FIRST_RUN!r})\n"
+        "    except bench.BenchError as error:\n"
+        f"        if {marker!r} in str(error):\n"
+        "            print('value in the message: ' + path.name)\n"
+        "        continue\n"
+        "    print(path.name)\n")
+    equal(got.splitlines(), ["valid"], "records that parse_record accepts")
+
+
+def case_batch_amounts(case: Case) -> None:
+    # (limit, maximum, charged) -> budget
+    budget_table = (
+        ("0.50", "1.00", "0", "0.50"),
+        ("0.50", "1.00", "0.60", "0.40"),
+        ("1.50", "1.50", "0.4212", "1.07"),          # 1.0788, rounded down
+        ("0.50", "1.00", "0.99", "0.01"),
+        ("0.50", "1.00", "0.991", None),             # 0.009 left
+        ("0.50", "1.00", "1.00", None),
+        ("0.50", "1.00", "1.10", None),
+    )
+    # (budget, end or None for no result, cost) -> charged
+    charge_table = (
+        ("0.50", None, None, "0.50"),
+        ("0.50", "no-result", None, "0.50"),
+        ("0.50", "finished", 0.4212, "0.4212"),
+        ("0.50", "finished", 0.0, "0"),
+        ("1.08", "budget", 1.10, "1.10"),            # a cost above the budget
+        ("0.50", "timeout", 0.19, "0.50"),
+        ("0.50", "timeout", 0.60, "0.60"),
+        ("0.50", "timeout", None, "0.50"),
+        ("0.50", "error", 0.01, "0.50"),             # killed after an early result
+    )
+    results = [None if end is None else
+               make_result(FIRST_RUN, end=end, cost_usd=cost, budget_usd=float(budget),
+                           accepted=end == "finished")
+               for budget, end, cost, _ in charge_table]
+    out = case.probe(
+        "import json\n"
+        "from decimal import Decimal as D\n"
+        "def show(value):\n"
+        "    print(value if value is None or isinstance(value, D) else 'no Decimal')\n"
+        f"for limit, maximum, charged, _ in {budget_table!r}:\n"
+        "    show(bench.next_budget(D(limit), D(maximum), D(charged)))\n"
+        f"results = json.loads({json.dumps(results)!r})\n"
+        f"for (budget, _, _, _), result in zip({charge_table!r}, results):\n"
+        "    show(bench.charge(D(budget), result))\n")
+    got = out.splitlines()
+    equal(len(got), len(budget_table) + len(charge_table), "lines of the probe")
+    for text, row in zip(got, budget_table + charge_table):
+        want = row[-1]
+        check(text == "None" if want is None
+              else text not in ("None", "no Decimal") and Decimal(text) == Decimal(want),
+              f"{row[:-1]}: got {text}, want {want}")
+
+
 CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("run-result", case_run_result),
     ("report", case_report),
@@ -1470,6 +2038,20 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("lint-files", case_lint_files),
     ("unreadable-folders", case_unreadable_folders),
     ("report-write-fails", case_report_write_fails),
+    ("batch-budgets", case_batch_budgets),
+    ("batch-stops", case_batch_stops),
+    ("batch-cut-last", case_batch_cut_last),
+    ("batch-no-cost", case_batch_no_cost),
+    ("batch-interrupted", case_batch_interrupted),
+    ("reject-batch-options", case_reject_batch_options),
+    ("batch-late-failure", case_batch_late_failure),
+    ("batch-result-not-written", case_batch_result_not_written),
+    ("batch-record-fails", case_batch_record_fails),
+    ("batch-start-fails", case_batch_start_fails),
+    ("batch-withdraw-fails", case_batch_withdraw_fails),
+    ("report-record-only", case_report_record_only),
+    ("batch-record-rejects", case_batch_record_rejects),
+    ("batch-amounts", case_batch_amounts),
 )
 
 

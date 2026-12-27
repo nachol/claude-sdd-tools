@@ -6613,6 +6613,7 @@ BENCH_CASES: Tuple[str, ...] = (
     "run-result", "report", "isolation", "accept-pass", "accept-wrong", "accept-error",
     "accept-budget", "accept-no-result", "accept-timeout", "privacy", "report-rejects",
     "reject-max-spend", "reject-task", "reject-arm", "reject-arm-flag", "reject-ref",
+    "batch-budgets", "batch-stops", "batch-no-cost", "batch-interrupted", "reject-batch-options",
 )
 BENCH_MUTANT = "mutant early-hidden"
 

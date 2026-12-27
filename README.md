@@ -1538,17 +1538,21 @@ The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backl
 
 ### Benchmark
 
-[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments and an optional plugin ref), once, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
+[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments and an optional plugin ref), one or more times within a maximum spend, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
 
 ```bash
-python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd>   # one result file in bench/results/
-python3 -I bench/bench.py report --out <file>                            # report from the result files
-python3 -I -B bench/selftest.py                                          # offline self-test
+python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd> [--runs <n>] [--run-limit <usd>]   # one result file per run in bench/results/
+python3 -I bench/bench.py report --out <file>   # report from the result files
+python3 -I -B bench/selftest.py   # offline self-test
 ```
 
 - **Not usable for real runs yet:** no real arm or task is shipped (`bench/arms/` and `bench/tasks/` do not exist), so the default command exits 2 before anything is spent.
 - **No run counts yet:** contamination and the deliverable are not checked.
-- **Budget:** `--max-spend` is passed to the CLI as its budget. A run can exceed it by the response in progress when the budget is reached.
+- **Several runs:** `--runs` is 1 to 20 (default 1) and `--run-limit` is the most one run can get (default `--max-spend`).
+- **Budget:** `--max-spend` is per command; nothing carries over to the next one. Each run's budget, passed to the CLI, is the smaller of `--run-limit` and what is left, rounded down to the cent. A run that starts on only a few cents is likely to end on its budget. With less than 0.01 left, no further run starts: the command prints a `stopped:` line and exits 0. A run can exceed its budget by the response in progress when the budget is reached, so a command can pass the maximum by that much.
+- **Charging:** a run that left no cost or no result file is charged its whole budget; one that ended `timeout` or `error` is charged the larger of its budget and its cost.
+- **Batch record:** `<first run>.batch`, next to the result files, is written before each session, so `report` also lists and charges an interrupted run.
+- **Partial batches:** the report marks a batch `partial` when it has fewer result files than `--runs`, or when a run ended `budget` with a budget below the run limit (shown as `budget (maximum)`).
 - **No sandbox:** a session runs with your environment, could read files outside its workspace and could leave its process group, which is then not killed. Unattended Bash in an arm carries that risk.
 - **Signals:** SIGKILL cannot be handled, so a run stopped that way does not clean up.
 

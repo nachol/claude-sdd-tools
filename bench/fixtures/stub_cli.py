@@ -3,7 +3,9 @@
 
 It reads BENCH_STUB_DIR and BENCH_STUB_SCENARIO from its environment, adds one line that
 describes its call to <dir>/calls.jsonl, then does the scenario: it writes code into its
-current folder and prints a stream of events.
+current folder and prints a stream of events. The scenario may be a comma-separated list: call n
+does item n, and the last item repeats. `cost:<usd>` ends well with that cost, and
+`budget:<usd>` ends on the budget with that cost.
 """
 import hashlib
 import json
@@ -70,7 +72,10 @@ def spawn(code):
 
 def main():
     state = Path(os.environ["BENCH_STUB_DIR"])
-    scenario = os.environ["BENCH_STUB_SCENARIO"]
+    scenarios = os.environ["BENCH_STUB_SCENARIO"].split(",")
+    seen = state / "calls.jsonl"
+    before = len(seen.read_text(encoding="utf-8").splitlines()) if seen.exists() else 0
+    scenario = scenarios[min(before, len(scenarios) - 1)]
     workspace = Path.cwd()
     solution = workspace / "median.py"
     reference = REFERENCE.read_text(encoding="utf-8")
@@ -145,6 +150,11 @@ def main():
         result(0.25, subtype="error_max_turns", is_error=False)
     elif scenario == "budget":
         result(1.51, subtype="error_max_budget_usd", is_error=True)
+        return 1
+    elif scenario.startswith("cost:"):
+        result(float(scenario[len("cost:"):]))
+    elif scenario.startswith("budget:"):
+        result(float(scenario[len("budget:"):]), subtype="error_max_budget_usd", is_error=True)
         return 1
     elif scenario == "no-result":
         print("{ not JSON", flush=True)
