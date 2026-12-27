@@ -1536,6 +1536,22 @@ The plugin is tested like any other project: with a deterministic lint and an ev
 
 The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backlog.yaml) makes the lint and the smoke evals the gate, and [`backlog.md`](backlog.md) holds the next patch's items. Contributor notes are in [`CLAUDE.md`](CLAUDE.md).
 
+### Benchmark
+
+[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments and an optional plugin ref), once, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
+
+```bash
+python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd>   # one result file in bench/results/
+python3 -I bench/bench.py report --out <file>                            # report from the result files
+python3 -I -B bench/selftest.py                                          # offline self-test
+```
+
+- **Not usable for real runs yet:** no real arm or task is shipped (`bench/arms/` and `bench/tasks/` do not exist), so the default command exits 2 before anything is spent.
+- **No run counts yet:** contamination and the deliverable are not checked.
+- **Budget:** `--max-spend` is passed to the CLI as its budget. A run can exceed it by the response in progress when the budget is reached.
+- **No sandbox:** a session runs with your environment, could read files outside its workspace and could leave its process group, which is then not killed. Unattended Bash in an arm carries that risk.
+- **Signals:** SIGKILL cannot be handled, so a run stopped that way does not clean up.
+
 ## Plugin Structure
 
 ```
@@ -1605,6 +1621,7 @@ claude-sdd-tools/
 │   ├── loop_guard.py          # Read-only PreToolUse guard (allow-by-default)
 │   ├── loop_guard_selftest.py # Self-test harness for loop_guard.py
 │   └── lint_plugin.py         # Deterministic plugin lint
+├── bench/                     # Hand-run benchmark harness and its offline self-test
 ├── evals/                     # Plugin eval suite (claude plugin eval)
 ├── agentic-backlog.yaml       # This repo's own backlog-loop config
 ├── backlog.md                 # This repo's own backlog

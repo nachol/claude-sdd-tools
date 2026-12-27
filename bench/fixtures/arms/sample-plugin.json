@@ -1,0 +1,1 @@
+{"version": 1, "id": "sample-plugin", "args": ["--stub-arg"], "plugin_ref": "HEAD"}
