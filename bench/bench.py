@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Benchmark harness (cards O-08, O-09 and O-10): deliver one task with one arm, one or more times
-within a maximum, and report the results.
+"""Benchmark harness (cards O-02, O-08, O-09 and O-10): deliver one task with one arm, one or more
+times within a maximum, and report the results.
 
 Usage:
     bench.py run --arm <id> --task <id> --max-spend <usd>
@@ -52,8 +52,15 @@ TEST_TIMEOUT_S = 60
 GIT_TIMEOUT_S = 60
 RESULT_MAX_BYTES = 65536
 MAX_RUNS = 20
+ENTRY_ITEM = "BENCH-1"     # the one item of the backlog of an arm with `entry`
+BACKLOG_LINE = r"(?m)^(## |id:|status:|\s*depends[_-]on\s*:)"      # used with re.search
+ROUTES = ("SDD", "ODD", "unknown")
+UNIT_STATUSES = ("ready", "triaged", "in-progress", "in-review", "done", "blocked",
+                 "needs-input", "split", "unknown")
 
 _HERE = Path(__file__).resolve().parent
+_REF_FROM_OPTION = "--plugin-ref"      # a `plugin_ref` of an arm: the option of `run` names it
+_BACKLOG = "# Backlog\n\n## {title}\n\n```yaml\nid: {id}\ntitle: {title}\nstatus: ready\n```\n\n"
 _PLUGIN_EXCLUDES = (".", ":(exclude,top)bench", ":(exclude,top)odd", ":(exclude,top)evals")
 _AMOUNT_PATTERN = r"[0-9]{1,5}(\.[0-9]{1,2})?"
 _RUNS_PATTERN = r"[0-9]{1,2}"
@@ -87,7 +94,7 @@ _MODEL_KEYS = frozenset([name for name, _ in _TOKEN_KEYS] + ["cost_usd"])
 _RESULT_KEYS = (
     "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
     "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
-    "contamination", "deliverable",
+    "contamination", "deliverable", "route", "unit_status",
 )
 _RECORD_KEYS = ("version", "arm", "task", "planned", "max_spend_usd", "run_limit_usd", "runs")
 _RECORD_RUN_KEYS = frozenset(("run", "budget_usd"))
@@ -98,12 +105,13 @@ class BenchError(Exception):
 
 
 class Arm(NamedTuple):
-    """One arm: the CLI arguments and the plugin ref that deliver a task, and where the arm
-    leaves what it delivered."""
+    """One arm: the CLI arguments, the plugin ref and the entry prompt that deliver a task, and
+    where the arm leaves what it delivered."""
 
     id: str
     args: Tuple[str, ...]
     plugin_ref: Optional[str]
+    entry: Optional[str]
     deliverable: str
 
 
@@ -148,6 +156,11 @@ def _is_id(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(ID_PATTERN, value) is not None
 
 
+def _is_text_argument(value: object) -> bool:
+    """A non-empty string that cannot be taken for an option."""
+    return isinstance(value, str) and value != "" and not value.startswith("-")
+
+
 @contextlib.contextmanager
 def _path_check(what: str) -> Iterator[None]:
     """Turn a path that cannot be examined into a BenchError that names `what`, not the path.
@@ -176,7 +189,8 @@ def _load_object(path: Path, keys: Tuple[str, ...], what: str) -> Dict[str, obje
 def load_arm(arms_dir: Path, arm_id: str) -> Arm:
     """Return the arm `<arms_dir>/<arm_id>.json`.
 
-    Validates:  the rules of 5.2 of card O-08; deliverable -> one of DELIVERABLES
+    Validates:  the rules of 5.2 of card O-08; plugin_ref also `--plugin-ref`; entry -> 5.1 of
+                card O-02; deliverable -> one of DELIVERABLES
     Fails with: any difference -> BenchError
     Invariants: read-only
     """
@@ -186,7 +200,7 @@ def load_arm(arms_dir: Path, arm_id: str) -> Arm:
     with _path_check("--arms-dir"):
         if not path.is_file():
             raise BenchError("unknown arm " + arm_id)
-    data = _load_object(path, ("version", "id", "args", "plugin_ref", "deliverable"),
+    data = _load_object(path, ("version", "id", "args", "plugin_ref", "entry", "deliverable"),
                         "arm file")
     if data["id"] != arm_id:
         raise BenchError("arm file: id must equal the file name")
@@ -198,13 +212,17 @@ def load_arm(arms_dir: Path, arm_id: str) -> Arm:
             if item == flag or item.startswith(flag + "="):
                 raise BenchError("arm file: args sets the harness flag " + flag)
     ref = data["plugin_ref"]
-    if ref is not None and (not isinstance(ref, str) or not ref or ref.startswith("-")):
-        raise BenchError("arm file: plugin_ref must be null or a git ref that does not start "
-                         "with '-'")
+    if ref is not None and ref != _REF_FROM_OPTION and not _is_text_argument(ref):
+        raise BenchError("arm file: plugin_ref must be null, '--plugin-ref' or a git ref that "
+                         "does not start with '-'")
+    entry = data["entry"]
+    if entry is not None and not _is_text_argument(entry):
+        raise BenchError("arm file: entry must be null or a non-empty string that does not "
+                         "start with '-'")
     deliverable = data["deliverable"]
     if deliverable not in DELIVERABLES:
         raise BenchError("arm file: deliverable must be one of " + ", ".join(DELIVERABLES))
-    return Arm(arm_id, tuple(args), ref, deliverable)
+    return Arm(arm_id, tuple(args), ref, entry, deliverable)
 
 
 def _has_file(folder: Path) -> bool:
@@ -233,7 +251,7 @@ def _read_prompt(path: Path) -> str:
 def load_task(tasks_dir: Path, task_id: str) -> Task:
     """Return the task `<tasks_dir>/<task_id>/`.
 
-    Validates:  the rules of 5.2 of the card
+    Validates:  the rules of 5.2 of the card; prompt.md -> no line that matches BACKLOG_LINE
     Fails with: any difference -> BenchError
     Invariants: read-only
     """
@@ -264,6 +282,8 @@ def load_task(tasks_dir: Path, task_id: str) -> Task:
         if not all((folder / "hidden" / name).is_file() for name in names):
             raise BenchError("task.json: a hidden test is not a file in hidden/")
     prompt = _read_prompt(folder / "prompt.md")
+    if re.search(BACKLOG_LINE, prompt):
+        raise BenchError("task prompt.md has a line that a backlog would read as its own")
     start = folder / "start"
     if not _has_file(start):
         raise BenchError("task start/ has no file")
@@ -338,11 +358,13 @@ def _git(folder: Path, *args: str) -> bytes:
     return done.stdout
 
 
-def make_workspace(task: Task, run_dir: Path) -> Path:
-    """Copy the task's start/ to <run_dir>/workspace and commit it on `main`.
+def make_workspace(task: Task, run_dir: Path, backlog: bool = False) -> Path:
+    """Copy the task's start/ to <run_dir>/workspace and commit it on `main`. With `backlog`,
+    the commit also holds a backlog.md whose one item carries the task's prompt.
 
     Validates:  none — internal, inputs validated by `bench.py run`
-    Fails with: a git command that fails, or a copy that fails -> BenchError
+    Fails with: a git command that fails, a copy that fails, or a backlog.md that cannot be
+                created, as when start/ has one -> BenchError
     Invariants: writes only in the run folder
     """
     workspace = run_dir / "workspace"
@@ -350,6 +372,13 @@ def make_workspace(task: Task, run_dir: Path) -> Path:
         shutil.copytree(str(task.folder / "start"), str(workspace))
     except (OSError, shutil.Error):
         raise BenchError("the task's start/ folder cannot be copied") from None
+    if backlog:
+        head = _BACKLOG.format(title="Deliver the task", id=ENTRY_ITEM)
+        try:
+            with (workspace / "backlog.md").open("xb") as handle:
+                handle.write((head + task.prompt).encode("utf-8"))
+        except OSError:
+            raise BenchError("backlog.md cannot be created: start/ must not have one") from None
     _git(workspace, "init", "--quiet")
     _git(workspace, "symbolic-ref", "HEAD", "refs/heads/main")
     for key, value in (("user.name", "bench"), ("user.email", "bench@example.invalid"),
@@ -487,6 +516,44 @@ def run_session(argv: List[str], workspace: Path, stream: Path,
     return timed_out, process.returncode, seconds
 
 
+def _state_items(workspace: Path) -> Dict[str, object]:
+    """The `items` of state.json; empty when it cannot be read under the rules of 5.3 of card
+    O-10.
+
+    Validates:  state.json -> a regular file, at most STATE_MAX_BYTES, UTF-8 JSON
+    Fails with: never fails
+    Invariants: read-only
+    """
+    path = workspace / ".agentic-backlog" / "state.json"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return {}
+        with path.open("rb") as handle:
+            raw = handle.read(STATE_MAX_BYTES + 1)
+        if len(raw) > STATE_MAX_BYTES:
+            return {}
+        state = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    items = state.get("items") if isinstance(state, dict) else None
+    return items if isinstance(items, dict) else {}
+
+
+def read_unit(workspace: Path) -> Tuple[str, str]:
+    """The route and the status of the unit in state.json.
+
+    Validates:  state.json -> 5.3 of card O-02
+    Fails with: never fails; what it cannot read is `unknown`
+    Invariants: returns only values of ROUTES and UNIT_STATUSES
+    """
+    item = _state_items(workspace).get(ENTRY_ITEM)
+    if not isinstance(item, dict):
+        item = {}
+    route, status = item.get("method"), item.get("status")
+    return (route if route in ROUTES else "unknown",
+            status if status in UNIT_STATUSES else "unknown")
+
+
 def state_branch(workspace: Path) -> Optional[str]:
     """The branch that state.json names, when the workspace has it; else None.
 
@@ -495,20 +562,7 @@ def state_branch(workspace: Path) -> Optional[str]:
                 branches -> BenchError
     Invariants: read-only; no text of state.json is a git argument
     """
-    path = workspace / ".agentic-backlog" / "state.json"
-    try:
-        if path.is_symlink() or not path.is_file():
-            return None
-        with path.open("rb") as handle:
-            raw = handle.read(STATE_MAX_BYTES + 1)
-        if len(raw) > STATE_MAX_BYTES:
-            return None
-        state = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return None
-    items = state.get("items") if isinstance(state, dict) else None
-    if not isinstance(items, dict):
-        return None
+    items = _state_items(workspace)
     named = [item["branch"] for item in items.values()
              if isinstance(item, dict) and item.get("branch") is not None]
     if not named or not all(isinstance(name, str) and name == named[0] for name in named):
@@ -790,8 +844,9 @@ def parse_result(data: bytes, run: str) -> Dict[str, object]:
     """Return the result of 5.3, or raise BenchError.
 
     Validates:  data -> the table of 5.3 and the values of 5.1 of card O-10, where `none` needs
-                hidden_passed null and `workspace` and `branch` need a number; run -> equal to
-                the `run` key
+                hidden_passed null and `workspace` and `branch` need a number; route and
+                unit_status -> 5.3 of card O-02, both null or neither; run -> equal to the `run`
+                key
     Fails with: any difference -> BenchError that names the key, never its value
     Invariants: reads nothing but its arguments
     """
@@ -837,6 +892,10 @@ def parse_result(data: bytes, run: str) -> Dict[str, object]:
     if deliverable != NOT_CHECKED:
         _require((passed is None) == (deliverable == _NO_DELIVERABLE),
                  "hidden_passed for this deliverable")
+    route, status = result["route"], result["unit_status"]
+    _require(route is None or route in ROUTES, "route")
+    _require(status is None or status in UNIT_STATUSES, "unit_status")
+    _require((route is None) == (status is None), "route and unit_status")
     return result
 
 
@@ -1191,6 +1250,20 @@ def _runs(text: str) -> int:
     return int(text)
 
 
+def _plugin_ref(arm: Arm, given: Optional[str]) -> Optional[str]:
+    """The ref of the run: the one of the arm, or `given` for an arm that takes it from
+    --plugin-ref."""
+    if arm.plugin_ref != _REF_FROM_OPTION:
+        if given is not None:
+            raise BenchError("--plugin-ref is not for this arm")
+        return arm.plugin_ref
+    if given is None:
+        raise BenchError("this arm needs --plugin-ref")
+    if not _is_text_argument(given):
+        raise BenchError("--plugin-ref must be a git ref that does not start with '-'")
+    return given
+
+
 def _timeout_s(text: str) -> int:
     if not re.fullmatch(_TIMEOUT_PATTERN, text) or not 1 <= int(text) <= _TIMEOUT_MAX_S:
         raise BenchError("--timeout-s must be an integer from 1 to %d" % _TIMEOUT_MAX_S)
@@ -1269,9 +1342,10 @@ def _run(options: argparse.Namespace) -> int:
     task = load_task(tasks_dir, options.task)
     words = _cli_words(options.cli)
     plugin_repo = Path(options.plugin_repo)
+    ref = _plugin_ref(arm, options.plugin_ref)
     commit = None
-    if arm.plugin_ref is not None:
-        commit = resolve_ref(plugin_repo, arm.plugin_ref)
+    if ref is not None:
+        commit = resolve_ref(plugin_repo, ref)
     _check_temporary_folder()
     results_dir = _prepare_results_dir(options.results_dir)
 
@@ -1323,13 +1397,14 @@ def _deliver(job: _Job, record: Dict[str, object],
     except OSError:
         raise BenchError("the run folder cannot be created") from None
     try:
-        workspace = make_workspace(task, run_dir)
+        workspace = make_workspace(task, run_dir, backlog=job.arm.entry is not None)
         plugin_args: List[str] = []
         version = None
         if job.commit is not None:
             plugin, version = export_plugin(job.plugin_repo, job.commit, run_dir)
             plugin_args = ["--plugin-dir", str(plugin)]
-        argv = [*job.words, "-p", task.prompt, "--output-format", "stream-json", "--verbose",
+        prompt = task.prompt if job.arm.entry is None else job.arm.entry
+        argv = [*job.words, "-p", prompt, "--output-format", "stream-json", "--verbose",
                 "--max-budget-usd", budget_text, *job.arm.args, *plugin_args]
         stream = run_dir / "stream.jsonl"
         now = datetime.now(timezone.utc)
@@ -1353,6 +1428,8 @@ def _deliver(job: _Job, record: Dict[str, object],
         outcome = read_stream(stream, timed_out, exit_code)
         # Before the hidden tests run the delivered code, which could change the stream.
         found = contamination(stream, markers(task))
+        # Also before the hidden tests: the delivered code could change state.json.
+        route, unit_status = (None, None) if job.arm.entry is None else read_unit(workspace)
         deliverable, passed = _score_delivery(job.arm, task, workspace, run_dir)
         total = len(task.hidden_tests)
         result: Dict[str, object] = {
@@ -1373,6 +1450,8 @@ def _deliver(job: _Job, record: Dict[str, object],
             "accepted": outcome.end == "finished" and passed == total,
             "contamination": found,
             "deliverable": deliverable,
+            "route": route,
+            "unit_status": unit_status,
         }
         try:
             path = write_result(job.results_dir, result)
@@ -1417,6 +1496,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--tasks-dir", default=str(_HERE / "tasks"))
     run.add_argument("--results-dir", default=str(_HERE / "results"))
     run.add_argument("--plugin-repo", default=str(_HERE.parent))
+    run.add_argument("--plugin-ref", help="the plugin ref, for an arm that takes it from here")
     run.set_defaults(handler=_run)
 
     report = commands.add_parser("report", allow_abbrev=False,

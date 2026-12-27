@@ -53,7 +53,7 @@ MISSING_CLI = "no-such-cli"
 RESULT_KEYS = frozenset((
     "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
     "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
-    "contamination", "deliverable",
+    "contamination", "deliverable", "route", "unit_status",
 ))
 MODEL_KEYS = frozenset((
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd",
@@ -202,7 +202,7 @@ class Case:
                       (SAMPLE / "hidden" / name).read_text(encoding="utf-8"))
             write(repo / "odd" / "x.md", "An outcome map.\n")
             write(repo / "evals" / "x.md", "An eval.\n")
-            git(repo, "init", "-q")
+            git(repo, "init", "-q", "-b", "main")
             git(repo, "add", "--all", "--force")
             git(repo, "commit", "-q", "-m", "plugin")
             self._plugin = repo
@@ -212,7 +212,8 @@ class Case:
         """An arms folder with one arm: the sample arm with `changes`. Returns the folder."""
         folder = self.root / "arms"
         data = {"version": 1, "id": arm_id, "args": ["--stub-arg"], "plugin_ref": "HEAD",
-                "deliverable": "workspace"}
+                "deliverable": "workspace",
+                "entry": None}
         data.update(changes)
         write(folder / (arm_id + ".json"), json.dumps(data))
         return folder
@@ -406,6 +407,7 @@ def make_result(run: str, **changes: Any) -> Dict[str, Any]:
         "plugin_commit": "abcdef0" + "1" * 33, "plugin_version": "9.9.9",
         "hidden_total": 2, "hidden_passed": 2, "accepted": True,
         "contamination": "not checked", "deliverable": "not checked",
+        "route": None, "unit_status": None,
     }
     data.update(changes)
     return data
@@ -500,6 +502,7 @@ def case_run_result(case: Case) -> None:
           "hidden_total, hidden_passed, accepted")
     equal((data["contamination"], data["deliverable"]), ("clean", "workspace"),
           "contamination, deliverable")
+    equal((data["route"], data["unit_status"]), (None, None), "route, unit_status")
     equal(git(case.plugin(), "status", "--porcelain"), "", "plugin repository status")
     case.nothing_left()
 
@@ -705,6 +708,9 @@ def case_report_rejects(case: Case) -> None:
         ("accepted as a number", mutated(accepted=1)),
         ("contamination", mutated(contamination=marker)),
         ("deliverable", mutated(deliverable=marker)),
+        ("an older result",
+         json.dumps({key: value for key, value in good.items()
+                     if key not in ("route", "unit_status")}).encode("utf-8")),
         ("a list", b"[1]"),
         ("not JSON", marker.encode("ascii")),
         ("not UTF-8", b"\xff" + text.encode("utf-8")),
@@ -829,7 +835,7 @@ def case_reject_arm_shape(case: Case) -> None:
         if "id" in changes:
             (folder / "plain.json").write_text(json.dumps(
                 {"version": 1, "id": "other", "args": [], "plugin_ref": None,
-                 "deliverable": "workspace"}), encoding="utf-8")
+                 "deliverable": "workspace", "entry": None}), encoding="utf-8")
         case.refused_run(what, arm="plain", arms_dir=folder)
 
 
@@ -1353,7 +1359,7 @@ def case_reject_nested_hidden(case: Case) -> None:
 
 def case_reject_missing_key(case: Case) -> None:
     arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None,
-           "deliverable": "workspace"}
+           "deliverable": "workspace", "entry": None}
     folder = case.arm()
     for key in arm:
         write(folder / "plain.json",
@@ -2178,7 +2184,7 @@ def case_deep_folder_left(case: Case) -> None:
 
 
 def case_reject_arm_deliverable(case: Case) -> None:
-    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None}
+    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None, "entry": None}
     folder = case.arm()
     # Both values are accepted first, so that what is refused below is refused for its value.
     bench = harness(case, "DELIVERABLES")
@@ -2385,6 +2391,37 @@ def case_result_values(case: Case) -> None:
             wrong.append(f"accepted: {changes}")
         elif not any(key in message for key in keys):
             wrong.append(f"the message of {changes} does not name {keys[0]}: {message}")
+    # route and unit_status: both null or both a listed value, and neither changes accepted.
+    pairs = [(None, None)] + [(route, status) for route in ROUTES for status in UNIT_STATUSES]
+    for route, status in pairs:
+        for passed in (0, 2):
+            message = parsed(route=route, unit_status=status, hidden_passed=passed,
+                             accepted=passed == 2, **good)
+            if message is not None:
+                wrong.append(f"{route}/{status}/{passed} refused: {message}")
+    message = parsed(route="SDD", unit_status="blocked", hidden_passed=2, accepted=False, **good)
+    if message is None or "accepted" not in message:
+        wrong.append(f"a blocked unit changes accepted: {message!r}")
+    bad: List[Tuple[Dict[str, Any], str]] = [
+        ({"route": None, "unit_status": "done"}, "route"),
+        ({"route": "SDD", "unit_status": None}, "unit_status"),
+    ]
+    for value in ("sdd", "TRIAGE", "", True, 1, [], {}):
+        bad.append(({"route": value, "unit_status": "done"}, "route"))
+    for value in ("Done", "open", "", True, 1, [], {}):
+        bad.append(({"route": "SDD", "unit_status": value}, "unit_status"))
+    for changes, key in bad:
+        try:
+            message = parsed(**changes)
+        except Exception as error:
+            wrong.append(f"{changes}: {type(error).__name__}, want BenchError")
+            continue
+        # Of a mixed null pair, the message may name either of the two keys.
+        names = ("route", "unit_status") if None in changes.values() else (key,)
+        if message is None:
+            wrong.append(f"accepted: {changes}")
+        elif not any(name in message for name in names):
+            wrong.append(f"the message of {changes} does not name {key}: {message}")
     check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
 
 
@@ -2438,6 +2475,306 @@ def case_report_counts(case: Case) -> None:
     equal(lines([3], [(results[3]["run"], record)])[3],
           "- Runs: 2 (counted: 0; not checked: 0; contaminated: 1; no result file: 1)",
           "Runs line with a run without a result file")
+
+
+# -- the shipped arms, the entry prompt and the unit of the workflow (card O-02) ---------------
+
+SHIPPED = HERE / "arms"
+SHIPPED_ARGS = [
+    "--model", "claude-sonnet-5-6", "--permission-mode", "dontAsk",
+    "--allowedTools", "Agent,Bash,Edit,Glob,Grep,Read,Skill,Write",
+    "--setting-sources", "project", "--strict-mcp-config",
+]
+ENTRY = "/claude-sdd-tools:agentic-backlog"
+ROUTES = ("SDD", "ODD", "unknown")
+UNIT_STATUSES = ("ready", "triaged", "in-progress", "in-review", "done", "blocked",
+                 "needs-input", "split", "unknown")
+BACKLOG_HEAD = ("# Backlog\n\n## Deliver the task\n\n```yaml\nid: BENCH-1\n"
+                "title: Deliver the task\nstatus: ready\n```\n\n")
+# Takes the place of run_session: it says that the session would start, and starts nothing.
+REACHED = ("def _reached(argv, workspace, stream, timeout_s):\n"
+           "    open({marker!r}, 'w').close()\n"
+           "    raise OSError('the self-test starts no session here')\n"
+           "bench.run_session = _reached")
+
+
+def branched_plugin(case: Case) -> Dict[str, Tuple[str, str]]:
+    """The plugin repository with `main`, a `candidate` branch and a third one checked out, so
+    that HEAD is neither. Returns name -> (commit, plugin version)."""
+    repo = case.plugin(version="1.0.0")
+    found = {"main": (git(repo, "rev-parse", "HEAD"), "1.0.0")}
+    for branch, version in (("candidate", "2.0.0"), ("elsewhere", "3.0.0")):
+        git(repo, "checkout", "-q", "-b", branch, "main")
+        write(repo / ".claude-plugin" / "plugin.json",
+              json.dumps({"name": "sample", "version": version}))
+        git(repo, "commit", "-q", "-a", "-m", branch)
+        found[branch] = (git(repo, "rev-parse", "HEAD"), version)
+    return found
+
+
+def check_argv(call: Dict[str, Any], prompt: str, plugin: bool, what: str) -> None:
+    want = ["-p", prompt, "--output-format", "stream-json", "--verbose",
+            "--max-budget-usd", "1.50", *SHIPPED_ARGS]
+    argv = list(call["argv"])
+    if plugin:
+        folder = str(Path(call["cwd"]).parent / "plugin")
+        check(len(argv) == len(want) + 2 and argv[-2] == "--plugin-dir",
+              f"{what}: argv does not end with --plugin-dir: {clip(str(argv[-4:]))}")
+        equal(os.path.realpath(argv[-1]), os.path.realpath(folder), f"{what}: --plugin-dir value")
+        argv = argv[:-2]
+    equal(argv, want, f"{what}: argv")
+
+
+def case_arms_argv(case: Case) -> None:
+    commits = branched_plugin(case)
+    prompt = (SAMPLE / "prompt.md").read_text(encoding="utf-8")
+    start = {"workspace/median.py": sha(SAMPLE / "start" / "median.py")}
+    for number, (arm, extra, ref) in enumerate((
+            ("plain", (), None),
+            ("current", (), "main"),
+            ("variant", ("--plugin-ref", "candidate"), "candidate"))):
+        case.results = case.root / ("results-" + arm)
+        data = case.one_result(case.run(
+            arm=arm, arms_dir=SHIPPED, extra=extra, stdin="not for the session",
+            env={"GIT_DIR": str(case.root / "no-git-dir"), "GIT_AUTHOR_NAME": "x",
+                 "OLDPWD": str(case.root), "PWD": str(case.root)}))
+        calls = case.calls()
+        equal(len(calls), number + 1, f"{arm}: calls of the stub")
+        call = calls[number]
+        check_argv(call, prompt if ref is None else ENTRY, ref is not None, arm)
+        equal(call["git_names"], [], f"{arm}: GIT_ names of the session")
+        equal(call["oldpwd"], False, f"{arm}: OLDPWD in the session")
+        equal(os.path.realpath(str(call["pwd"])), os.path.realpath(call["cwd"]), f"{arm}: PWD")
+        equal(call["stdin"], "", f"{arm}: stdin of the session")
+        want = commits[ref] if ref else (None, None)
+        equal((data["plugin_commit"], data["plugin_version"]), want,
+              f"{arm}: plugin_commit, plugin_version")
+        unit = (None, None) if ref is None else ("unknown", "unknown")
+        equal((data["route"], data["unit_status"]), unit, f"{arm}: route, unit_status")
+        files = {name: value for name, value in call["files"].items()
+                 if name.startswith("workspace/")}
+        if ref is None:
+            equal(files, start, "plain: workspace files")
+        else:
+            equal(sorted(files), ["workspace/backlog.md", "workspace/median.py"],
+                  f"{arm}: workspace files")
+        case.nothing_left()
+
+
+def case_shipped_arms(case: Case) -> None:
+    bench = harness(case)
+    table = (("plain", None, None, "workspace"),
+             ("current", ENTRY, "main", "state-branch"),
+             ("variant", ENTRY, "--plugin-ref", "state-branch"))
+    equal(sorted(path.name for path in SHIPPED.glob("*.json")),
+          sorted(name + ".json" for name, _, _, _ in table), "arm files of bench/arms/")
+    for name, entry, ref, deliverable in table:
+        data = json.loads((SHIPPED / (name + ".json")).read_text(encoding="utf-8"))
+        for item in data["args"]:
+            for word in ("dangerously-skip-permissions", "bypassPermissions"):
+                check(word not in item, f"{name}: args holds {word}")
+        equal(data, {"version": 1, "id": name, "args": SHIPPED_ARGS, "plugin_ref": ref,
+                     "entry": entry, "deliverable": deliverable}, f"arm file of {name}")
+        try:
+            loaded = bench.load_arm(SHIPPED, name)
+        except bench.BenchError as error:
+            raise Failed(f"the shipped arm {name} is refused: {error}") from None
+        equal((loaded.entry, loaded.deliverable, list(loaded.args)),
+              (entry, deliverable, SHIPPED_ARGS), f"loaded {name}: entry, deliverable, args")
+
+
+def case_workflow_run(case: Case) -> None:
+    head = git(case.plugin(), "rev-parse", "HEAD")
+    data = case.one_result(case.run("unit", arm="current", arms_dir=SHIPPED))
+    calls = case.calls()
+    equal(len(calls), 1, "calls of the stub")
+    call = calls[0]
+    check_argv(call, ENTRY, True, "current")
+    equal((call["branch"], call["commits"], call["subject"], call["status"]),
+          ("main", "1", "start", ""), "branch, commits, message and status of the workspace")
+    equal(call["tracked"], ["backlog.md", "median.py"], "files of the start commit")
+    equal(call["backlog"], BACKLOG_HEAD + (SAMPLE / "prompt.md").read_text(encoding="utf-8"),
+          "backlog.md")
+    check((case.stub / "rewritten").is_file(),
+          "self-test setup: the delivered code did not rewrite state.json")
+    equal((data["end"], data["deliverable"], data["hidden_passed"], data["accepted"]),
+          ("finished", "branch", 2, True), "end, deliverable, hidden_passed, accepted")
+    # A blocked unit with correct code is accepted: the status does not change `accepted`.
+    equal((data["route"], data["unit_status"]), ("SDD", "blocked"), "route, unit_status")
+    equal(data["plugin_commit"], head, "plugin_commit")
+    case.nothing_left()
+
+
+def case_route_table(case: Case) -> None:
+    bench = harness(case, "read_unit", "ENTRY_ITEM", "BACKLOG_LINE", "ROUTES", "UNIT_STATUSES",
+                    "STATE_MAX_BYTES")
+    equal((bench.ENTRY_ITEM, bench.ROUTES, bench.UNIT_STATUSES),
+          ("BENCH-1", ROUTES, UNIT_STATUSES), "ENTRY_ITEM, ROUTES, UNIT_STATUSES")
+    equal(bench.BACKLOG_LINE, r"(?m)^(## |id:|status:|\s*depends[_-]on\s*:)", "BACKLOG_LINE")
+    workspace = case.root / "workspace"
+    state = workspace / ".agentic-backlog" / "state.json"
+    state.parent.mkdir(parents=True)
+    marker = "LEAKED_" + secrets.token_hex(8).upper()
+    none = ("unknown", "unknown")
+
+    def unit(item: object, name: str = "BENCH-1") -> bytes:
+        return json.dumps({"items": {name: item}}).encode("utf-8")
+
+    good = unit({"method": "SDD", "status": "done"})
+    rows: List[Tuple[str, Optional[bytes], Tuple[str, str]]] = [
+        ("an ODD unit", unit({"method": "ODD", "status": "done", "note": marker}), ("ODD", "done")),
+        ("a blocked SDD unit", unit({"method": "SDD", "status": "blocked"}), ("SDD", "blocked")),
+        ("no method", unit({"status": "triaged"}), ("unknown", "triaged")),
+        ("no status", unit({"method": "ODD"}), ("ODD", "unknown")),
+        ("texts outside", unit({"method": marker, "status": marker}), none),
+        ("method in lower case", unit({"method": "sdd", "status": "done"}), ("unknown", "done")),
+        ("status outside", unit({"method": "SDD", "status": "Done"}), ("SDD", "unknown")),
+        ("numbers", unit({"method": 1, "status": True}), none),
+        ("lists and objects", unit({"method": ["SDD"], "status": {"done": 1}}), none),
+        ("nulls", unit({"method": None, "status": None}), none),
+        ("another item only", unit({"method": "SDD", "status": "done"}, "BL-1"), none),
+        ("item a list", unit(["SDD", "done"]), none),
+        ("no items", b'{"BENCH-1": {"method": "SDD", "status": "done"}}', none),
+        ("items a list", b'{"items": [{"method": "SDD", "status": "done"}]}', none),
+        ("a list", b"[1]", none),
+        ("not JSON", b"{", none),
+        ("not UTF-8", good[:-1] + b', "x": "\xff"}', none),
+        ("nested too deep", b"[" * 100000, none),
+        ("the largest file", good + b" " * (bench.STATE_MAX_BYTES - len(good)), ("SDD", "done")),
+        ("too large", good + b" " * (bench.STATE_MAX_BYTES - len(good) + 1), none),
+        ("no state.json", None, none),
+    ]
+    rows += [(f"status {status}", unit({"method": "SDD", "status": status}), ("SDD", status))
+             for status in UNIT_STATUSES]
+    wrong = []
+
+    def read(what: str, want: Tuple[str, str]) -> None:
+        try:
+            got: object = bench.read_unit(workspace)
+        except Exception as error:
+            got = type(error).__name__
+        if got != want:
+            wrong.append(f"{what}: {got!r}, want {want!r}")
+
+    for what, body, want in rows:
+        if state.exists():
+            state.unlink()
+        if body is not None:
+            state.write_bytes(body)
+        read(what, want)
+    if state.exists():
+        state.unlink()
+    (case.root / "linked.json").write_bytes(good)
+    state.symlink_to(case.root / "linked.json")
+    read("state.json that is a symbolic link", none)
+    state.unlink()
+    state.mkdir()
+    read("state.json that is a folder", none)
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+
+
+def case_reject_plugin_ref(case: Case) -> None:
+    repo = case.plugin()
+    git(repo, "branch", "candidate")
+    # A ref that starts with `-` and that git would resolve: only the rule can refuse it.
+    git(repo, "update-ref", "refs/heads/-x", "HEAD")
+    marker = case.root / "session-start"
+    script = case.patched(REACHED.format(marker=str(marker)))
+
+    def reached(**options: Any) -> Tuple[bool, Done]:
+        if marker.exists():
+            marker.unlink()
+        done = case.run(bench=script, **options)
+        return marker.exists(), done
+
+    started, done = reached(arm="variant", arms_dir=SHIPPED, extra=("--plugin-ref", "candidate"))
+    check(started, f"variant with a branch does not reach the session: {last_line(done.err)}")
+
+    def refused(what: str, **options: Any) -> None:
+        started, done = reached(**options)
+        check(not started, f"{what}: the session would start")
+        case.rejected(done, what)
+        check(not case.calls() and not case.all_files(), f"{what}: a call or a result file")
+        case.nothing_left()
+
+    refused("variant without --plugin-ref", arm="variant", arms_dir=SHIPPED)
+    for ref in ("no-such-ref", "-x", "--plugin-ref", "", "HEAD:skills/a.md"):
+        refused(f"variant with --plugin-ref={ref}", arm="variant", arms_dir=SHIPPED,
+                extra=("--plugin-ref=" + ref,))
+    for arm in ("plain", "current"):
+        for ref in ("candidate", ""):
+            refused(f"{arm} with --plugin-ref={ref}", arm=arm, arms_dir=SHIPPED,
+                    extra=("--plugin-ref=" + ref,))
+    for value in ("-x", "--plugin-ref-x"):
+        folder = case.arm(plugin_ref=value)
+        for extra in ((), ("--plugin-ref=candidate",)):
+            refused(f"arm file with plugin_ref {value!r} {extra}", arm="plain",
+                    arms_dir=folder, extra=extra)
+
+
+def case_reject_entry(case: Case) -> None:
+    bench = harness(case)
+
+    def refuses(what: str, load: Callable[[], object], wrong: List[str]) -> None:
+        try:
+            load()
+        except bench.BenchError:
+            return
+        except Exception as error:
+            wrong.append(f"{what}: {type(error).__name__}, want BenchError")
+            return
+        wrong.append(f"accepted: {what}")
+
+    # Accepted first, so that what is refused below is refused for its value.
+    for entry in (None, "x", ENTRY, "a -b"):
+        folder = case.arm(entry=entry)
+        try:
+            loaded = bench.load_arm(folder, "plain")
+        except bench.BenchError as error:
+            raise Failed(f"arm with entry {entry!r} is refused: {error}") from None
+        equal(loaded.entry, entry, "Arm.entry")
+    tasks = case.task()
+    prompt = tasks / TASK_ID / "prompt.md"
+    near = ("Text.\n### x\n ## x\n##x\n id: x\n status: x\nid : x\nthe id: x\n"
+            "depends on: x\nsee depends_on: x\n")
+    write(prompt, near)
+    try:
+        bench.load_task(tasks, TASK_ID)
+    except bench.BenchError as error:
+        raise Failed(f"a prompt that only looks like a backlog is refused: {error}") from None
+    wrong: List[str] = []
+    for entry in ("", "-", "-x", "--model", 7, True, ["x"], {}):
+        folder = case.arm(entry=entry)
+        refuses(f"entry {entry!r}", lambda: bench.load_arm(folder, "plain"), wrong)
+    folder = case.arm()
+    data = json.loads((folder / "plain.json").read_text(encoding="utf-8"))
+    del data["entry"]
+    write(folder / "plain.json", json.dumps(data))
+    refuses("an arm without entry", lambda: bench.load_arm(folder, "plain"), wrong)
+    lines = ("## x", "id: x", "id:x", "status: done", "depends_on: [BL-1]", "depends-on : x",
+             "  depends_on: x", "\tdepends-on:")
+    for line in lines:
+        write(prompt, "Text.\n" + line + "\nMore.\n")
+        refuses(f"prompt line {line!r}", lambda: bench.load_task(tasks, TASK_ID), wrong)
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+
+    # Through `run`: an arm without entry refuses such a prompt too.
+    write(prompt, "Text.\nid: x\n")
+    case.refused_run("prompt with a backlog line", tasks_dir=tasks)
+    case.refused_run("entry that starts with -", arm="plain", arms_dir=case.arm(entry="-x"))
+    case.refused_run("empty entry", arm="plain", arms_dir=case.arm(entry=""))
+    # start/backlog.md is refused only when the harness writes its own.
+    tasks = case.task()
+    write(tasks / TASK_ID / "start" / "backlog.md", "Kept.\n")
+    marker = case.root / "session-start"
+    case.run(tasks_dir=tasks, bench=case.patched(REACHED.format(marker=str(marker))))
+    check(marker.exists(), "an arm without entry refuses start/backlog.md")
+    folder = case.arm(entry=ENTRY)
+    case.refused_run("start/backlog.md with entry", arm="plain", arms_dir=folder, tasks_dir=tasks)
+    tasks = case.task()
+    write(tasks / TASK_ID / "start" / "backlog.md" / "x.txt", "x\n")
+    case.refused_run("start/backlog.md as a folder, with entry", arm="plain", arms_dir=folder,
+                     tasks_dir=tasks)
 
 
 CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
@@ -2533,6 +2870,12 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("state-branch-table", case_state_branch_table),
     ("result-values", case_result_values),
     ("report-counts", case_report_counts),
+    ("arms-argv", case_arms_argv),
+    ("shipped-arms", case_shipped_arms),
+    ("workflow-run", case_workflow_run),
+    ("route-table", case_route_table),
+    ("reject-plugin-ref", case_reject_plugin_ref),
+    ("reject-entry", case_reject_entry),
 )
 
 
