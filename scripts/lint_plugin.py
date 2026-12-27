@@ -6610,7 +6610,7 @@ BENCH_HARNESS = "bench/bench.py"
 BENCH_SELFTEST = "bench/selftest.py"
 BENCH_SELFTEST_TIMEOUT_S = 120    # twice the limit of NFR 2.2: lint may run on a busy machine
 BENCH_CASES: Tuple[str, ...] = (
-    "run-result", "report", "isolation", "accept-pass", "accept-wrong", "accept-error",
+    "kept-folder", "run-result", "report", "isolation", "accept-pass", "accept-wrong", "accept-error",
     "accept-budget", "accept-no-result", "accept-timeout", "privacy", "report-rejects",
     "reject-max-spend", "reject-task", "reject-arm", "reject-arm-flag", "reject-ref",
     "batch-budgets", "batch-stops", "batch-no-cost", "batch-interrupted", "reject-batch-options",
