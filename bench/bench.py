@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Benchmark harness (cards O-02, O-08, O-09 and O-10): deliver one task with one arm, one or more
-times within a maximum, and report the results.
+"""Benchmark harness (cards O-02, O-03, O-08, O-09 and O-10): deliver one task with one arm, one or
+more times within a maximum, report the results, and check the tasks without a session.
 
 Usage:
     bench.py run --arm <id> --task <id> --max-spend <usd>
                  [--runs <n>] [--run-limit <usd>] [options]
     bench.py report --out <file> [--results-dir <dir>]
+    bench.py check [--tasks-dir <dir>]
 
 Exit codes: 0 done, also when the maximum ended the runs early; 1 a session ran and then a result
-could not be written, or a later run could not be recorded, prepared or started; 2 invalid input,
-and nothing was spent or written. Python 3.8, standard library only. Needs `git` and POSIX process
-groups.
+could not be written, or a later run could not be recorded, prepared or started, or `check` found a
+task that failed; 2 invalid input, and nothing was spent or written. Python 3.8, standard library
+only. Needs `git` and POSIX process groups; a task whose test command is `node` needs `node`.
 """
 from __future__ import annotations
 
@@ -744,6 +745,110 @@ def _score_delivery(arm: Arm, task: Task, workspace: Path,
         return NOT_CHECKED, None
 
 
+# -- task check ----------------------------------------------------------------------------
+
+
+def _node_missing(task: Task) -> bool:
+    """Whether the test command is `node` and the PATH that `score` passes on has none."""
+    if task.test_command[0] != "node":
+        return False
+    # The tests start in the workspace, where a relative PATH entry names another folder.
+    path = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    return shutil.which("node", path=os.pathsep.join(filter(os.path.isabs, path))) is None
+
+
+def _names_a_hidden_thing(task: Task, start: Path) -> Optional[str]:
+    """The reason when the prompt, or a path or a file of `start`, holds the task id or a
+    hidden-test name; else None."""
+    marks = [mark.encode("utf-8") for mark in (task.id, *task.hidden_tests)]
+
+    def holds_one(data: bytes) -> bool:
+        return any(mark in data for mark in marks)
+
+    if holds_one(task.prompt.encode("utf-8")):
+        return "prompt.md names the task id or a hidden test"
+    for current, folders, files in os.walk(str(start)):
+        for name in folders + files:
+            path = Path(current, name)
+            if holds_one(os.fsencode(path.relative_to(start).as_posix())):
+                return "a path in start/ names the task id or a hidden test"
+            if path.is_file() and holds_one(path.read_bytes()):
+                return "a file in start/ names the task id or a hidden test"
+    return None
+
+
+def _passed_on(task: Task, tree: str, folder: Path) -> int:
+    """How many hidden tests pass on a copy, at `folder`, of the task's `tree` folder."""
+    shutil.copytree(str(task.folder / tree), str(folder))
+    place_hidden_tests(task, folder)
+    return score(task, folder)
+
+
+def check_task(task: Task) -> Optional[str]:
+    """None when the task breaks no rule, else the reason. Without `node`, the tests of a
+    `node` task are not run, and the caller prints the skip line instead of `ok`.
+
+    Validates:  the rules of 5.1 of card O-03, except load_task, which its caller runs
+    Fails with: a broken rule, or a tree that cannot be copied or read -> returns the reason
+    Invariants: the task folder is read, never changed; the tests run on temporary copies
+    """
+    try:
+        temporary = Path(tempfile.mkdtemp(prefix="bench-check-")).resolve()
+    except OSError:
+        return "a temporary folder cannot be created"
+    try:
+        # The rules are read on a copy, which resolves links as the workspace of a run does.
+        start = temporary / "rules"
+        shutil.copytree(str(task.folder / "start"), str(start))
+        reason = _names_a_hidden_thing(task, start)
+        if reason is not None:
+            return reason
+        for name in ("backlog.md", ".claude"):
+            if os.path.lexists(str(start / name)):
+                return "start/ has %s at its top level" % name
+        if _node_missing(task):
+            return None
+        if _passed_on(task, "start", temporary / "start"):
+            return "a hidden test passes on start/"
+        if _passed_on(task, "reference", temporary / "reference") != len(task.hidden_tests):
+            return "a hidden test fails on reference/"
+        return None
+    # RecursionError: the removal of a very deep hidden_tests of a tree.
+    except (OSError, RecursionError):               # shutil.Error is an OSError
+        _check_signal()
+        return "start/ or reference/ cannot be copied or read"
+    finally:
+        _remove_tree(temporary)
+
+
+def _check(options: argparse.Namespace) -> int:
+    with _path_check("--tasks-dir"):
+        tasks_dir = Path(options.tasks_dir).resolve()
+        names = sorted(path.name for path in tasks_dir.iterdir() if path.is_dir())
+    if not names:
+        raise BenchError("--tasks-dir has no task")
+    failed = False
+    with _exit_on_signals():
+        for name in names:
+            _check_signal()
+            line = "ok"
+            try:
+                if not _is_id(name):
+                    raise BenchError("the folder name is not a valid id")
+                task = load_task(tasks_dir, name)
+                reason = check_task(task)
+                if reason is None and _node_missing(task):
+                    line = "skipped (node not found)"
+            except BenchError as error:
+                reason = str(error)
+            if reason is not None:
+                failed = True
+                line = "FAILED " + reason
+            # A name that is no id can hold line breaks or bytes that cannot be printed.
+            print("%s: %s" % (name if _is_id(name) else ascii(name), line), flush=True)
+    return 1 if failed else 0
+
+
 # -- contamination -------------------------------------------------------------------------
 
 
@@ -1340,6 +1445,8 @@ def _run(options: argparse.Namespace) -> int:
         tasks_dir = Path(options.tasks_dir).resolve()
     arm = load_arm(Path(options.arms_dir), options.arm)
     task = load_task(tasks_dir, options.task)
+    if _node_missing(task):
+        raise BenchError("the task needs node, which is not on PATH")
     words = _cli_words(options.cli)
     plugin_repo = Path(options.plugin_repo)
     ref = _plugin_ref(arm, options.plugin_ref)
@@ -1480,7 +1587,8 @@ class _Parser(argparse.ArgumentParser):
 
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="bench.py", allow_abbrev=False,
-                     description="Run a benchmark task, or report the results.")
+                     description="Run a benchmark task, report the results, or check the "
+                                 "tasks.")
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
 
     run = commands.add_parser("run", allow_abbrev=False,
@@ -1504,6 +1612,11 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("--out", required=True)
     report.add_argument("--results-dir", default=str(_HERE / "results"))
     report.set_defaults(handler=_report)
+
+    check = commands.add_parser("check", allow_abbrev=False,
+                                help="check the tasks without a session")
+    check.add_argument("--tasks-dir", default=str(_HERE / "tasks"))
+    check.set_defaults(handler=_check)
     return parser
 
 

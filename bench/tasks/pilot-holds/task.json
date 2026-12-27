@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-holds",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["heldout_holds_flow.py", "heldout_holds_errors.py"]
+}

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-ledger",
+  "test_command": ["node", "--test", "{file}"],
+  "hidden_tests": ["heldout_ledger_csv.mjs", "heldout_ledger_rollup.mjs"]
+}

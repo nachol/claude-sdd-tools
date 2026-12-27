@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline self-test of bench/bench.py (cards O-08, O-09 and O-10, sections 2 and 5).
+"""Offline self-test of bench/bench.py (cards O-03, O-08, O-09 and O-10, sections 2 and 5).
 
 Usage: python3 -I -B bench/selftest.py [--bench <path>] [--only <case>]
 
@@ -2777,6 +2777,181 @@ def case_reject_entry(case: Case) -> None:
                      tasks_dir=tasks)
 
 
+# -- check, and `run` without node (card O-03) ----------------------------------------------
+
+SHIPPED_TASKS = HERE / "tasks"
+NODE_SKIP = "skipped (node not found)"
+NODE_TEST = """import test from "node:test";
+import assert from "node:assert/strict";
+import { double } from "../double.mjs";
+
+test("double", () => assert.equal(double(2), 4));
+"""
+
+
+def tree_state(folder: Path) -> List[Tuple[str, str]]:
+    return [(path.relative_to(folder).as_posix(), sha(path) if path.is_file() else "")
+            for path in sorted(folder.rglob("*"))]
+
+
+def no_node(case: Case) -> Dict[str, str]:
+    """An environment whose PATH holds only the sandbox programs."""
+    path = str(case.sandbox())
+    check(shutil.which("node", path=path) is None, "self-test setup: node is in the sandbox")
+    return {"PATH": path}
+
+
+def node_task(case: Case, name: str) -> Path:
+    """A good `node` task made from the sample task. Returns the tasks folder."""
+    folder = case.task(name, test_command=["node", "--test", "{file}"],
+                       hidden_tests=["heldout_double.mjs"])
+    task = folder / name
+    for part in ("hidden", "start", "reference"):
+        shutil.rmtree(str(task / part))
+    write(task / "prompt.md", "Export `double(n)` from `double.mjs`.\n")
+    write(task / "hidden" / "heldout_double.mjs", NODE_TEST)
+    write(task / "start" / "double.mjs", "export function double(n) {}\n")
+    write(task / "reference" / "double.mjs", "export function double(n) { return 2 * n; }\n")
+    return folder
+
+
+def check_lines(case: Case, done: Done, code: int) -> List[str]:
+    """The stdout lines of a `check` call that called no CLI and left nothing behind."""
+    check(done.code == code, f"check exit {done.code}, want {code}: {last_line(done.err)}")
+    check(not case.calls(), "check: the stub was called")
+    case.nothing_left()
+    return done.out.splitlines()
+
+
+def case_check_shipped(case: Case) -> None:
+    # The stub `claude` comes first; `node` is found exactly when this process finds it.
+    path = str(case.sandbox()) + os.pathsep + os.environ.get("PATH", os.defpath)
+    before = tree_state(SHIPPED_TASKS)
+    lines = check_lines(case, case.call(["check"], env={"PATH": path}), 0)
+    check(tree_state(SHIPPED_TASKS) == before, "check changed the tasks folder")
+    ledger = "ok" if shutil.which("node") else NODE_SKIP
+    for want in ("pilot-holds: ok", "pilot-ledger: " + ledger, "pilot-spans: ok"):
+        check(want in lines, f"no line {want!r} in {lines}")
+    ids = [line.partition(": ")[0] for line in lines]
+    equal(ids, sorted(set(ids)), "ids of the lines")
+
+
+def case_check_no_node(case: Case) -> None:
+    case.task("a-python")
+    tasks = node_task(case, "b-node")
+    done = case.call(["check", "--tasks-dir", str(tasks)], env=no_node(case))
+    equal(check_lines(case, done, 0), ["a-python: ok", "b-node: " + NODE_SKIP], "lines")
+    # A `node` found only from the caller's folder is not there for the tests.
+    write(case.root / "relative-bin" / "node", "#!/bin/sh\nexit 0\n")
+    (case.root / "relative-bin" / "node").chmod(0o755)
+    env = {"PATH": str(case.sandbox()) + os.pathsep + "relative-bin"}
+    done = case.call(["check", "--tasks-dir", str(tasks)], env=env)
+    equal(check_lines(case, done, 0), ["a-python: ok", "b-node: " + NODE_SKIP],
+          "lines with a relative PATH entry")
+
+
+def case_check_failures(case: Case) -> None:
+    env = no_node(case)                     # so that one rule is also tried on a skipped task
+    ran = case.root / "ran"                 # a hidden test that runs leaves its task's name
+    ran.mkdir()
+
+    def task(name: str, **changes: Any) -> Path:
+        folder = case.task(name, **changes) / name
+        for hidden in HIDDEN:
+            path = folder / "hidden" / hidden
+            if path.is_file():
+                write(path, f"open({str(ran / name)!r}, 'w').close()\n"
+                      + path.read_text(encoding="utf-8"))
+        return folder
+
+    def also(path: Path, text: str) -> None:
+        write(path, path.read_text(encoding="utf-8") + text)
+
+    tasks = case.root / "tasks"
+    task("t-good")
+    write(tasks / "t-stray-file", "A file is not a task.\n")
+
+    # A broken rule that needs no test run: the task is good in every other way.
+    task("t-load", test_command=["python3", "-B", "-m", "unittest"])     # no {file}
+    also(task("t-id-prompt") / "prompt.md", "This is t-id-prompt .\n")
+    write(task("t-id-path") / "start" / "notes" / "t-id-path" / "x.txt", "x\n")
+    write(task("t-id-file") / "start" / "notes" / "x.txt", "This is t-id-file .\n")
+    also(task("t-name-prompt") / "prompt.md", f"Run {HIDDEN[1]} now.\n")
+    write(task("t-name-path") / "start" / "notes" / HIDDEN[1], "x\n")
+    write(task("t-name-file") / "start" / "notes" / "x.txt", f"Run {HIDDEN[1]} now.\n")
+    write(task("t-backlog") / "start" / "backlog.md", "A list.\n")
+    write(task("t-dot-claude") / "start" / ".claude" / "settings.json", "{}\n")
+    also(task("t-first-name") / "prompt.md", f"Run {HIDDEN[0]} now.\n")
+    unrun = sorted(path.name for path in tasks.iterdir()
+                   if path.is_dir() and path.name != "t-good")
+    node_task(case, "t-node-backlog")
+    write(tasks / "t-node-backlog" / "start" / "backlog.md", "A list.\n")
+
+    # A tree that cannot be copied is that task's failure; the tasks after it are judged.
+    shutil.rmtree(str(task("t-no-reference") / "reference"))
+
+    # A broken rule that only a test run shows. WRONG_CODE passes one hidden file of the two.
+    write(task("t-start-passes-one") / "start" / "median.py", WRONG_CODE)
+    write(task("t-reference-fails-one") / "reference" / "median.py", WRONG_CODE)
+    # reference/ is a whole tree: what only start/ has is not there for its tests.
+    folder = task("t-reference-overlay")
+    write(folder / "start" / "helper.py", "EMPTY = ValueError\n")
+    also(folder / "reference" / "median.py", "\nimport helper\n")
+
+    names = sorted(path.name for path in tasks.iterdir() if path.is_dir())
+    before = tree_state(tasks)
+    done = case.call(["check", "--tasks-dir", str(tasks)], env=env)
+    lines = check_lines(case, done, 1)
+    check(tree_state(tasks) == before, "check changed the tasks folder")
+    equal([line.partition(": ")[0] for line in lines], names, "ids of the lines")
+    wrong = [line for name, line in zip(names, lines)
+             if not (line == "t-good: ok" if name == "t-good"
+                     else re.fullmatch(re.escape(name) + r": FAILED \S.*", line))]
+    check(not wrong, f"{len(wrong)} lines differ: {wrong[:4]}")
+    check((ran / "t-good").exists(), "no hidden test of the good task ran")
+    early = [name for name in unrun if (ran / name).exists()]
+    check(not early, f"tests ran for a task that breaks a rule: {early}")
+
+    # check_task itself: the caller has loaded the task. A good task whose tests cannot start
+    # costs no second test run.
+    node_task(case, "t-node-good")
+    out = case.probe(
+        "import os\n"
+        "from pathlib import Path\n"
+        f"os.environ['PATH'] = {env['PATH']!r}\n"
+        "for name in ('t-node-good', 't-backlog'):\n"
+        f"    task = bench.load_task(Path({str(tasks)!r}), name)\n"
+        "    reason = bench.check_task(task)\n"
+        "    print(name, 'none' if reason is None else\n"
+        "          'reason' if isinstance(reason, str) and reason else 'other')\n")
+    equal(out, "t-node-good none\nt-backlog reason\n", "check_task")
+
+    empty = case.root / "empty"
+    write(empty / "note.txt", "No task here.\n")
+    for what, path in (("a folder without tasks", empty), ("no folder", case.root / "absent")):
+        case.rejected(case.call(["check", "--tasks-dir", str(path)], env=env), what)
+
+
+def case_run_no_node(case: Case) -> None:
+    tasks = node_task(case, TASK_ID)
+    env = no_node(case)
+    marker = case.root / "session-start"
+    # No session can start: the patched harness only says that it would.
+    bench = case.patched(REACHED.format(marker=str(marker)))
+    done = case.run(tasks_dir=tasks, bench=bench, env=env)
+    check(not marker.exists(), "a node task without node: the session was about to start")
+    case.rejected(done, "a node task without node")
+    check(not case.calls(), "a node task without node: the stub was called")
+    check(not case.all_files(), "a node task without node: a file is in the results folder")
+    case.nothing_left()
+    # The control: with a program called node on that PATH, the same run goes on.
+    node = case.sandbox() / "node"
+    write(node, "#!/bin/sh\nexit 1\n")
+    node.chmod(0o755)
+    case.run(tasks_dir=tasks, bench=bench, env=env)
+    check(marker.exists(), "a node task with node on PATH is refused")
+
+
 CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("run-result", case_run_result),
     ("report", case_report),
@@ -2876,6 +3051,10 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("route-table", case_route_table),
     ("reject-plugin-ref", case_reject_plugin_ref),
     ("reject-entry", case_reject_entry),
+    ("check-shipped", case_check_shipped),
+    ("check-no-node", case_check_no_node),
+    ("check-failures", case_check_failures),
+    ("run-no-node", case_run_no_node),
 )
 
 

@@ -1538,15 +1538,18 @@ The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backl
 
 ### Benchmark
 
-[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments, an optional plugin ref, an optional entry prompt and where the arm leaves its code), one or more times within a maximum spend, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
+[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments, an optional plugin ref, an optional entry prompt and where the arm leaves its code), one or more times within a maximum spend, and reports the results. It needs `git` and POSIX process groups, and `node` for the JavaScript task. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
 
 ```bash
 python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd> [--runs <n>] [--run-limit <usd>] [--plugin-ref <ref>]   # one result file per run in bench/results/
 python3 -I bench/bench.py report --out <file>   # report from the result files
+python3 -I bench/bench.py check [--tasks-dir <dir>]   # free: test the hidden tests of each task, no session
 python3 -I -B bench/selftest.py   # offline self-test
 ```
 
-- **Not usable for real runs yet:** three arms are shipped in `bench/arms/`, but no task is (`bench/tasks/` does not exist), so a `run` with the default folders exits 2 before anything is spent.
+- **A real run spends money:** three arms (`bench/arms/`) and three tasks (`bench/tasks/`) are shipped, so `run` with the default folders starts a real session, bounded by `--max-spend` (see **Budget**) and with unattended Bash and no sandbox. No cost estimate is offered yet, and no real run has been made.
+- **Shipped tasks:** three pilot tasks, a small one in Python, a medium one in JavaScript and a contract one in Python. A task id is its folder name. The JavaScript task needs `node`: without it on `PATH`, `run` exits 2 before the CLI starts.
+- **`check`:** calls no CLI and runs the tests on temporary copies. `--tasks-dir` defaults to `bench/tasks/`. It prints one line per task, in id order: `<id>: ok` (every hidden test fails on the start state and passes on the reference solution), `<id>: skipped (node not found)` (a `node` task without `node`; only the rules that need no test run were applied) or `<id>: FAILED <reason>`. It exits 0 when no task failed, 1 when one did and 2 when the folder cannot be read or has no task.
 - **Unattended Bash, no sandbox:** every shipped arm runs with `--permission-mode dontAsk` and an allow list (`Agent,Bash,Edit,Glob,Grep,Read,Skill,Write`) that includes `Bash` as a whole, so the session can run any shell command without asking and without a sandbox.
 - **Shipped arms:** all three use the model `claude-sonnet-5-6`, the permissions above, `--setting-sources project` and `--strict-mcp-config`.
 

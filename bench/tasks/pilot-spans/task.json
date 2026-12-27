@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-spans",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["heldout_spans_text.py", "heldout_spans_errors.py"]
+}
