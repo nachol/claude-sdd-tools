@@ -443,7 +443,7 @@ Red evidence for every row but the lint half of AC-7: the case failed with `NotI
 | AC-7 | `bench/selftest.py` › `mutant early-hidden`; `scripts/lint_plugin.py` › `_selftest_bench` | mutant: its control run could not pass; lint: 18 `bench contract:` problems | passed |
 
 **Files changed:** `bench/bench.py` (harness), `bench/selftest.py` (cases and mutant), `bench/fixtures/` (stub CLI, sample arm and task), `bench/.gitignore`, `scripts/lint_plugin.py` (check 24), `README.md` (Benchmark section), `CLAUDE.md` (check 24), this card, the map.
-**Tests:** 65 added — command: `python3 -I -B bench/selftest.py` — result: 65 passed, 0 failed; lint `python3 -I scripts/lint_plugin.py` exit 0
+**Tests:** 66 added — command: `python3 -I -B bench/selftest.py` — result: 66 passed, 0 failed; lint `python3 -I scripts/lint_plugin.py` exit 0
 **Review findings:** 6 found, 6 fixed, 0 open (signals left a paid session running; path errors gave a traceback; git attributes applied; partial report file; two tests passed emptily as root; host-name check could fail). The review also listed stated rules without a case; cases were added for them.
 **Docs updated:** `README.md`, `CLAUDE.md`
 **Deviations from card:** one implement-agent run for the four steps, not one per step; two sentences of the card corrected to match the code (the default failure message, and an ignored SIGHUP). After Gate 1, changed in this card: the default failure message, an ignored SIGHUP, the `--cli` exceptions of the self-test, the stub's timeout order, the Limits paragraph (signals), the invariants that refer to it, and the error message rule of `parse_result`.

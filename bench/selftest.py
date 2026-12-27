@@ -1054,7 +1054,8 @@ def case_signal_during_popen(case: Case) -> None:
              "        os.kill(os.getpid(), signal.SIGTERM)\n"
              "    return child\n"
              "bench.subprocess.Popen = _popen")
-    case.run("hang", bench=case.patched(patch))
+    done = case.run("hang", bench=case.patched(patch))
+    equal(done.code, 128 + signal.SIGTERM, "exit code")
     equal(gone(case), [], "session processes still alive")
     case.nothing_left()
 
@@ -1066,7 +1067,26 @@ def case_signal_during_removal(case: Case) -> None:
              "    os.kill(os.getpid(), signal.SIGTERM)\n"
              "    return _real(path)\n"
              "bench._remove_tree = _remove")
-    case.run(bench=case.patched(patch))
+    done = case.run(bench=case.patched(patch))
+    equal(done.code, 128 + signal.SIGTERM, "exit code")
+    case.nothing_left()
+
+
+def case_signal_during_hidden_test(case: Case) -> None:
+    # The session is over; the hidden test sends the signal to its parent, the harness.
+    tasks = case.task()
+    hidden = tasks / TASK_ID / "hidden"
+    for name in json.loads((tasks / TASK_ID / "task.json").read_text(encoding="utf-8"))["hidden_tests"]:
+        write(hidden / name, "import os, signal, time\nprint(os.getpid())\n"
+              f"open({str(case.root / 'test.pid')!r}, 'w').write(str(os.getpid()))\n"
+              "os.kill(os.getppid(), signal.SIGTERM)\ntime.sleep(30)\n")
+    started = time.monotonic()
+    done = case.run(tasks_dir=tasks)
+    took = time.monotonic() - started
+    equal(done.code, 128 + signal.SIGTERM, "exit code")
+    check(took < 15, f"the run took {took:.1f} s")
+    check(not alive(int((case.root / "test.pid").read_text())), "the hidden test is still alive")
+    equal(case.result_files(), [], "result files")
     case.nothing_left()
 
 
@@ -1123,9 +1143,7 @@ def interrupted(case: Case, number: int) -> None:
             process.wait()
         left = gone(case) if (case.stub / "session.pids").exists() else []
     name = signal.Signals(number).name
-    # Python ends an interrupt by the signal itself, which a shell reports as 128 + n too.
-    wanted = (128 + number, -number) if number == signal.SIGINT else (128 + number,)
-    check(code in wanted, f"{name}: exit {code}, want {wanted[0]}")
+    equal(code, 128 + number, f"{name}: exit code")
     equal(left, [], f"{name}: processes still alive")
     equal(case.result_files(), [], f"{name}: result files")
     case.nothing_left()
@@ -1434,6 +1452,7 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("git-timeout", case_git_timeout),
     ("signal-popen", case_signal_during_popen),
     ("signal-removal", case_signal_during_removal),
+    ("signal-hidden-test", case_signal_during_hidden_test),
     ("background-poll", case_background_poll),
     ("hidden-replaced", case_hidden_replaced),
     ("hidden-timeout", case_hidden_timeout),
