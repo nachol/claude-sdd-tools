@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Benchmark harness (cards O-02, O-03, O-08, O-09 and O-10): deliver one task with one arm, one or
-more times within a maximum, report the results, and check the tasks without a session.
+"""Benchmark harness (cards O-02, O-03, O-04, O-08, O-09 and O-10): deliver one task with one arm,
+one or more times within a maximum, report the results, check the tasks without a session, and
+estimate what a run is likely to cost.
 
 Usage:
     bench.py run --arm <id> --task <id> --max-spend <usd>
                  [--runs <n>] [--run-limit <usd>] [options]
     bench.py report --out <file> [--results-dir <dir>]
     bench.py check [--tasks-dir <dir>]
+    bench.py estimate --usage <file>
+                      [--price <model>=<input>,<output>,<cache read>,<cache write>]...
+                      [--plain-run <usd>]
+
+`estimate` calls no CLI and writes nothing. Prices are US$ per million tokens.
 
 Exit codes: 0 done, also when the maximum ended the runs early; 1 a session ran and then a result
 could not be written, or a later run could not be recorded, prepared or started, or `check` found a
@@ -33,7 +39,8 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timezone
-from decimal import ROUND_DOWN, Decimal
+from decimal import (MAX_EMAX, MAX_PREC, MIN_EMIN, ROUND_DOWN, ROUND_HALF_UP, Decimal,
+                     localcontext)
 from pathlib import Path
 from typing import (Callable, Dict, Iterator, List, NamedTuple, NoReturn, Optional, Sequence, Set,
                     Tuple)
@@ -99,6 +106,16 @@ _RESULT_KEYS = (
 )
 _RECORD_KEYS = ("version", "arm", "task", "planned", "max_spend_usd", "run_limit_usd", "runs")
 _RECORD_RUN_KEYS = frozenset(("run", "budget_usd"))
+# The rules of references/usage-log.md for the keys of a usage line that `estimate` reads.
+_USAGE_KEYS = ("v", "kind", "stage", "method", "item", "tick", "models")
+_USAGE_KINDS = ("stage", "coordinator", "worker", "command")
+_USAGE_STAGES = ("spec", "map", "refine", "deliver", "implement", "fix-pass", "gate-build",
+                 "gate-qga", "push-pr", "ci")
+_USAGE_METHODS = (None, "SDD", "ODD")
+_USAGE_TOKENS = ("input", "output", "cache_read", "cache_write")     # the order of --price
+_ESTIMATE_STAGES = ("spec", "implement", "fix-pass", "gate-build", "gate-qga")
+_COORDINATOR = "coordinator"
+_PRICE_PATTERN = r"[0-9]{1,5}(\.[0-9]{1,4})?"
 
 
 class BenchError(Exception):
@@ -1311,6 +1328,204 @@ def _report(options: argparse.Namespace) -> int:
     return 0
 
 
+# -- estimate ------------------------------------------------------------------------------
+
+# A figure of one row, or of the workflow run: (median, minimum, maximum).
+_Spread = Tuple[Decimal, Decimal, Decimal]
+
+
+def _is_usage_models(models: object) -> bool:
+    if models is None:
+        return True
+    return isinstance(models, dict) and all(
+        isinstance(values, dict) and set(values) == set(_USAGE_TOKENS)
+        and all(_count(value) is not None for value in values.values())
+        for values in models.values())
+
+
+def _is_usage_line(line: object) -> bool:
+    """Whether a line is usable (5.2 of card O-04)."""
+    if not isinstance(line, dict) or not all(key in line for key in _USAGE_KEYS):
+        return False
+    kind, item, stage = line["kind"], line["item"], line["stage"]
+    # Only tuples are searched: a list or an object of the file cannot be hashed.
+    return (type(line["v"]) is int and line["v"] == 1 and kind in _USAGE_KINDS
+            and (stage in _USAGE_STAGES if kind in ("stage", "command") else stage is None)
+            and line["method"] in _USAGE_METHODS
+            and (item is None if kind == "coordinator" else isinstance(item, str))
+            and isinstance(line["tick"], str)
+            and _is_usage_models(line["models"]))
+
+
+def read_usage(path: Path) -> List[Dict[str, object]]:
+    """The usable lines of a usage log (5.2 of card O-04).
+
+    Validates:  each line -> 5.2
+    Fails with: not a regular file, cannot be read, or no usable line -> BenchError
+    Invariants: read-only
+    """
+    lines = []
+    try:
+        # Looked at before it is opened: opening a pipe would block.
+        if not path.is_file():
+            raise BenchError("--usage is not a regular file")
+        with path.open("rb") as handle:
+            for raw in handle:
+                try:
+                    line = json.loads(raw.decode("utf-8"))
+                except (ValueError, RecursionError):
+                    continue
+                if _is_usage_line(line):
+                    lines.append(line)
+    except (OSError, ValueError):       # ValueError: a path that holds a NUL byte
+        raise BenchError("--usage cannot be read") from None
+    if not lines:
+        raise BenchError("--usage has no usable line")
+    return lines
+
+
+def _units(lines: List[Dict[str, object]]) -> Dict[str, List[List[object]]]:
+    """For each row, its units: the `models` of the lines of one item in one tick, and for the
+    coordinator of one tick."""
+    units: Dict[str, Dict[Tuple[object, object], List[object]]] = {
+        row: {} for row in (*_ESTIMATE_STAGES, _COORDINATOR)}
+    ticks = set()
+    for line in lines:
+        # Only a line that counts for a row marks its tick: ci and push-pr lines do not.
+        if (line["kind"] == "stage" and line["method"] == "SDD"
+                and line["stage"] in _ESTIMATE_STAGES):
+            ticks.add(line["tick"])
+            units[line["stage"]].setdefault(
+                (line["item"], line["tick"]), []).append(line["models"])
+    for line in lines:
+        if line["kind"] == "coordinator" and line["tick"] in ticks:
+            units[_COORDINATOR].setdefault((None, line["tick"]), []).append(line["models"])
+    return {row: list(found.values()) for row, found in units.items()}
+
+
+def _unit_figures(unit: List[object], prices: Dict[str, Tuple[Decimal, ...]],
+                  unpriced: Set[str]) -> Tuple[Decimal, Optional[Decimal]]:
+    """The tokens and the US$ of a unit with data; None US$ when a model of it has no price,
+    and that model is added to `unpriced`."""
+    tokens = usd = Decimal(0)
+    priced = True
+    for models in unit:
+        for name, values in models.items():
+            safe = name if re.fullmatch(MODEL_PATTERN, name) else _OTHER_MODEL
+            counts = [Decimal(values[key]) for key in _USAGE_TOKENS]
+            tokens += sum(counts, Decimal(0))
+            price = prices.get(safe)
+            if price is None:
+                unpriced.add(safe)
+                priced = False
+            else:
+                usd += sum((count * amount for count, amount in zip(counts, price)), Decimal(0))
+    return tokens, usd.scaleb(-6) if priced else None          # prices are per million
+
+
+def _spread(values: List[Decimal]) -> _Spread:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    # Not a division: it cannot be done in a context of unlimited precision.
+    median = (ordered[middle] if len(ordered) % 2
+              else (ordered[middle - 1] + ordered[middle]) * Decimal("0.5"))
+    return median, ordered[0], ordered[-1]
+
+
+def _spread_text(spread: _Spread, places: Decimal) -> str:
+    # "f" formats a Decimal of any size; str() of a very large int can fail.
+    return "%s (%s to %s)" % tuple(
+        format(value.quantize(places, rounding=ROUND_HALF_UP), "f") for value in spread)
+
+
+def _run_text(spreads: List[Optional[_Spread]], places: Decimal) -> str:
+    """The workflow-run figure from the figure of each stage with data; None is `no price`."""
+    if not spreads:
+        text = "no data"
+    elif None in spreads:
+        text = "no price"
+    else:
+        sums = tuple(sum(column, Decimal(0)) for column in zip(*spreads))
+        text = _spread_text(sums, places)
+    return "%s, %d of %d stages" % (text, len(spreads), len(_ESTIMATE_STAGES) + 1)
+
+
+def render_estimate(lines: List[Dict[str, object]], prices: Dict[str, Tuple[Decimal, ...]],
+                    plain_run: Optional[Decimal]) -> str:
+    """The text of 5.3 of card O-04.
+
+    Validates:  none — internal, inputs validated by `bench.py estimate`
+    Fails with: never fails
+    Invariants: pure
+    """
+    rows: List[str] = []
+    token_spreads: List[Optional[_Spread]] = []
+    usd_spreads: List[Optional[_Spread]] = []
+    without_stages: List[str] = []
+    unpriced: Set[str] = set()
+    with localcontext() as context:
+        # Token counts have no upper limit: the default context would fail on a very large one.
+        context.prec, context.Emax, context.Emin = MAX_PREC, MAX_EMAX, MIN_EMIN
+        for row, units in _units(lines).items():
+            figures = [_unit_figures(unit, prices, unpriced)
+                       for unit in units if None not in unit]
+            tokens_cell = usd_cell = "no data"
+            if not figures:
+                without_stages.append(row)
+            else:
+                tokens = _spread([count for count, _ in figures])
+                costs = [cost for _, cost in figures if cost is not None]
+                usd = _spread(costs) if len(costs) == len(figures) else None
+                token_spreads.append(tokens)
+                usd_spreads.append(usd)
+                tokens_cell = _spread_text(tokens, Decimal(1))
+                usd_cell = "no price" if usd is None else _spread_text(usd, _CENT)
+            rows.append("| %s | %d | %d | %s | %s |" % (
+                row, len(figures), len(units) - len(figures), tokens_cell, usd_cell))
+        plain = "no data"
+        if plain_run is not None:
+            plain = "US$ %s (given, not measured)" % format(
+                plain_run.quantize(_CENT, rounding=ROUND_HALF_UP), "f")
+        text = [
+            "Estimate of one run, from the usage log",
+            "",
+            "| Stage | Units | Without data | Tokens | US$ |",
+            "|---|---|---|---|---|",
+            *rows,
+            "",
+            "Workflow run, tokens: " + _run_text(token_spreads, Decimal(1)),
+            "Workflow run, US$: " + _run_text(usd_spreads, _CENT),
+            "Stages without data: " + (", ".join(without_stages) or "none"),
+            "Models without a price: " + (", ".join(sorted(unpriced)) or "none"),
+            "Plain run: " + plain,
+        ]
+    return "\n".join(text) + "\n"
+
+
+def _prices(options: Sequence[str]) -> Dict[str, Tuple[Decimal, ...]]:
+    """The price of each model from the `--price` options."""
+    prices: Dict[str, Tuple[Decimal, ...]] = {}
+    for option in options:
+        model, _, text = option.partition("=")
+        amounts = text.split(",")
+        if (not re.fullmatch(MODEL_PATTERN, model) or len(amounts) != len(_USAGE_TOKENS)
+                or not all(re.fullmatch(_PRICE_PATTERN, amount) for amount in amounts)):
+            raise BenchError("--price must be a model and four amounts of 0 or more, with at "
+                             "most 5 digits and 4 decimals")
+        if model in prices:
+            raise BenchError("--price is given twice for one model")
+        prices[model] = tuple(Decimal(amount) for amount in amounts)
+    return prices
+
+
+def _estimate(options: argparse.Namespace) -> int:
+    prices = _prices(options.price)
+    plain_run = (None if options.plain_run is None
+                 else _amount("--plain-run", options.plain_run))
+    sys.stdout.write(render_estimate(read_usage(Path(options.usage)), prices, plain_run))
+    return 0
+
+
 # -- run -----------------------------------------------------------------------------------
 
 
@@ -1436,6 +1651,9 @@ def _exit_on_signals() -> Iterator[None]:
 
 
 def _run(options: argparse.Namespace) -> int:
+    if options.max_spend is None:
+        raise BenchError("--max-spend is required; `bench.py estimate` prints what a run is "
+                         "likely to cost")
     maximum = _amount("--max-spend", options.max_spend)
     planned = _runs(options.runs)
     limit_text = options.max_spend if options.run_limit is None else options.run_limit
@@ -1587,15 +1805,15 @@ class _Parser(argparse.ArgumentParser):
 
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="bench.py", allow_abbrev=False,
-                     description="Run a benchmark task, report the results, or check the "
-                                 "tasks.")
+                     description="Run a benchmark task, report the results, check the "
+                                 "tasks, or estimate the cost of a run.")
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
 
     run = commands.add_parser("run", allow_abbrev=False,
                               help="deliver one task with one arm, one or more times")
     run.add_argument("--arm", required=True)
     run.add_argument("--task", required=True)
-    run.add_argument("--max-spend", required=True)
+    run.add_argument("--max-spend", help="required: the most that the runs may spend, in US$")
     run.add_argument("--runs", default="1")
     run.add_argument("--run-limit")
     run.add_argument("--cli", default="claude")
@@ -1617,6 +1835,15 @@ def _parser() -> argparse.ArgumentParser:
                                 help="check the tasks without a session")
     check.add_argument("--tasks-dir", default=str(_HERE / "tasks"))
     check.set_defaults(handler=_check)
+
+    estimate = commands.add_parser("estimate", allow_abbrev=False,
+                                   help="print what one run is likely to cost")
+    estimate.add_argument("--usage", required=True, help="a usage log")
+    estimate.add_argument("--price", action="append", default=[],
+                          help="<model>=<input>,<output>,<cache read>,<cache write>, in US$ "
+                               "per million tokens; once per model")
+    estimate.add_argument("--plain-run", help="the cost of a plain run, in US$")
+    estimate.set_defaults(handler=_estimate)
     return parser
 
 

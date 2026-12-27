@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline self-test of bench/bench.py (cards O-03, O-08, O-09 and O-10, sections 2 and 5).
+"""Offline self-test of bench/bench.py (cards O-03, O-04, O-08, O-09 and O-10, sections 2 and 5).
 
 Usage: python3 -I -B bench/selftest.py [--bench <path>] [--only <case>]
 
@@ -11,8 +11,10 @@ library only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import platform
@@ -24,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -2952,6 +2955,328 @@ def case_run_no_node(case: Case) -> None:
     check(marker.exists(), "a node task with node on PATH is refused")
 
 
+# -- the cost estimate (card O-04) ------------------------------------------------------------
+
+# An invented usage log. Its ids are distinctive, so that a leak into the output shows.
+ASTER = "claude-aster-9"
+BIRCH = "claude-birch-8[1m]"
+ESTIMATE_PRICES = ((ASTER, "2,10,0.5,4"), (BIRCH, "20,0,0.1234,1"))
+USAGE_LOG_NAME = "zq-usage-5531.jsonl"
+STATUS_FIXTURE = HERE.parent / "evals" / "workflow-status-shows-usage" / "fixture.sh"
+ESTIMATE_PRIVATE = ("zq-", "7001", "7002", "7003", "7004", "7009", "Rogue-Model-7q",
+                    "gpt-zz-41", "claude-ignored-9", USAGE_LOG_NAME)
+
+
+def tokens(input: int = 0, output: int = 0, cache_read: int = 0,
+           cache_write: int = 0) -> Dict[str, int]:
+    return {"input": input, "output": output, "cache_read": cache_read,
+            "cache_write": cache_write}
+
+
+def usage_line(of: Optional[str], item: Optional[str], tick: int,
+               models: Optional[Dict[str, Any]], **changes: Any) -> Dict[str, Any]:
+    """A line with only the keys that make it usable; no stage means a coordinator line."""
+    data: Dict[str, Any] = {
+        "v": 1, "kind": "coordinator" if of is None else "stage", "stage": of,
+        "method": None if of is None else "SDD", "item": item,
+        "tick": f"20310101T000000Z-{7000 + tick}", "models": models}
+    data.update(changes)
+    return data
+
+
+def estimate_lines(invalid_models: bool = True) -> List[Dict[str, Any]]:
+    """Every situation of 5.2 that counts or is ignored; the comments give tokens and US$."""
+    huge = {"claude-ignored-9": tokens(77000000)}
+    gate = {ASTER: tokens(2000)}                                    # 2000, 0.004
+    if invalid_models:                                              # 2100, no price
+        gate.update({"Rogue-Model-7q": tokens(10, 20), "gpt-zz-41": tokens(0, 0, 30, 40),
+                     ASTER + " zq-secret": tokens()})     # a valid name followed by more
+    full = {"session": "zq-session", "attempt": 1, "name": None, "cost_usd": None,
+            "extra": "ignored"}
+    return [
+        # spec: two lines of one unit, 117800 and 0.245234
+        usage_line("spec", "zq-alpha", 1, {ASTER: tokens(100000, 2000, 4000, 500)}, **full),
+        usage_line("spec", "zq-alpha", 1, {BIRCH: tokens(1000, 300, 10000)}),
+        usage_line("spec", "zq-beta", 1, {BIRCH: tokens(20000, 0, 0, 1)}),     # 20001, 0.400001
+        # without data: a unit with one line of each, and the first item again in another tick
+        usage_line("spec", "zq-gamma", 1, {ASTER: tokens(999999)}),
+        usage_line("spec", "zq-gamma", 1, None),
+        usage_line("spec", "zq-alpha", 2, None),
+        # implement: the median unit by tokens (1000000, 2.00) is not the one by cost (1.50)
+        usage_line("implement", "zq-alpha", 1, {ASTER: tokens(1000000)}),
+        usage_line("implement", "zq-beta", 2, {BIRCH: tokens(50000)}),         # 50000, 1.00
+        usage_line("implement", "zq-gamma", 3, {ASTER: tokens(0, 0, 3000000)}),  # 3000000, 1.50
+        usage_line("fix-pass", "zq-alpha", 3, {ASTER: tokens(2500)}),          # 2500, 0.005
+        usage_line("fix-pass", "zq-beta", 3, {ASTER: tokens(0, 501)}),         # 501, 0.00501
+        usage_line("gate-build", "zq-alpha", 3, gate),
+        usage_line("gate-qga", "zq-alpha", 3, None),
+        usage_line("gate-qga", "zq-beta", 4, None),
+        # coordinator: tick 1 = 17000, 0.034; tick 2 = 200000, 0.10; tick 3 without data;
+        # tick 4 = 7000, 0.014; tick 9 has no SDD stage line
+        usage_line(None, None, 1, {ASTER: tokens(12000)}),
+        usage_line(None, None, 1, {ASTER: tokens(5000)}),
+        usage_line(None, None, 2, {ASTER: tokens(0, 0, 200000)}),
+        usage_line(None, None, 3, None),
+        usage_line(None, None, 4, {ASTER: tokens(7000)}),
+        usage_line(None, None, 9, huge),
+        # ticks 5 and 6 have only a line that has no row, so their coordinator is ignored
+        usage_line("push-pr", "zq-alpha", 5, huge),
+        usage_line(None, None, 5, huge),
+        usage_line("ci", "zq-alpha", 6, huge),
+        usage_line(None, None, 6, huge),
+        # ignored
+        usage_line("spec", "zq-odd", 9, huge, method="ODD"),
+        usage_line("implement", "zq-alpha", 1, huge, method="ODD"),
+        usage_line("implement", "zq-none", 1, huge, method=None),
+        usage_line("push-pr", "zq-alpha", 1, huge),
+        usage_line("spec", "zq-work", 1, huge, kind="worker", stage=None),
+        usage_line("gate-build", "zq-alpha", 3, None, kind="command"),
+    ]
+
+
+def unusable_lines() -> List[Tuple[str, bytes]]:
+    """Each has one defect on a line that would otherwise count."""
+    big = tokens(8888888)
+    good = usage_line("spec", "zq-bad", 1, {ASTER: big})
+    rows: List[Tuple[str, Any]] = [("an array", [good]), ("a string", "text")]
+    for key in ("v", "kind", "stage", "method", "item", "tick", "models"):
+        rows.append((f"no {key}", {name: value for name, value in good.items() if name != key}))
+    for key, value in (
+            ("v", 2), ("v", "1"), ("v", True), ("kind", "Stage"), ("stage", "specs"),
+            ("stage", None), ("method", "sdd"), ("item", None), ("item", 7), ("tick", None),
+            ("tick", 7), ("models", []), ("models", "x")):
+        rows.append((f"{key} {value!r}", dict(good, **{key: value})))
+    rows.append(("coordinator with a stage",
+                 usage_line("spec", None, 1, {ASTER: big}, kind="coordinator", method=None)))
+    rows.append(("coordinator with an item", usage_line(None, "zq-bad", 1, {ASTER: big})))
+    values: List[Tuple[str, Any]] = [
+        ("null", None), ("three keys", {k: v for k, v in big.items() if k != "cache_write"}),
+        ("five keys", dict(big, cost=1)), ("negative", dict(big, output=-1)),
+        ("fraction", dict(big, output=1.5)), ("bool", dict(big, output=True)),
+        ("text", dict(big, output="1"))]
+    rows += [(f"model value {label}", dict(good, models={ASTER: value}))
+             for label, value in values]
+    return ([(label, json.dumps(data).encode("utf-8")) for label, data in rows]
+            + [("not JSON", b"not json {"), ("an empty line", b""),
+               ("not UTF-8", b"\xff\xfe\x00"), ("nested too deep", b"[" * 100000)])
+
+
+def usage_log(path: Path, lines: List[Dict[str, Any]], bad: Tuple[bytes, ...] = ()) -> Path:
+    rows = [json.dumps(data).encode("utf-8") for data in lines]
+    path.write_bytes(b"".join(row + b"\n" for row in [*bad, *rows]))
+    return path
+
+
+def estimate_text(rows: List[str], run_tokens: str, run_usd: str, without: str, unpriced: str,
+                  plain: str) -> str:
+    """The text of 5.3; a row is "<stage>|<units>|<without>|<tokens>|<US$>"."""
+    return "\n".join(
+        ["Estimate of one run, from the usage log", "",
+         "| Stage | Units | Without data | Tokens | US$ |", "|---|---|---|---|---|"]
+        + ["| " + " | ".join(row.split("|")) + " |" for row in rows]
+        + ["", "Workflow run, tokens: " + run_tokens, "Workflow run, US$: " + run_usd,
+           "Stages without data: " + without, "Models without a price: " + unpriced,
+           "Plain run: " + plain])
+
+
+# Tokens of every stage of `estimate_lines()`; only `gate-build` depends on the invalid models.
+ESTIMATE_TOKENS = (
+    "spec|2|2|68901 (20001 to 117800)",
+    "implement|3|0|1000000 (50000 to 3000000)",
+    "fix-pass|2|0|1501 (501 to 2500)",
+    "gate-build|1|0|2100 (2100 to 2100)",
+    "gate-qga|0|2|no data",
+    "coordinator|3|1|17000 (7000 to 200000)",
+)
+# Rounded from the unrounded sum 1089501, not from the rounded cells (1089502).
+ESTIMATE_RUN_TOKENS = "1089501 (79602 to 3322400), 5 of 6 stages"
+
+
+def token_rows(usd: Tuple[str, ...]) -> List[str]:
+    return [f"{row}|{cell}" for row, cell in zip(ESTIMATE_TOKENS, usd)]
+
+
+def estimate_call(case: Case, *args: str) -> Done:
+    """`bench.main(["estimate", ...])` in this process, from the case's folder. A started
+    program fails the case."""
+    module = harness(case)
+    out, err = io.StringIO(), io.StringIO()
+
+    def no_program(*_: Any, **__: Any) -> None:
+        raise Failed("estimate started a program")
+
+    real, before = subprocess.Popen, os.getcwd()
+    subprocess.Popen = no_program                     # type: ignore
+    try:
+        os.chdir(str(case.root))
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code: Optional[int] = module.main(["estimate", *args])
+            except SystemExit as stop:
+                code = stop.code if isinstance(stop.code, int) else 1
+    finally:
+        subprocess.Popen = real                       # type: ignore
+        os.chdir(before)
+    return Done(code, out.getvalue(), err.getvalue())
+
+
+def estimate_prints(case: Case, what: str, log: Path, want: str,
+                    prices: Tuple[Tuple[str, str], ...], *extra: str) -> None:
+    before = tree_state(case.root)
+    options = [f"--price={model}={amounts}" for model, amounts in prices]
+    done = estimate_call(case, f"--usage={log}", *options, *extra)
+    check(done.code == 0, f"{what}: exit {done.code}, want 0: {last_line(done.err)}")
+    got, wanted = done.out.split("\n"), (want + "\n").split("\n")
+    differ = [(a, b) for a, b in zip(got, wanted) if a != b]
+    check(got == wanted, f"{what}: {len(got)} lines, want {len(wanted)}; first difference "
+          f"(got, want): {differ[:1]}")
+    equal(done.err, "", f"{what}: stderr")
+    leaked = [text for text in (*ESTIMATE_PRIVATE, str(case.root)) if text in done.out]
+    check(not leaked, f"{what}: the output holds {leaked}")
+    check(tree_state(case.root) == before, f"{what}: a file was written or changed")
+
+
+def case_estimate(case: Case) -> None:
+    module = harness(case, "read_usage", "render_estimate")
+    heredoc = re.search(r"<<'USAGE_JSONL'\n(.*?)\nUSAGE_JSONL\n",
+                        STATUS_FIXTURE.read_text(encoding="utf-8"), re.DOTALL)
+    check(heredoc, "self-test setup: no usage log in the fixture of workflow-status")
+    committed = case.root / "committed.jsonl"
+    write(committed, heredoc.group(1) + "\n")
+    equal(len(module.read_usage(committed)), len(heredoc.group(1).split("\n")),
+          "usable lines of the committed usage log")
+
+    lines = estimate_lines()
+    one = case.root / "one.jsonl"
+    accepted = []
+    for label, row in unusable_lines():
+        if len(module.read_usage(usage_log(one, lines[:1], (row,)))) != 1:
+            accepted.append(label)
+    check(not accepted, f"read_usage takes unusable lines: {accepted}")
+    one.unlink()
+
+    log = usage_log(case.root / USAGE_LOG_NAME, lines,
+                    tuple(row for _, row in unusable_lines()))
+    read = module.read_usage(log)
+    equal(len(read), len(lines), "usable lines of the log")
+    want = estimate_text(
+        token_rows(("0.32 (0.25 to 0.40)", "1.50 (1.00 to 2.00)", "0.01 (0.01 to 0.01)",
+                    "no price", "no data", "0.03 (0.01 to 0.10)")),
+        ESTIMATE_RUN_TOKENS, "no price, 5 of 6 stages", "gate-qga", "other",
+        "US$ 3.50 (given, not measured)")
+    prices = {model: tuple(Decimal(n) for n in amounts.split(","))
+              for model, amounts in ESTIMATE_PRICES}
+    equal(module.render_estimate(read, prices, Decimal("3.5")).rstrip("\n"), want,
+          "render_estimate")
+    # A count with more digits than the default decimal context still prints exactly.
+    vast = 10 ** 40
+    text = module.render_estimate([usage_line("spec", "zq-vast", 1, {ASTER: tokens(vast)})],
+                                  prices, None)
+    check(f"| spec | 1 | 0 | {vast} ({vast} to {vast}) |" in text, "a count of 41 digits")
+    estimate_prints(case, "the whole log", log, want, ESTIMATE_PRICES, "--plain-run=3.5")
+
+    # Without the invalid names every model has a price: the US$ sums show.
+    priced = usage_log(case.root / USAGE_LOG_NAME, estimate_lines(invalid_models=False))
+    rows = token_rows(("0.32 (0.25 to 0.40)", "1.50 (1.00 to 2.00)", "0.01 (0.01 to 0.01)",
+                       "0.00 (0.00 to 0.00)", "no data", "0.03 (0.01 to 0.10)"))
+    rows[3] = "gate-build|1|0|2000 (2000 to 2000)|0.00 (0.00 to 0.00)"
+    # US$ from the unrounded sum 1.8656225, not from the rounded cells (1.86).
+    estimate_prints(case, "every model priced", priced, estimate_text(
+        rows, "1089401 (79502 to 3322300), 5 of 6 stages",
+        "1.87 (1.27 to 2.51), 5 of 6 stages", "gate-qga", "none", "no data"), ESTIMATE_PRICES)
+
+    nothing = usage_log(case.root / USAGE_LOG_NAME,
+                        [usage_line("spec", "zq-odd", 9, {ASTER: tokens(5)}, method="ODD")])
+    stages = ("spec", "implement", "fix-pass", "gate-build", "gate-qga", "coordinator")
+    estimate_prints(case, "no stage with data", nothing, estimate_text(
+        [f"{stage}|0|0|no data|no data" for stage in stages],
+        "no data, 0 of 6 stages", "no data, 0 of 6 stages", ", ".join(stages), "none",
+        "no data"), ())
+
+
+def case_estimate_no_price(case: Case) -> None:
+    log = usage_log(case.root / USAGE_LOG_NAME, estimate_lines())
+    for what, prices, usd, unpriced in (
+            ("no prices", (),
+             ("no price", "no price", "no price", "no price", "no data", "no price"),
+             f"{ASTER}, {BIRCH}, other"),
+            ("one model priced", ESTIMATE_PRICES[:1],
+             ("no price", "no price", "0.01 (0.01 to 0.01)", "no price", "no data",
+              "0.03 (0.01 to 0.10)"),
+             f"{BIRCH}, other")):
+        estimate_prints(case, what, log, estimate_text(
+            token_rows(usd), ESTIMATE_RUN_TOKENS, "no price, 5 of 6 stages", "gate-qga",
+            unpriced, "no data"), prices)
+
+
+def pipe_estimate(case: Case, pipe: Path, row: bytes) -> Done:
+    """A pipe that holds a usable line: a harness that opens it gets the line and then the end,
+    so the case fails and does not hang."""
+    os.mkfifo(str(pipe))
+    end = os.open(str(pipe), os.O_RDWR | os.O_NONBLOCK)
+    os.write(end, row + b"\n")
+    timer = threading.Timer(0.5, os.close, (end,))
+    timer.start()
+    try:
+        return estimate_call(case, f"--usage={pipe}")
+    finally:
+        timer.cancel()
+        timer.join()
+        with contextlib.suppress(OSError):
+            os.close(end)
+
+
+def case_estimate_rejects(case: Case) -> None:
+    row = usage_line("spec", "zq-alpha", 1, {ASTER: tokens(1)})
+    good = f"--usage={usage_log(case.root / USAGE_LOG_NAME, [row])}"
+    # The control: every row below is this call with one change. It also takes the limits.
+    done = estimate_call(case, good, "--price=claude-zz7391=99999.9999,0,0.0001,00000",
+                         "--plain-run=99999.99")
+    check(done.code == 0, f"control: exit {done.code}, want 0: {last_line(done.err)}")
+
+    def refused(what: str, done: Done, *typed: str) -> None:
+        line = case.rejected(done, what)
+        held = [text for text in (str(case.root), "zq-", "7391", *typed) if text in line]
+        check(not held, f"{what}: the line holds a path or a typed value: {held}")
+
+    (case.root / "zq-empty.jsonl").write_bytes(b"")
+    (case.root / "zq-unusable.jsonl").write_bytes(b'not json\n{"v": 2}\n')
+    (case.root / "zq-folder").mkdir()
+    refused("no --usage", estimate_call(case))
+    for name in ("zq-missing", "zq-folder", "zq-empty.jsonl", "zq-unusable.jsonl"):
+        refused(f"--usage {name}", estimate_call(case, f"--usage={case.root / name}"))
+    refused("--usage a pipe", pipe_estimate(case, case.root / "zq-pipe",
+                                            json.dumps(row).encode("utf-8")))
+    if os.geteuid() != 0:
+        locked = usage_log(case.root / "zq-locked.jsonl", [row])
+        locked.chmod(0)
+        refused("--usage unreadable", estimate_call(case, f"--usage={locked}"))
+
+    model = "claude-zz7391="
+    for value in (
+            "", "claude-zz7391", model, model + "1,2,3", model + "1,2,3,4,5", model + "1,2,3,",
+            "Zz-7391=1,2,3,4", "other=7391,2,3,4", "=7391,2,3,4", model + "-7391,2,3,4",
+            model + "1,2,3,-7391", model + "173910,2,3,4", model + "1.73912,2,3,4",
+            model + "7391e2,2,3,4", model + "nan,2,3,4", model + " 7391,2,3,4",
+            model + "7391,2,3,4\n"):
+        refused(f"--price {value!r}", estimate_call(case, good, f"--price={value}"),
+                "Zz-", "nan,")
+    refused("--price twice for one model",
+            estimate_call(case, good, f"--price={model}1,2,3,4", f"--price={model}1,2,3,4"))
+    for value in ("", "0", "0.00", "-7391", "173910", "7.391", "7391e1", "abc7391", " 7391",
+                  "7391\n"):
+        refused(f"--plain-run {value!r}", estimate_call(case, good, f"--plain-run={value}"))
+
+
+def case_run_asks_estimate(case: Case) -> None:
+    done = case.run(max_spend=None)
+    line = case.rejected(done, "run without --max-spend")
+    check("bench.py estimate" in line, f"the line does not name bench.py estimate: {line}")
+    check(not case.calls(), "the stub was called")
+    check(not case.all_files(), "a file is in the results folder")
+    case.nothing_left()
+
+
 CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("run-result", case_run_result),
     ("report", case_report),
@@ -3055,6 +3380,10 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("check-no-node", case_check_no_node),
     ("check-failures", case_check_failures),
     ("run-no-node", case_run_no_node),
+    ("estimate", case_estimate),
+    ("estimate-no-price", case_estimate_no_price),
+    ("estimate-rejects", case_estimate_rejects),
+    ("run-asks-estimate", case_run_asks_estimate),
 )
 
 
