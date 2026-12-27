@@ -40,7 +40,7 @@ See the table above. Also: the helper keeps its standard-library imports and par
 | # | Criterion | Metric | Verification Method |
 |---|-----------|--------|---------------------|
 | SC-1 | Each row of the class table (3.2) and each tag rule of the helper yields its class; an input that fits no rule yields `unclassified` | all self-test cases pass | `agentic_usage.py self-test`, run by lint |
-| SC-2 | `flaky`: same commit and only-`specs/`/`odd/` changes give `flaky`; a changed covered file, a case without `covers.txt`, a non-descendant `suite_head` stay `test-failed` | all self-test cases pass | self-test |
+| SC-2 | `flaky`: same commit, only-`specs/`/`odd/` changes and declared changes that no failed case covers give `flaky`, also after a passing affected subset (no usable `suite_head`); a changed covered file, an undeclared path, a full-run path, a case without a usable `covers.txt`, a head committed at or after the pass and a reason other than `preflight`, `test` or `nothing-ran` stay `test-failed` | all self-test cases pass | self-test |
 | SC-3 | The summary shows first-pass yield, fix passes per unit and the cause table, and `workflow-status` copies them | eval case `workflow-status-shows-usage` passes with graders for the three | eval + lint fixture check |
 | SC-4 | `quality-gate-agent` starts the Evidence cell of each FAIL row with a class tag | new regex graders in `qga-lists-every-contract-claim` and `qga-catches-weakened-test` fail before and pass after | eval |
 | SC-5 | Without `gate-causes.jsonl` the summary is byte-identical to the current one | self-test case | self-test |
@@ -69,16 +69,17 @@ The only moment the failing step, the case names and the verifier rows exist is 
 | D-1 | Capture | `classify`, called by the coordinator after the `gate-fail` event | logs are overwritten and the verifier block is not stored | advisor-reviewed |
 | D-2 | Fine classes | tag at the start of the Evidence cell, no new column | four checks cannot yield the classes without reading free text | advisor-reviewed |
 | D-3 | Storage | appended records in a sibling file | keeps the usage-line contract | advisor-reviewed |
-| D-4 | `flaky` | decided in `sync` from `suite_head` | no new loop call | advisor-reviewed |
+| D-4 | `flaky` | decided in `sync` from `suite_head`, or the branch head (D-7) | no new loop call | advisor-reviewed |
 | D-5 | Commit | the item's branch in `state.json`, not `HEAD` | `HEAD` can be the default branch | advisor-reviewed |
 | D-6 | Summary inputs | `usage.jsonl`, plus `gate-causes.jsonl` and `events.jsonl` in the same folder | yield needs the events | advisor-reviewed |
+| D-7 | Passing commit | `suite_head` when it is the failed commit or a descendant; else the branch head, when committed strictly before the newest later build-gate pass | `suite_head` records full runs only, so with affected cases `flaky` would never be set | advisor-reviewed |
 
 ### 2.3 Decision Validation Table
 
 | Assumption | Evidence / Source | How to falsify | Impact if wrong |
 |------------|-------------------|----------------|-----------------|
 | A small verifier model copies the tag when the rule names the check bullet | existing qga graders already depend on its table format | run the two qga cases | causes fall back to `unclassified` or the check default |
-| `suite_head` is set when the test command passes | `references/backlog-quality-gate.md`, "Writing `suite_head`" | read the field after a real gate | `flaky` is never set |
+| `suite_head` is set when a full test run passes; a passing affected subset leaves it unchanged and a failing one nulls it | `references/backlog-quality-gate.md`, "Writing `suite_head`" and "Affected cases" | read the field after a real gate | the branch head decides (D-7) |
 
 ## 3. Public API Contract
 
@@ -89,7 +90,7 @@ The only moment the failing step, the case names and the verifier rows exist is 
 - `references/backlog-failure-handling.md` — the trigger.
 - `agents/quality-gate-agent.md` — the tag rule.
 - `scripts/lint_plugin.py` — check 23 pins the new vocabularies and self-test cases.
-- `README.md`, eval fixtures and graders.
+- `README.md`, `CLAUDE.md` (the check 23 text), eval fixtures and graders.
 
 ### 3.2 Types and Enums
 
@@ -148,7 +149,7 @@ One JSON object per line in `.agentic-backlog/gate-causes.jsonl`, with exactly t
 | `item` | item id; `null` for `start` |
 | `event_ts` | `ts` of the classified `gate-fail` event; `null` for `start` |
 | `reason` | a reason of 3.2; `null` for `start` |
-| `check` | `1`–`4` for `qga`, else `null` |
+| `check` | `1`–`4` for `qga` with a FAIL row, else `null` |
 | `class` | a class, or `null` for `infra` and `start` |
 | `sha` | commit of the failure, or `null` |
 | `cases_dir` | relative path, or `null` |
@@ -196,21 +197,28 @@ N/A — no configuration.
 1. Read the event log and the existing records.
 2. Take the newest `gate-fail` event of the item whose `from` the reason allows and that has no record with its `event_ts`. When the newest allowed event already has a record with the same reason, print the same line and write nothing.
 3. Read the item's `branch` from `state.json` and resolve `refs/heads/<branch>`; `sha` is `null` when either fails.
-4. Derive the class (3.2), create the file with its `start` record when absent, append the record, print the line.
+4. Derive the class (3.2), append the record, preceded by a `start` record when the file holds none, print the line.
 
-The `start` record's `ts` is the `event_ts` of the first classified event when `classify` creates the file, and the current time when `sync` creates it.
+The `start` record's `ts` is the `event_ts` of the classified event when `classify` writes it, and the current time when `sync` writes it.
 
 **sync (addition, after its current work)**
-1. Create the file with a `start` record when it is absent.
-2. For each `failure` record with class `test-failed`, a non-null `sha` and no `flaky` record for the same item and `event_ts`: look for a later `gate-pass` from `gate-build` of the same item in the same unit. It needs the item's `suite_head` to be non-null and a descendant of `sha`, or equal to it.
-3. List `git diff --name-only --no-renames <sha> <suite_head>`. The failure is `flaky` when every changed path is under `specs/` or `odd/` (an empty list qualifies), or when `cases` is not empty and, for every case, `<cases_dir>/<case>/covers.txt` exists at `suite_head` and no changed path matches one of its entries or lies under `<cases_dir>/<case>/`. An entry ending in `/` matches by prefix, another entry matches exactly.
+1. Add a `start` record when the file holds none, an absent file included.
+2. For each `failure` record of the item's latest unit (`suite_head` belongs to that unit) with class `test-failed`, reason `preflight`, `test` or `nothing-ran`, a non-null `sha` and no `flaky` record for the same item and `event_ts`: look for a later `gate-pass` from `gate-build` of the same item in the same unit. The passing commit is the item's `suite_head` when it is `sha` or a descendant; else the head of the item's branch (`refs/heads/<branch>`), when it is `sha` or a descendant and its committer time is strictly earlier than the `ts` of the newest of those passes. Without a passing commit the failure is not judged.
+3. List `git diff --name-only --no-renames <sha> <passing commit>`. The failure is `flaky` when every changed path is under `specs/` or `odd/` (an empty list qualifies), or when all of these hold, the path rules of `agentic_affected_cases.py`:
+   - `cases` is not empty, and every failed case is a folder of `cases_dir` with a `prompt.md` or `case.yaml` and a usable `covers.txt` at the passing commit;
+   - no changed path is `agentic-backlog.yaml` or `.claude-plugin/plugin.json`, lies under `<cases_dir>/<case>/` of a failed case or matches an entry of its `covers.txt`;
+   - every changed path outside `specs/` and `odd/` matches an entry of some case's usable `covers.txt`, or lies in the own folder of a case (a folder that existed at `sha` without being a case does not count).
+
+   A `covers.txt` with an entry that names no file of the passing commit (a folder ends in `/`) is not usable. An entry ending in `/` matches by prefix, another entry matches exactly. The covers files are read only when the other rules do not decide. The whole step has a budget of 20 s per `sync`; a failure not judged within it stays `test-failed`.
 4. Append the `flaky` record.
+
+`sync` gets no project config: the configured `no_case_paths`, `full_paths` and `tag` are not read, so a change of an undeclared `no_case_paths` file stays `test-failed`. A passing affected subset counts as the pass of the unit.
 
 A failure of this addition MUST NOT change the exit status or the output of `sync`.
 
-**Trigger** (`references/backlog-failure-handling.md`): after the `gate-fail` event of any gate step or red CI, `infra` failures included, the coordinator runs `classify` and appends its stdout line to the item's report. With affected cases or a runner that names cases, it passes one `--case` per failed case. A non-zero exit adds `usage log` to `Fallbacks used` and one report line, and nothing else.
+**Trigger** (`references/backlog-failure-handling.md`): after the `gate-fail` event of any gate step or red CI, `infra` failures included, the coordinator runs `classify` and appends its stdout line to the item's report. With affected cases or a runner that names cases, it passes one `--case` per failed case; if any failed case name does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` or is not a folder of the cases folder, it passes neither `--case` nor `--cases-dir`. A non-zero exit adds `usage log` to `Fallbacks used` and one report line, and nothing else.
 
-**Summary.** When `gate-causes.jsonl` exists beside the usage file, `render` adds:
+**Summary.** When `gate-causes.jsonl` exists beside the usage file, `render_summary` adds:
 
 - in each item section, after the cost line: `Gate: units <n>, first pass <n>, fix passes <n>. Causes: <class> <n>, …; flaky <n>.` (`Causes: none` when empty). An item with counted units and no usage lines gets a section with this line only.
 - at the end of the file:
@@ -235,7 +243,7 @@ With no counted unit the section holds `No gated units yet.` Rows are ordered by
 |---|----------|-------------------|
 | EC-1 | `classify` called twice for one event | second call writes nothing |
 | EC-2 | branch deleted | `sha` null; never `flaky` |
-| EC-3 | gate passed with a reused or empty test selection and `suite_head` null | not judged |
+| EC-3 | gate passed with a passing or empty test selection and `suite_head` null | judged from the branch head (D-7); a head committed at or after the pass is not judged |
 | EC-4 | a damaged line in the file | skipped by readers |
 | EC-5 | qga stdin holds no parseable FAIL row | `check` null, class `unclassified` |
 | EC-6 | the file is absent | summary unchanged |
@@ -262,7 +270,7 @@ N/A — no external dependency beyond git.
 - **Classes from the check number only** — Discarded because: it cannot produce half of the required classes.
 - **Rewrite the record as `flaky`** — Discarded because: the log is append-only.
 
-Non-goals: `flaky` for CI failures; per-test identity outside case names; back-filling history; any effect on retries, blocks or verdicts.
+Non-goals: `flaky` for CI and step 1 failures; per-test identity outside case names; back-filling history; any effect on retries, blocks or verdicts.
 
 ## 8. Implementation Notes
 
@@ -272,7 +280,7 @@ Non-goals: `flaky` for CI failures; per-test identity outside case names; back-f
 
 ### 8.2 Dependency Initialization
 
-N/A — git through the existing subprocess helper and `GIT_TIMEOUT_S`.
+N/A — git through the existing subprocess helper and `GIT_TIMEOUT_S`; the `flaky` step also has a total budget of 20 s per `sync`.
 
 ### 8.3 Documentation Deliverables
 
@@ -291,7 +299,7 @@ N/A — git through the existing subprocess helper and `GIT_TIMEOUT_S`.
 
 ## Appendix A. Decision Log
 
-D-1 to D-6 are in 2.2. All were reviewed by the advisor in one consultation per gate (problem and design together). The advisor corrected four points: the yield inputs, the failure commit, the `cases_dir` source and the join key between record and event.
+D-1 to D-7 are in 2.2. D-1 to D-6 were reviewed by the advisor in one consultation per gate (problem and design together), D-7 after the code review. The advisor corrected four points: the yield inputs, the failure commit, the `cases_dir` source and the join key between record and event.
 
 ## Appendix B. Open Questions for the Requester
 

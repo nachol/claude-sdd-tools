@@ -103,13 +103,17 @@ Checks, with the standard library only:
       several inflight entries; the helper imports exactly its pinned standard-library modules and
       parses as Python 3.8; self-tested on every run.
 
-  23. Usage-log contract: the key table and vocabularies of references/usage-log.md equal the
-      constants of scripts/agentic_usage.py; the helper imports exactly its pinned
-      standard-library modules, parses as Python 3.8, has the STAGES of agentic_events.py and its
-      self-test passes with every named case; the agentic-backlog skill has the usage.command_cost
-      row right after the max_parallel row and no `usage log` in its Result section; the template,
-      the emission reference, workflow-status and README.md carry their pinned texts; `summary` of
-      the eval fixture's usage lines is the fixture's summary; self-tested on every run.
+  23. Usage-log contract: the two key tables (usage line and gate cause record) and the
+      vocabularies, the cause ones included, of references/usage-log.md equal the constants of
+      scripts/agentic_usage.py, and its "## " pins are heading lines outside fences; the helper
+      imports exactly its pinned standard-library modules, parses as Python 3.8, has the STAGES of
+      agentic_events.py and its self-test passes with every named case; the agentic-backlog skill
+      has the usage.command_cost row right after the max_parallel row and no `usage log` in its
+      Result section; the template, the emission reference, workflow-status and README.md carry
+      their pinned texts; references/backlog-failure-handling.md carries the classify trigger, its
+      command line and its failure sentence; agents/quality-gate-agent.md carries the class-tag
+      rule and each tag binding row; `summary` of the eval fixture's usage lines, gate causes and
+      events is the fixture's summary; self-tested on every run.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -6185,10 +6189,12 @@ USAGE_EMISSION = "references/backlog-event-emission.md"
 USAGE_STATUS_SKILL = "skills/workflow-status/SKILL.md"
 USAGE_README = "README.md"
 USAGE_FIXTURE = "evals/workflow-status-shows-usage/fixture.sh"
+USAGE_FAILURE = FH_REF
+USAGE_QGA = AN_QGA
 USAGE_FILES: Tuple[Tuple[str, str], ...] = (      # (input of _usage_findings, repository file)
     ("reference", USAGE_REF), ("helper", USAGE_HELPER), ("skill", USAGE_SKILL),
     ("template", USAGE_TEMPLATE), ("emission", USAGE_EMISSION), ("status", USAGE_STATUS_SKILL),
-    ("readme", USAGE_README),
+    ("readme", USAGE_README), ("failure", USAGE_FAILURE), ("qga", USAGE_QGA),
 )
 USAGE_SELFTEST_TIMEOUT_S = 60
 USAGE_IMPORTS: FrozenSet[str] = frozenset((
@@ -6211,13 +6217,25 @@ USAGE_CASES: Tuple[str, ...] = (
     "worker-failed-launch", "worker-retried", "delivery-fix-pass", "delivery-result-untied",
     "delivery-none-reason", "gate-exit-unknown", "gate-shared-call",
     "worker-relaunched-run", "blocked-run-not-scanned",
+    "classify-reasons", "classify-qga-tags", "classify-qga-unparsed", "classify-picks-event",
+    "classify-twice", "classify-commit", "classify-start-record", "classify-rejected",
+    "classify-usage-errors", "classify-privacy",
+    "flaky-same-commit", "flaky-artifact-changes", "flaky-covered-case", "flaky-no-covers",
+    "flaky-not-judged", "flaky-never-breaks-sync", "gate-summary", "gate-summary-not-counted",
+    "gate-summary-absent", "gate-damaged-lines",
 )
 USAGE_KEY_ROW = re.compile(r"^\| `([^`]+)` \|", re.M)
 USAGE_VOCABULARIES: Tuple[Tuple[str, str], ...] = (   # (label in the reference, helper constant)
     ("Kinds", "KINDS"), ("Command names", "COMMAND_NAMES"), ("Cost sources", "COST_SOURCES"),
-    ("Reasons", "REASONS"),
+    ("Reasons", "REASONS"), ("Cause kinds", "CAUSE_KINDS"), ("Cause classes", "CAUSE_CLASSES"),
+    ("Cause reasons", "CAUSE_REASONS"),
 )
-USAGE_CONSTANTS: Tuple[str, ...] = ("LINE_KEYS", "STAGES", *(name for _, name in USAGE_VOCABULARIES))
+USAGE_KEY_TABLES: Tuple[Tuple[str, str], ...] = (      # (section of the reference, helper constant)
+    ("## Usage line", "LINE_KEYS"), ("## Gate cause record", "CAUSE_KEYS"),
+)
+USAGE_CONSTANTS: Tuple[str, ...] = (
+    *(name for _, name in USAGE_KEY_TABLES), "STAGES", *(name for _, name in USAGE_VOCABULARIES),
+)
 USAGE_ROW_BEFORE = "| `max_parallel` |"
 USAGE_CORE_ROW = (
     "| `usage.command_cost` | unset | Usage log: a Python `re` with group `cost`, applied to each "
@@ -6228,7 +6246,9 @@ USAGE_TEMPLATE_LINES: Tuple[str, ...] = (
     r"#   command_cost: '· \$(?P<cost>[0-9]+\.[0-9]+)'",
 )
 USAGE_TEMPLATE_PATTERN = re.compile(r"^#   command_cost: '(.*)'$", re.M)
-USAGE_REF_PINS: Tuple[str, ...] = (
+USAGE_REF_PINS: Tuple[str, ...] = (     # a "## " pin is a heading line outside fences
+    "## Gate cause record",
+    "## Gate causes",
     "## Summary file",
     "## Running the helper",
     "## When the loop calls it",
@@ -6264,6 +6284,34 @@ USAGE_README_PINS: Tuple[str, ...] = (
     "Runs started by hand are not counted.",
     "There are no dollars per stage.",
     "Only commands that print their cost have one",
+    "`.agentic-backlog/gate-causes.jsonl`",
+)
+USAGE_FAILURE_PINS: Tuple[str, ...] = (
+    "**Record the cause.** Right after appending the `gate-fail` event of any gate step or of a "
+    "red CI, `infra` failures included, and before the usage-log `sync` of that event, the "
+    "coordinator runs:",
+    'timeout 110 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" classify \\',
+    "A non-zero exit, a timeout or a missing `python3` adds `usage log` to `Fallbacks used` and "
+    "the report line `gate cause: not recorded (<reason>)`, and nothing else. It never changes a "
+    "verdict, a retry, a block or the tick's status.",
+)
+USAGE_QGA_PINS: Tuple[str, ...] = (
+    "**Class tag.** The Evidence cell of every FAIL row starts with one tag, `[<class>]` and a "
+    "space, without backticks.",
+    "| 1 | A criterion without a real test or demo | `[untested-criterion]` |",
+    "| 1 | A changed file outside the scope | `[scope]` |",
+    "| 2 | The failure-paths bullet | `[untested-failure-mode]` |",
+    "| 2 | The verifier-integrity bullet or the skipped-test bullet | `[verifier-integrity]` |",
+    "| 2 | Every other bullet | `[untested-criterion]` |",
+    "| 3 | Any part of the check | `[defensive]` |",
+    "| 4 | An exposed symbol outside the contract | `[scope]` |",
+    "| 4 | The wrong side is a documentation file or a governing artifact, while the code is "
+    "right | `[artifact-out-of-date]` |",
+    "| 4 | Every other case | `[contract-mismatch]` |",
+)
+USAGE_FIXTURE_INPUTS: Tuple[Tuple[str, str], ...] = (  # (heredoc tag, file name)
+    ("USAGE_JSONL", "usage.jsonl"), ("GATE_CAUSES_JSONL", "gate-causes.jsonl"),
+    ("EVENTS_JSONL", "events.jsonl"),
 )
 
 
@@ -6333,10 +6381,11 @@ def _usage_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
         constants = _usage_constants(helper)
         found += [(paths["helper"], f"no literal tuple {name}")
                   for name in USAGE_CONSTANTS if name not in constants]
-        section = _section(reference, "## Usage line")
-        keys = tuple(USAGE_KEY_ROW.findall("" if section is None else section[1]))
-        if "LINE_KEYS" in constants and keys != constants["LINE_KEYS"]:
-            found.append((USAGE_REF, "the key table differs from LINE_KEYS"))
+        for heading, name in USAGE_KEY_TABLES:
+            section = _section(reference, heading)
+            keys = tuple(USAGE_KEY_ROW.findall("" if section is None else section[1]))
+            if name in constants and keys != constants[name]:
+                found.append((USAGE_REF, f"the key table differs from {name}"))
         section = _section(reference, "## Vocabularies")
         rows = [] if section is None else section[1].split("\n")
         for label, name in USAGE_VOCABULARIES:
@@ -6345,7 +6394,9 @@ def _usage_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
             if name in constants and values != constants[name]:
                 found.append((USAGE_REF, f"the '{label}' list differs from {name}"))
     if reference:
-        found += [(USAGE_REF, f"missing '{pin}'") for pin in USAGE_REF_PINS if pin not in reference]
+        found += [(USAGE_REF, f"missing '{pin}'") for pin in USAGE_REF_PINS
+                  if (_section(reference, pin) is None if pin.startswith("## ")
+                      else pin not in reference)]
     if helper:
         found += [(USAGE_HELPER, message) for message in _dep_helper_findings(helper, USAGE_IMPORTS)]
 
@@ -6381,7 +6432,8 @@ def _usage_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
         body = "" if section is None else section[1]
         found += [(USAGE_EMISSION, f"'## Usage log' is missing '{pin}'")
                   for pin in USAGE_EMISSION_PINS if pin not in body]
-    for name, pins in (("status", USAGE_STATUS_PINS), ("readme", USAGE_README_PINS)):
+    for name, pins in (("status", USAGE_STATUS_PINS), ("readme", USAGE_README_PINS),
+                       ("failure", USAGE_FAILURE_PINS), ("qga", USAGE_QGA_PINS)):
         if texts[name]:
             found += [(paths[name], f"missing '{pin}'") for pin in pins if pin not in texts[name]]
     return found
@@ -6395,7 +6447,10 @@ def _selftest_usage() -> List[str]:
     Invariants: pure, in memory
     """
     constants = {name: (f"{name.lower()}-a", f"{name.lower()}-b") for name in USAGE_CONSTANTS}
-    rows = [f"| `{key}` | string | rule |" for key in constants["LINE_KEYS"]]
+    tables = [[f"| `{key}` | string | rule |" for key in constants[name]]
+              for _, name in USAGE_KEY_TABLES]
+    keyed = [line for (heading, _), rows in zip(USAGE_KEY_TABLES, tables)
+             for line in (heading, *rows)]
     vocabularies = [f"- **{label}:** " + ", ".join(f"`{value}`" for value in constants[name])
                     for label, name in USAGE_VOCABULARIES]
     imports = "".join(f"import {name}\n" for name in sorted(USAGE_IMPORTS - {"__future__"}))
@@ -6403,20 +6458,18 @@ def _selftest_usage() -> List[str]:
               + "".join(f"{name} = {value!r}\n" for name, value in constants.items()))
     before = USAGE_ROW_BEFORE + " `1` |"
     clean = {
-        "reference": "\n".join(("## Usage line", *rows, "## Vocabularies", *vocabularies,
-                                *USAGE_REF_PINS)),
+        "reference": "\n".join((*keyed, "## Vocabularies", *vocabularies, *USAGE_REF_PINS)),
         "helper": helper,
         "skill": "\n".join((before, USAGE_CORE_ROW, "## Result", "Status", "## Rules")),
         "template": "\n".join(USAGE_TEMPLATE_LINES),
         "emission": "\n".join(("## Usage log", *USAGE_EMISSION_PINS)),
         "status": "\n".join(USAGE_STATUS_PINS),
         "readme": "\n".join(USAGE_README_PINS),
+        "failure": "\n".join(USAGE_FAILURE_PINS),
+        "qga": "\n".join(USAGE_QGA_PINS),
     }
     reference = clean["reference"]
     mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
-        ("key-removed", "reference", reference.replace(rows[0] + "\n", "")),
-        ("key-added", "reference", reference.replace(rows[0], rows[0] + "\n| `extra` | x | y |")),
-        ("key-reordered", "reference", reference.replace("\n".join(rows), "\n".join(rows[::-1]))),
         ("row-missing", "skill", clean["skill"].replace(USAGE_CORE_ROW, "")),
         ("row-moved", "skill", clean["skill"].replace(
             before + "\n" + USAGE_CORE_ROW, USAGE_CORE_ROW + "\n" + before)),
@@ -6435,6 +6488,22 @@ def _selftest_usage() -> List[str]:
         ("constant-not-literal", "helper",
          helper.replace(f"STAGES = {constants['STAGES']!r}", "STAGES = tuple(())")),
     ]
+    for (_, name), rows in zip(USAGE_KEY_TABLES, tables):
+        mutants += [
+            (f"{name}-key-removed", "reference", reference.replace(rows[0] + "\n", "")),
+            (f"{name}-key-added", "reference",
+             reference.replace(rows[0], rows[0] + "\n| `extra` | x | y |")),
+            (f"{name}-key-reordered", "reference",
+             reference.replace("\n".join(rows), "\n".join(rows[::-1]))),
+        ]
+    for pin in (pin for pin in USAGE_REF_PINS if pin.startswith("## ")):
+        # The last line with the heading text is the pin line; a key table heading is earlier.
+        head, _, tail = reference.rpartition(pin)
+        first = head.replace(pin + "\n", "")
+        mutants += [
+            (f"'{pin}' only in a fence", "reference", f"{first}```text\n{pin}\n```{tail}"),
+            (f"'{pin}' inside a line", "reference", f"{first}see {pin}{tail}"),
+        ]
     for (label, name), row in zip(USAGE_VOCABULARIES, vocabularies):
         first, second = (f"`{value}`" for value in constants[name])
         head = f"- **{label}:** "
@@ -6447,7 +6516,8 @@ def _selftest_usage() -> List[str]:
     mutants += [(f"{name}-file-missing", name, "") for name, _ in USAGE_FILES]
     for name, pins in (("reference", USAGE_REF_PINS), ("template", USAGE_TEMPLATE_LINES),
                        ("emission", USAGE_EMISSION_PINS), ("status", USAGE_STATUS_PINS),
-                       ("readme", USAGE_README_PINS)):
+                       ("readme", USAGE_README_PINS), ("failure", USAGE_FAILURE_PINS),
+                       ("qga", USAGE_QGA_PINS)):
         mutants += [(f"{name}-pin-{number}-missing", name, clean[name].replace(pin, ""))
                     for number, pin in enumerate(pins, start=1)]
     failures: List[str] = []
@@ -6465,15 +6535,16 @@ def _selftest_usage() -> List[str]:
 
 def check_usage_log_contract(root: Path) -> None:
     """Check 23: the usage-log reference, helper, core row, config template, emission reference,
-    workflow-status and README agree; the helper's STAGES equal those of agentic_events.py, its
-    self-test passes with every named case, and `summary` of the eval fixture's usage lines is the
-    fixture's summary; self-tested on every run.
+    workflow-status, README, failure handling and quality-gate agent agree; the helper's STAGES
+    equal those of agentic_events.py, its self-test passes with every named case, and `summary` of
+    the eval fixture's usage lines, gate causes and events is the fixture's summary; self-tested on
+    every run.
 
     Validates:  root -> an existing directory (guaranteed by main()); a missing file is one
                 report line
     Fails with: never raises; each violation -> one report line with USAGE_PREFIX
     Invariants: read-only on the repository; runs the helper only through _run_helper from a
-                temporary directory
+                temporary directory, to which the fixture's files are written
     """
     def fail(rel: str, message: str) -> None:
         """Report one violation against a repository file.
@@ -6493,11 +6564,16 @@ def check_usage_log_contract(root: Path) -> None:
     if not helper.is_file():
         return                                     # _usage_findings reported it
     fixture = _cg_read(root, USAGE_FIXTURE)
-    lines_in, expected = (_usage_heredoc(fixture, tag) for tag in ("USAGE_JSONL", "USAGE_SUMMARY"))
+    inputs = {name: _usage_heredoc(fixture, tag) for tag, name in USAGE_FIXTURE_INPUTS}
+    expected = _usage_heredoc(fixture, "USAGE_SUMMARY")
     if not fixture:
         fail(USAGE_FIXTURE, "missing or unreadable")
-    elif lines_in is None or expected is None:
-        fail(USAGE_FIXTURE, "no USAGE_JSONL or no USAGE_SUMMARY heredoc")
+    else:
+        missing = [tag for tag, name in USAGE_FIXTURE_INPUTS if inputs[name] is None]
+        if expected is None:
+            missing.append("USAGE_SUMMARY")
+        for tag in missing:
+            fail(USAGE_FIXTURE, f"no {tag} heredoc")
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         schema, reason = _helper_schema(root / EVENT_HELPER, tmp)
@@ -6514,13 +6590,15 @@ def check_usage_log_contract(root: Path) -> None:
         for case in USAGE_CASES:
             if f"{case}: ok" not in results:
                 fail(USAGE_HELPER, f"self-test has no passing case '{case}'")
-        if lines_in is not None and expected is not None:
-            usage = tmp / "usage.jsonl"
-            usage.write_bytes(lines_in.encode("utf-8"))
-            code, out, _ = _run_helper(helper, ["summary", "--usage", str(usage)], "", tmp)
+        if expected is not None and all(body is not None for body in inputs.values()):
+            for name, body in inputs.items():
+                (tmp / name).write_bytes(str(body).encode("utf-8"))
+            usage = str(tmp / "usage.jsonl")
+            code, out, _ = _run_helper(helper, ["summary", "--usage", usage], "", tmp)
             if code != 0 or out != expected:
+                tags = ", ".join(tag for tag, _ in USAGE_FIXTURE_INPUTS)
                 fail(USAGE_FIXTURE, f"USAGE_SUMMARY is not the output of `summary` for "
-                                    f"USAGE_JSONL (exit {code})")
+                                    f"{tags} (exit {code})")
 
 
 def main() -> int:

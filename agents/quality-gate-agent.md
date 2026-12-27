@@ -115,6 +115,26 @@ Your final message is parsed by the invoking skill. Keep the analysis brief, the
 
 Add one table row per distinct problem when a check has several (repeat the check number). `Overall` is `PASS` only when every row is `PASS`. The `Contract claims` table has one row per claim of the governing artifact, `match` rows included; it is never empty (see check 4). The Claim cell quotes the governing artifact's literal token or value (names, numbers, regexes, options) verbatim, with any `|` escaped as `\|`. The Verdict cell holds only the verdict token; expected vs actual goes in the check-4 FAIL row. `Artifact notes` lists every artifact note with the C-n or check number, the artifact path:line, what the artifact says and what the branch has. It reads `none` when there are no notes. It never changes `Overall`. A note never appears as a FAIL row or in `Failures for fix pass`. `Failures for fix pass` stays the last item.
 
+**Class tag.** The Evidence cell of every FAIL row starts with one tag, `[<class>]` and a space, without backticks. The bullet of the check that failed decides the tag. PASS rows carry none. A tag goes only on a row that is already FAIL and never turns an artifact note into a FAIL. An example row:
+
+```
+| 1 | Traceability | FAIL | [scope] tools/x.py:1 — not in the plan | remove it |
+```
+
+| Check | What failed | Tag |
+|-------|-------------|-----|
+| 1 | A criterion without a real test or demo | `[untested-criterion]` |
+| 1 | A changed file outside the scope | `[scope]` |
+| 2 | The failure-paths bullet | `[untested-failure-mode]` |
+| 2 | The verifier-integrity bullet or the skipped-test bullet | `[verifier-integrity]` |
+| 2 | Every other bullet | `[untested-criterion]` |
+| 3 | Any part of the check | `[defensive]` |
+| 4 | An exposed symbol outside the contract | `[scope]` |
+| 4 | The wrong side is a documentation file or a governing artifact, while the code is right | `[artifact-out-of-date]` |
+| 4 | Every other case | `[contract-mismatch]` |
+
+The tag only names the class of a failure: it never changes `Overall`, a verdict or the fix list.
+
 ## Rules
 
 - Read-only, always. No build, no test runs; only git reads and card demo commands.
@@ -123,4 +143,5 @@ Add one table row per distinct problem when a check has several (repeat the chec
 - List every contract claim with a verdict; never stop at the first mismatch.
 - Report artifact notes in `Artifact notes`; an artifact note never fails a check.
 - Every FAIL cites file:line and carries a concrete fix hint.
+- The Evidence cell of every FAIL row starts with its class tag.
 - Write in English. The Result block's field names and enumerated values are always English; free text may follow the invoking prompt's language.

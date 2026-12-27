@@ -7,6 +7,10 @@ Usage:
   <usage.command_cost pattern, or empty>
   EOF
   python3 -I -B agentic_usage.py summary --usage <usage.jsonl>
+  python3 -I -B agentic_usage.py classify --root <repo root> --item <id> --reason <reason> \
+      [--cases-dir <dir>] [--case <name>]... <<'EOF'
+  <for reason qga: the FAIL rows of the Quality Gate Result, otherwise empty>
+  EOF
   python3 -I -B agentic_usage.py self-test
 
 `sync` derives the lines of `.agentic-backlog/usage.jsonl` from files that machines wrote: the
@@ -14,13 +18,22 @@ event log (which stage runs exist, their times and tick), the Claude Code transc
 agents and commands), the stage commits of a unit branch and the gate logs (command cost). It
 appends the lines that are not yet in the file, rewrites `.agentic-backlog/usage-summary.md` and
 prints `usage: <n> lines added`. `--close-tick` also writes the coordinator line of that tick.
-`summary` prints that summary for a usage file and writes nothing.
+It also appends to `.agentic-backlog/gate-causes.jsonl` a `flaky` record for each failed gate
+pre-flight or test run that later passed without a change that could explain it.
+`summary` prints that summary for a usage file and writes nothing. When a causes file is beside the
+usage file, the summary also shows first-pass yield, fix passes and causes of the gate, from that
+file and the event log beside it.
+`classify` appends one record with the cause class of a `gate-fail` event of the item to
+`.agentic-backlog/gate-causes.jsonl` and prints `gate cause: <class> (attempt <n>)`, or
+`gate cause: infra`. A second call for the same event and reason writes nothing.
 
 Exit codes: 0 done, also with degraded lines; 1 a failed self-test case; 2 usage error
-(argparse); 3 an existing event, usage or summary file is not a regular file; 4 I/O error. 3 and
-4 print `usage: error <reason>`.
+(argparse); 3 an existing event, usage or summary file is not a regular file, or, for
+`classify`, the event log or causes file is not one, or there is no event log or no unrecorded
+`gate-fail` event of the item for the reason (`sync` and `summary` go on without a causes file);
+4 I/O error. 3 and 4 print `usage: error <reason>`.
 Standard library only; Python >= 3.8. Format: references/usage-log.md.
-Spec: specs/usage-log/spec.md.
+Spec: specs/usage-log/spec.md, specs/gate-causes/spec.md.
 """
 from __future__ import annotations
 
@@ -41,7 +54,7 @@ from typing import (Callable, Dict, Iterator, List, NamedTuple, Optional, Sequen
 
 EXIT_OK, EXIT_USAGE, EXIT_REJECTED, EXIT_IO = 0, 2, 3, 4
 
-# The next six are literal tuples: lint reads them with ast.literal_eval.
+# The next ten are literal tuples: lint reads them with ast.literal_eval.
 LINE_KEYS: Tuple[str, ...] = (
     "v", "kind", "session", "item", "stage", "method", "tick", "attempt", "name", "start", "end",
     "duration_s", "runs", "exit", "agents", "models", "cost_usd", "cost_source", "reused_sha",
@@ -59,6 +72,20 @@ REASONS: Tuple[str, ...] = (
     "unknown transcript format", "earlier run in another session", "no end time",
     "log overwritten", "invalid cost pattern", "stage not finished", "command not found",
     "stage not split",
+)
+CAUSE_KEYS: Tuple[str, ...] = (
+    "v", "kind", "ts", "item", "event_ts", "reason", "check", "class", "sha", "cases_dir",
+    "cases", "passed_sha",
+)
+CAUSE_KINDS = ("start", "failure", "flaky")
+CAUSE_CLASSES: Tuple[str, ...] = (
+    "build", "lint", "test-failed", "untested-criterion", "untested-failure-mode",
+    "contract-mismatch", "artifact-out-of-date", "scope", "verifier-integrity", "defensive",
+    "review-open", "ci", "flaky", "unclassified",
+)
+CAUSE_REASONS: Tuple[str, ...] = (
+    "s1-status", "s1-tests", "s1-lint", "s1-review-open", "s1-evidence", "conflict", "verifier",
+    "pre-gate", "build", "lint", "preflight", "test", "nothing-ran", "qga", "ci", "infra",
 )
 
 STATE_DIR = ".agentic-backlog"
@@ -107,9 +134,50 @@ _RESULT_RE = re.compile(r"^## Agentic (Implement|ODD Deliver) Result[ \t]*$", re
 _RESULT_STAGES = {"Implement": "implement", "ODD Deliver": "deliver"}
 _DELIVERY_VALUES = (("scoped", "scoped command:"), ("scoped-lint", "lint:"))
 
+CAUSES_FILE = "gate-causes.jsonl"
+FLAKY_BUDGET_S = 20                  # of one sync's flaky step; the loop kills sync at 110 s
+_FLAKY_REASONS = ("preflight", "test", "nothing-ran")   # the gate's own test runs
+# BUILTIN_FULL_PATHS, CASE_FILES and LINK_MODES of agentic_affected_cases.py
+_FULL_RUN_PATHS = ("agentic-backlog.yaml", ".claude-plugin/plugin.json")
+_CASE_FILES = ("prompt.md", "case.yaml")
+_LINK_MODES = ("120000", "160000")
+_ARTIFACT_PREFIXES = ("specs/", "odd/")
+MAX_ROWS_CHARS = 200_000             # of classify's stdin
+_BUILD_GATE = ("gate-build",)
+# reason -> (class, allowed `from` of the event). qga: the class comes from the rows.
+# infra: no class, and any `from` that a gate-fail event can have.
+_REASON_RULES: Dict[str, Tuple[Optional[str], Tuple[str, ...]]] = {
+    "s1-status": ("unclassified", _DELIVERY_STAGES),
+    "s1-tests": ("test-failed", _DELIVERY_STAGES),
+    "s1-lint": ("lint", _DELIVERY_STAGES),
+    "s1-review-open": ("review-open", _DELIVERY_STAGES),
+    "s1-evidence": ("unclassified", _DELIVERY_STAGES),
+    "conflict": ("unclassified", _BUILD_GATE),
+    "verifier": ("verifier-integrity", _BUILD_GATE),
+    "pre-gate": ("build", _BUILD_GATE),
+    "build": ("build", _BUILD_GATE),
+    "lint": ("lint", _BUILD_GATE),
+    "preflight": ("test-failed", _BUILD_GATE),
+    "test": ("test-failed", _BUILD_GATE),
+    "nothing-ran": ("test-failed", _BUILD_GATE),
+    "qga": (None, ("gate-qga",)),
+    "ci": ("ci", ("ci",)),
+    "infra": (None, _DELIVERY_STAGES + _GATE_STAGES + ("ci",)),
+}
+# check -> (allowed tags, class without a valid tag)
+_CHECK_TAGS: Dict[int, Tuple[Tuple[str, ...], str]] = {
+    1: (("untested-criterion", "scope"), "unclassified"),
+    2: (("untested-failure-mode", "untested-criterion", "verifier-integrity"), "unclassified"),
+    3: (("defensive",), "defensive"),
+    4: (("contract-mismatch", "scope", "artifact-out-of-date"), "contract-mismatch"),
+}
+_CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
+_TAG_RE = re.compile(r"[*`]*\[([a-z-]+)\][*`]* ")                          # match
+
 
 class Rejected(Exception):
-    """An existing file that `sync` refuses (exit 3); str(exc) is the reason, without a path."""
+    """What a command refuses in the existing files (exit 3); str(exc) is the reason, without a
+    path."""
 
 
 class Run(NamedTuple):
@@ -124,6 +192,24 @@ class Run(NamedTuple):
     end: Optional[float]
     closed_by: str
     gate: str = ""
+
+
+class Failure(NamedTuple):
+    """What `classify` was told about one gate failure."""
+    item: str
+    reason: str
+    cases_dir: Optional[str]
+    cases: List[str]
+
+
+class GateUnit(NamedTuple):
+    """The figures of one counted unit. `causes` holds one class per failure that is neither
+    `infra` nor flaky."""
+    item: str
+    first_pass: bool
+    fix_passes: int
+    causes: List[str]
+    flaky: int
 
 
 class Call(NamedTuple):
@@ -948,6 +1034,31 @@ def worker_calls(run: Run, session: Session) -> List[Call]:
     return sorted(found, key=lambda call: call.at)
 
 
+def _git(root: str, *args: str, deadline: Optional[float] = None,
+         data: Optional[bytes] = None) -> Optional[bytes]:
+    """The stdout of one git command in `root`, or None when it did not succeed. `deadline` is
+    a time in epoch seconds that shortens the timeout; `data` is the standard input.
+
+    Validates:  none — internal, arguments built by the callers
+    Fails with: never fails; a non-zero exit, a timeout (GIT_TIMEOUT_S or the deadline), a
+                passed deadline or git missing -> None
+    Invariants: read-only, stdin closed or `data`, no shell
+    """
+    limit = float(GIT_TIMEOUT_S)
+    if deadline is not None:
+        limit = min(limit, deadline - datetime.now(timezone.utc).timestamp())
+        if limit <= 0:
+            return None
+    try:
+        done = subprocess.run(["git", "-C", root, *args], input=data,
+                              stdin=subprocess.DEVNULL if data is None else None,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=limit, check=False)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
 def stage_commits(root: str, branch: str, item: str,
                   method: Optional[str]) -> List[Tuple[float, str]]:
     """The stage commits of an item on its unit branch as (committer time, stage), oldest first.
@@ -960,17 +1071,12 @@ def stage_commits(root: str, branch: str, item: str,
     """
     if not branch or branch.startswith("-"):
         return []
-    command = ["git", "-C", root, "log", "--max-count=200", "--format=%ct%x09%s", branch, "--"]
-    try:
-        done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT_S, check=False)
-    except (OSError, ValueError, subprocess.SubprocessError):  # the caller: `stage not split`
-        return []
-    if done.returncode != 0:
+    log = _git(root, "log", "--max-count=200", "--format=%ct%x09%s", branch, "--")
+    if log is None:  # the caller: `stage not split`
         return []
     subject_re = re.compile(r"([A-Za-z]+)\(" + re.escape(item) + r"\)!?: (.*)")
     commits: List[Tuple[float, str]] = []
-    for line in done.stdout.decode("utf-8", errors="replace").split("\n"):
+    for line in log.decode("utf-8", errors="replace").split("\n"):
         stamp, _, subject = line.partition("\t")
         found = subject_re.fullmatch(subject)
         if not stamp.isdigit() or found is None:
@@ -1434,13 +1540,61 @@ def _table(header: Sequence[str], rows: List[List[str]]) -> List[str]:
     return out
 
 
-def render_summary(lines: List[Dict[str, object]]) -> str:
-    """The text of usage-summary.md, a pure function of the lines. A line with a value outside its
-    rule is left out. Layout: references/usage-log.md.
+def _ordered_causes(units: List[GateUnit]) -> List[Tuple[str, int]]:
+    """The causes of the units with their counts, by count descending, then name.
 
-    Validates:  lines -> objects with exactly LINE_KEYS; values are checked here
+    Validates:  none — internal
     Fails with: never fails
-    Invariants: pure; holds only items, stage names and numbers
+    Invariants: pure
+    """
+    counts: Dict[str, int] = {}
+    for unit in units:
+        for cause in unit.causes:
+            counts[cause] = counts.get(cause, 0) + 1
+    return sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
+
+
+def _gate_line(units: List[GateUnit]) -> str:
+    """The `Gate:` line of one item's units.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    causes = ", ".join(f"{cause} {count}" for cause, count in _ordered_causes(units))
+    return (f"Gate: units {len(units)}, first pass {sum(unit.first_pass for unit in units)}, "
+            f"fix passes {sum(unit.fix_passes for unit in units)}. Causes: {causes or 'none'}; "
+            f"flaky {sum(unit.flaky for unit in units)}.")
+
+
+def _gate_section(units: List[GateUnit]) -> List[str]:
+    """The `## Gate causes` section over all counted units.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    out = ["## Gate causes", ""]
+    if not units:
+        return out + ["No gated units yet."]
+    mean = sum(unit.fix_passes for unit in units) / len(units)
+    out += [f"First-pass yield: {sum(unit.first_pass for unit in units)}/{len(units)} units. "
+            f"Fix passes per unit: {mean:.2f}.", ""]
+    out += _table(("Class", "Failures"),
+                  [[cause, str(count)] for cause, count in _ordered_causes(units)])
+    return out + ["", f"Flaky: {sum(unit.flaky for unit in units)}"]
+
+
+def render_summary(lines: List[Dict[str, object]],
+                   units: Optional[List[GateUnit]] = None) -> str:
+    """The text of usage-summary.md, a pure function of the lines and the gate units. A line with
+    a value outside its rule is left out. Layout: references/usage-log.md.
+
+    Validates:  lines -> objects with exactly LINE_KEYS; values are checked here; units -> None
+                (no causes file) or the result of gate_units
+    Fails with: never fails
+    Invariants: pure; holds only items, stage names, cause classes and numbers; with units None
+                there is no gate figure
     """
     valid = [line for line in lines if _valid(line)]
     items: Dict[str, List[Dict[str, object]]] = {}
@@ -1465,6 +1619,13 @@ def render_summary(lines: List[Dict[str, object]]) -> str:
                        "Duration", "Command cost"), rows)
         out += ["", "Model cost: n/a (not reported per message). Command cost: "
                     f"{_command_cost(own)}."]
+        if units is not None:
+            out += ["", _gate_line([unit for unit in units if unit.item == item])]
+    if units is not None:
+        for item in dict.fromkeys(unit.item for unit in units):
+            if item not in items:
+                out += ["", f"## {item}", "",
+                        _gate_line([unit for unit in units if unit.item == item])]
     ticks = [line for line in valid if line["kind"] == "coordinator"]
     out += ["", "## Coordinator", ""]
     if ticks:
@@ -1475,6 +1636,8 @@ def render_summary(lines: List[Dict[str, object]]) -> str:
         out.append("No coordinator data.")
     missing = sum(1 for line in valid if line["kind"] == "stage" and line["models"] is None)
     out += ["", f"Stages without data: {missing}"]
+    if units is not None:
+        out += ["", *_gate_section(units)]
     return "\n".join(out) + "\n"
 
 
@@ -1937,14 +2100,16 @@ def _method(entry: Dict[str, object]) -> Optional[str]:
 
 
 def sync(root: str, close_tick: Optional[str], transcripts: Optional[str], pattern: str) -> int:
-    """Append the missing usage lines, rewrite the summary and print `usage: <n> lines added`.
-    `pattern` is the command cost pattern; an invalid one prints a `config:` line on stderr.
+    """Append the missing usage lines and `flaky` records, rewrite the summary and print
+    `usage: <n> lines added`. `pattern` is the command cost pattern; an invalid one prints a
+    `config:` line on stderr.
 
     Validates:  events.jsonl, usage.jsonl and usage-summary.md, when they exist -> regular files;
                 root and close_tick are validated by main; pattern by compile_cost
     Fails with: Rejected (a file is not regular) | OSError (event log, usage or summary file)
-    Invariants: at most one append write; writes only usage.jsonl and usage-summary.md;
-                no event log -> 0 lines, nothing written
+    Invariants: at most one append write per log; writes only usage.jsonl, usage-summary.md and
+                gate-causes.jsonl; the causes file never changes the exit status or stdout; no
+                event log -> 0 lines, nothing written
     """
     folder = os.path.join(root, STATE_DIR)
     events_path, usage_path = os.path.join(folder, EVENTS_FILE), os.path.join(folder, USAGE_FILE)
@@ -1957,27 +2122,582 @@ def sync(root: str, close_tick: Optional[str], transcripts: Optional[str], patte
     added: List[Dict[str, object]] = []
     if os.path.exists(events_path):
         existing = _existing_lines(usage_path)
-        added = _new_lines(root, read_events(events_path), existing,
-                           transcripts or _transcript_folder(root), close_tick, cost,
-                           why is not None)
+        events = read_events(events_path)
+        added = _new_lines(root, events, existing, transcripts or _transcript_folder(root),
+                           close_tick, cost, why is not None)
         append_lines(usage_path, added)
-        if existing or added:
-            _write_summary(summary_path, render_summary(existing + added), bool(added))
+        record_flaky(root, os.path.join(folder, CAUSES_FILE), events)
+        units = _read_gate_units(folder)
+        if existing or added or units:
+            _write_summary(summary_path, render_summary(existing + added, units), bool(added))
     print(f"usage: {len(added)} lines added")
     return EXIT_OK
 
 
 def summary(usage: str) -> int:
-    """Print the summary of a usage file.
+    """Print the summary of a usage file, with the gate figures of the causes file and the event
+    log in its folder.
 
     Validates:  usage -> a regular file (lstat)
-    Fails with: Rejected (not regular) | OSError (missing or unreadable)
+    Fails with: Rejected (not regular) | OSError (missing or unreadable); a causes file that
+                cannot be read counts as absent
     Invariants: stdout is exactly render_summary(); writes no file
     """
     if not stat.S_ISREG(os.lstat(usage).st_mode):
         raise Rejected(f"{os.path.basename(usage)} is not a regular file")
-    sys.stdout.write(render_summary(_existing_lines(usage)))
+    sys.stdout.write(render_summary(_existing_lines(usage),
+                                    _read_gate_units(os.path.dirname(usage))))
     return EXIT_OK
+
+
+# ---------------------------------------------------------------- gate causes
+
+
+def _valid_entry(entry: str) -> bool:
+    """Whether a text is a relative path: not empty, no backslash, and no empty, "." or ".."
+    segment, one trailing "/" allowed. As valid_entry of agentic_affected_cases.py.
+
+    Validates:  none — internal, any text
+    Fails with: never fails
+    Invariants: pure
+    """
+    if not entry or "\\" in entry:
+        return False
+    segments = (entry[:-1] if entry.endswith("/") else entry).split("/")
+    return all(segment not in ("", ".", "..") for segment in segments)
+
+
+def _units(events: List[Dict[str, object]]) -> Dict[str, List[List[Dict[str, object]]]]:
+    """The units of each item: its events up to and including a `pr-merge`; the next event
+    starts the next unit.
+
+    Validates:  none — internal, `events` come from read_events
+    Fails with: never fails
+    Invariants: pure; no unit is empty
+    """
+    units: Dict[str, List[List[Dict[str, object]]]] = {}
+    for event in events:
+        own = units.setdefault(str(event["item"]), [])
+        if not own or own[-1][-1]["type"] == "pr-merge":
+            own.append([])
+        own[-1].append(event)
+    return units
+
+
+def _record(**values: object) -> Dict[str, object]:
+    """One record: every key of CAUSE_KEYS in order, null unless given, `cases` empty.
+
+    Validates:  none — internal, keys and values are built by the callers
+    Fails with: never fails
+    Invariants: exactly the keys of CAUSE_KEYS
+    """
+    record: Dict[str, object] = dict.fromkeys(CAUSE_KEYS)
+    record["cases"] = []
+    record.update(values)
+    record["v"] = 1
+    return record
+
+
+def _valid_record(record: Dict[str, object]) -> bool:
+    """Whether every value of a record with the keys of CAUSE_KEYS is within its rule.
+
+    Validates:  none — internal, the keys are checked by read_records; any values
+    Fails with: never fails
+    Invariants: pure; types are tested before any set or dict lookup
+    """
+    kind, cases = record["kind"], record["cases"]
+    if not (type(record["v"]) is int and record["v"] == 1 and isinstance(kind, str)
+            and kind in CAUSE_KINDS and _is_stamp(record["ts"]) and isinstance(cases, list)
+            and all(isinstance(case, str) and ITEM_RE.fullmatch(case) for case in cases)):
+        return False
+    if kind == "start":
+        return not cases and all(record[key] is None for key in CAUSE_KEYS
+                                 if key not in ("v", "kind", "ts", "cases"))
+
+    def commit(value: object) -> bool:
+        """Whether a value is a full commit id.
+
+        Validates:  none — any value
+        Fails with: never fails
+        Invariants: pure
+        """
+        return isinstance(value, str) and bool(SHA_RE.fullmatch(value))
+
+    item, reason, check = record["item"], record["reason"], record["check"]
+    cause, sha, folder = record["class"], record["sha"], record["cases_dir"]
+    if not (isinstance(item, str) and ITEM_RE.fullmatch(item) and _is_stamp(record["event_ts"])
+            and isinstance(reason, str) and reason in CAUSE_REASONS
+            and (sha is None or commit(sha))
+            and (folder is None or (isinstance(folder, str) and not folder.endswith("/")
+                                    and _valid_entry(folder)))
+            and (not cases or folder is not None)):
+        return False
+    if kind == "flaky":
+        return (reason in _FLAKY_REASONS and check is None and cause == "flaky"
+                and commit(sha) and commit(record["passed_sha"]))
+    if record["passed_sha"] is not None:
+        return False
+    if reason == "qga":
+        if check is None:
+            return cause == "unclassified"
+        if type(check) is not int or check not in _CHECK_TAGS:
+            return False
+        tags, default = _CHECK_TAGS[check]
+        return isinstance(cause, str) and (cause in tags or cause == default)
+    return check is None and cause == _REASON_RULES[reason][0]
+
+
+def read_records(path: str) -> List[Dict[str, object]]:
+    """The valid records of the causes file, in file order.
+
+    Validates:  a line -> an object with exactly CAUSE_KEYS and every value within its rule; any
+                other line is skipped
+    Fails with: OSError
+    Invariants: read-only; a missing file is an empty list
+    """
+    records = (_json_object(line) for line in _lines(path))
+    return [record for record in records
+            if record is not None and set(record) == set(CAUSE_KEYS) and _valid_record(record)]
+
+
+def _qga_cause(rows: str) -> Tuple[Optional[int], str]:
+    """The check number and class of the first FAIL row of the lowest check number;
+    (None, "unclassified") without a FAIL row. A row is a line that starts with "|", split at
+    each "|" without a backslash before it, with at least 4 cells: check, name, result, evidence.
+    The class is the `[<class>]` tag at the start of the evidence, when the check allows it.
+
+    Validates:  none — internal, any text
+    Fails with: never fails
+    Invariants: pure; keeps no text of `rows`
+    """
+    best: Optional[Tuple[int, str]] = None
+    for line in rows.split("\n"):
+        line = line.rstrip()
+        if not line.startswith("|"):
+            continue
+        cells = _CELL_SPLIT_RE.split(line)[1:]
+        if cells and not cells[-1]:  # the closing "|"
+            cells.pop()
+        if len(cells) < 4:
+            continue
+        number, result = cells[0].strip(" \t*`"), cells[2].strip(" \t*`")
+        if number not in ("1", "2", "3", "4") or result != "FAIL":
+            continue
+        check = int(number)
+        if best is None or check < best[0]:
+            tags, default = _CHECK_TAGS[check]
+            tag = _TAG_RE.match(cells[3].lstrip())
+            best = check, tag.group(1) if tag and tag.group(1) in tags else default
+    return (None, "unclassified") if best is None else best
+
+
+def _branch_commit(root: str, item: str, deadline: Optional[float] = None) -> Optional[str]:
+    """The commit of the item's branch of state.json, or None without a branch or a commit.
+    Never the commit of HEAD.
+
+    Validates:  none — internal, item -> ITEM_RE (checked by main)
+    Fails with: never fails
+    Invariants: read-only
+    """
+    entry = _state_items(os.path.join(root, STATE_DIR, STATE_FILE)).get(item, {})
+    branch = _text(entry.get("branch"))
+    if not branch:
+        return None
+    found = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}",
+                 deadline=deadline)
+    sha = "" if found is None else found.decode("utf-8", errors="replace").strip()
+    return sha if SHA_RE.fullmatch(sha) else None
+
+
+def _attempt(unit: List[Dict[str, object]], event: Dict[str, object],
+             records: List[Dict[str, object]]) -> int:
+    """The position of `event` among the `gate-fail` events of its unit that are not recorded
+    as `infra`.
+
+    Validates:  none — internal, `event` is one of `unit`
+    Fails with: never fails
+    Invariants: pure
+    """
+    infra = {(record["item"], record["event_ts"]) for record in records
+             if record["kind"] == "failure" and record["reason"] == "infra"}
+    earlier = unit[:next(i for i, other in enumerate(unit) if other is event) + 1]
+    return sum(1 for other in earlier
+               if other["type"] == "gate-fail" and (other["item"], other["ts"]) not in infra)
+
+
+def classify(root: str, failure: Failure, rows: str) -> int:
+    """Append the record of the newest unrecorded `gate-fail` event of the item that the reason
+    allows, and print `gate cause: <class> (attempt <n>)` or `gate cause: infra`. When the newest
+    allowed event already has a record with this reason, print its line and write nothing. A new
+    causes file without a `start` record gets one, at the time of the event.
+
+    Validates:  event log and causes file, when they exist -> regular files; root and `failure`
+                are validated by main
+    Fails with: Rejected (no event log | no unrecorded gate-fail event | not a regular file) |
+                OSError
+    Invariants: writes only the causes file, with one append; persists no text of `rows`
+    """
+    folder = os.path.join(root, STATE_DIR)
+    events_path, causes_path = os.path.join(folder, EVENTS_FILE), os.path.join(folder, CAUSES_FILE)
+    _require_regular(events_path)
+    _require_regular(causes_path)
+    if not os.path.exists(events_path):
+        raise Rejected("no event log")
+    events, records = read_events(events_path), read_records(causes_path)
+    recorded = {(record["item"], record["event_ts"]): record for record in records
+                if record["kind"] == "failure"}
+    allowed = _REASON_RULES[failure.reason][1]
+    found = [event for event in events
+             if event["item"] == failure.item and event["type"] == "gate-fail"
+             and _text(event["from"]) in allowed]
+    record = recorded.get((failure.item, found[-1]["ts"])) if found else None
+    new: List[Dict[str, object]] = []
+    if record is not None and record["reason"] == failure.reason:
+        event = found[-1]
+    else:
+        event = next((each for each in reversed(found)
+                      if (failure.item, each["ts"]) not in recorded), None)
+        if event is None:
+            raise Rejected("no unrecorded gate-fail event of the item for this reason")
+        check, cause = ((None, _REASON_RULES[failure.reason][0]) if failure.reason != "qga"
+                        else _qga_cause(rows))
+        record = _record(**{
+            "kind": "failure", "ts": _stamp(datetime.now(timezone.utc).timestamp()),
+            "item": failure.item, "event_ts": event["ts"], "reason": failure.reason,
+            "check": check, "class": cause, "sha": _branch_commit(root, failure.item),
+            "cases_dir": failure.cases_dir, "cases": failure.cases})
+        if not any(each["kind"] == "start" for each in records):
+            new.append(_record(kind="start", ts=event["ts"]))
+        new.append(record)
+    unit = next(unit for unit in _units(events)[failure.item]
+                if any(each is event for each in unit))
+    attempt = _attempt(unit, event, records)
+    append_lines(causes_path, new)
+    print("gate cause: infra" if failure.reason == "infra"
+          else f"gate cause: {record['class']} (attempt {attempt})")
+    return EXIT_OK
+
+
+def _commit_files(root: str, commit: str, deadline: float) -> Optional[Dict[str, Tuple[str, str]]]:
+    """Every file of a commit with its git mode and object id, or None when git cannot list it.
+
+    Validates:  none — internal, `commit` matches SHA_RE
+    Fails with: never fails
+    Invariants: read-only
+    """
+    out = _git(root, "ls-tree", "-r", "-z", commit, deadline=deadline)
+    if out is None:
+        return None
+    files: Dict[str, Tuple[str, str]] = {}
+    for item in out.decode("utf-8", errors="surrogateescape").split("\0"):
+        info, separator, path = item.partition("\t")          # "<mode> <type> <id>\t<path>"
+        fields = info.split()
+        if separator and len(fields) == 3:
+            files[path] = fields[0], fields[2]
+    return files
+
+
+def _case_folders(tree: Dict[str, Tuple[str, str]], folder: str) -> Tuple[Set[str], Set[str]]:
+    """The direct child folders of the cases folder, and those among them that are a case: they
+    hold a prompt.md or a case.yaml.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    folders: Set[str] = set()
+    cases: Set[str] = set()
+    for path, (mode, _) in tree.items():
+        if not path.startswith(folder + "/"):
+            continue
+        parts = path[len(folder) + 1:].split("/")
+        if len(parts) > 1:
+            folders.add(parts[0])
+        if len(parts) == 2 and parts[1] in _CASE_FILES and mode not in _LINK_MODES:
+            cases.add(parts[0])
+    return folders, cases
+
+
+def _parse_covers(data: bytes) -> Optional[List[str]]:
+    """The entries of a covers.txt, or None when it is not UTF-8, has no entry or has an invalid
+    one. As parse_covers of agentic_affected_cases.py.
+
+    Validates:  none — internal, any bytes
+    Fails with: never fails
+    Invariants: pure
+    """
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+    entries = [line for line in text.splitlines() if line and not line.startswith("#")]
+    return entries if entries and all(_valid_entry(entry) for entry in entries) else None
+
+
+def _declarations(root: str, tree: Dict[str, Tuple[str, str]], folder: str,
+                  deadline: float) -> Optional[Dict[str, List[str]]]:
+    """The usable covers.txt of each case of a tree, read with one git call; None when git cannot
+    read them. An entry that names no file of the tree, a folder without its final "/" included,
+    makes the declaration unusable. As read_covers of agentic_affected_cases.py.
+
+    Validates:  none — internal, `tree` comes from _commit_files
+    Fails with: never fails
+    Invariants: read-only; a case without a usable declaration has no key
+    """
+    paths = {name: f"{folder}/{name}/covers.txt" for name in _case_folders(tree, folder)[1]}
+    names = sorted(name for name, path in paths.items()
+                   if path in tree and tree[path][0] not in _LINK_MODES)
+    if not names:
+        return {}
+    request = "".join(f"{tree[paths[name]][1]}\n" for name in names).encode("ascii")
+    out = _git(root, "cat-file", "--batch", deadline=deadline, data=request)
+    if out is None:
+        return None
+    folders = {path[:index + 1] for path in tree for index, char in enumerate(path) if char == "/"}
+    found: Dict[str, List[str]] = {}
+    start = 0
+    for name in names:
+        end = out.find(b"\n", start)                          # "<id> blob <size>"
+        header = out[start:end].split()
+        if end < 0 or len(header) != 3 or not header[2].isdigit():
+            return None
+        start = end + 1 + int(header[2])
+        entries = _parse_covers(out[end + 1:start])
+        start += 1
+        if entries is not None and all(entry in tree or entry in folders for entry in entries):
+            found[name] = entries
+    return found
+
+
+def _is_flaky(root: str, record: Dict[str, object], passed: str, deadline: float) -> bool:
+    """Whether nothing that changed from the failed commit to the passing one can explain the
+    failure: every changed path is under specs/ or odd/, or no failed case is touched and every
+    other path is declared by a case or lies in a case's own folder. The path rules are those of
+    agentic_affected_cases.py, without its configured no_case_paths and full_paths.
+
+    Validates:  none — internal, `record` is a valid failure with a sha, `passed` is that commit
+                or a descendant of it
+    Fails with: never fails; any git failure, passed deadline or unusable declaration -> False
+    Invariants: read-only
+    """
+    sha, folder, cases = str(record["sha"]), record["cases_dir"], record["cases"]
+    assert isinstance(cases, list)  # guaranteed by _valid_record
+    diff = _git(root, "diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z",
+                sha, passed, "--", deadline=deadline)
+    if diff is None:  # empty output is a success
+        return False
+    paths = [path for path in diff.decode("utf-8", errors="surrogateescape").split("\0") if path]
+    if all(path.startswith(_ARTIFACT_PREFIXES) for path in paths):
+        return True
+    own = tuple(f"{folder}/{case}/" for case in cases)
+    if not cases or any(path in _FULL_RUN_PATHS or path.startswith(own) for path in paths):
+        return False
+    before, after = _commit_files(root, sha, deadline), _commit_files(root, passed, deadline)
+    if before is None or after is None:
+        return False
+    declared = _declarations(root, after, str(folder), deadline)
+    if declared is None or any(case not in declared for case in cases):
+        return False
+    old_folders, old_cases = _case_folders(before, str(folder))
+    # A folder counts as a case only when it was one at the failed commit or is new.
+    owners = {name for name in _case_folders(after, str(folder))[1]
+              if name in old_cases or name not in old_folders}
+    for path in paths:
+        covering = {name for name, entries in declared.items() if any(
+            path.startswith(entry) if entry.endswith("/") else path == entry
+            for entry in entries)}
+        if not covering.isdisjoint(cases):
+            return False
+        owner = (path[len(str(folder)) + 1:].partition("/")[0]
+                 if path.startswith(f"{folder}/") else "")
+        if not (covering or owner in owners or path.startswith(_ARTIFACT_PREFIXES)):
+            return False
+    return True
+
+
+def _passed_later(units: List[List[Dict[str, object]]],
+                  record: Dict[str, object]) -> Optional[str]:
+    """The `ts` of the newest `gate-pass` from `gate-build` after the failure's event, when that
+    event is in one of `units`; else None.
+
+    Validates:  none — internal, `units` are units of the record's item
+    Fails with: never fails
+    Invariants: pure
+    """
+    allowed = _REASON_RULES[str(record["reason"])][1]
+    for unit in units:
+        for position, event in enumerate(unit):
+            if (event["type"] == "gate-fail" and event["ts"] == record["event_ts"]
+                    and _text(event["from"]) in allowed):
+                passes = [str(later["ts"]) for later in unit[position + 1:]
+                          if later["type"] == "gate-pass" and later["from"] == "gate-build"]
+                return passes[-1] if passes else None
+    return None
+
+
+def _descends(root: str, sha: str, commit: str, deadline: float) -> bool:
+    """Whether `commit` is `sha` or a descendant of it.
+
+    Validates:  none — internal, both match SHA_RE
+    Fails with: never fails; a git failure -> False
+    Invariants: read-only
+    """
+    return commit == sha or _git(root, "merge-base", "--is-ancestor", sha, commit,
+                                 deadline=deadline) is not None
+
+
+def _passing_commit(root: str, record: Dict[str, object], suite_head: Optional[str],
+                    passed_at: str, deadline: float) -> Optional[str]:
+    """The commit that the later build-gate pass stands for, the failed one or a descendant:
+    `suite_head` when it is one, else the head of the item's branch, when it was committed
+    strictly before that pass (`suite_head` records full runs only). None when neither is.
+
+    Validates:  none — internal, `record` is a valid failure with a sha, `passed_at` is the `ts`
+                of a `gate-pass` event
+    Fails with: never fails; a git failure -> None
+    Invariants: read-only
+    """
+    sha = str(record["sha"])
+    if (suite_head is not None and SHA_RE.fullmatch(suite_head)
+            and _descends(root, sha, suite_head, deadline)):
+        return suite_head
+    head = _branch_commit(root, str(record["item"]), deadline)
+    if head is None or not _descends(root, sha, head, deadline):
+        return None
+    out = _git(root, "log", "-1", "--format=%ct", head, "--", deadline=deadline)
+    committed = (out or b"").strip()
+    passed = _time(passed_at)
+    return head if committed.isdigit() and passed is not None and int(committed) < passed else None
+
+
+def _flaky_records(root: str, events: List[Dict[str, object]],
+                   records: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    """The `flaky` records that are due: one for each `test-failed` failure of the gate's test
+    run with a sha and none yet, whose unit is the item's latest one and later passed the build
+    gate, and that the passing commit shows as flaky. state.json holds the `suite_head` of the
+    current unit only. A failure that is not judged within FLAKY_BUDGET_S stays `test-failed`.
+
+    Validates:  none — internal, `events` come from read_events, `records` from read_records
+    Fails with: never fails
+    Invariants: read-only
+    """
+    deadline = datetime.now(timezone.utc).timestamp() + FLAKY_BUDGET_S
+    items = _state_items(os.path.join(root, STATE_DIR, STATE_FILE))
+    units = _units(events)
+    judged = {(record["item"], record["event_ts"]) for record in records
+              if record["kind"] == "flaky"}
+    found: List[Dict[str, object]] = []
+    for record in records:
+        key = (record["item"], record["event_ts"])
+        if (record["kind"] != "failure" or record["reason"] not in _FLAKY_REASONS
+                or record["sha"] is None or key in judged):
+            continue
+        item = str(record["item"])
+        passed_at = _passed_later(units.get(item, [])[-1:], record)
+        if passed_at is None:
+            continue
+        suite_head = _text(items.get(item, {}).get("suite_head"))
+        passed = _passing_commit(root, record, suite_head, passed_at, deadline)
+        if passed is None or not _is_flaky(root, record, passed, deadline):
+            continue
+        judged.add(key)
+        found.append(_record(**{
+            "kind": "flaky", "ts": _stamp(datetime.now(timezone.utc).timestamp()), "item": item,
+            "event_ts": record["event_ts"], "reason": record["reason"], "class": "flaky",
+            "sha": record["sha"], "cases_dir": record["cases_dir"], "cases": record["cases"],
+            "passed_sha": passed}))
+    return found
+
+
+def record_flaky(root: str, path: str, events: List[Dict[str, object]]) -> None:
+    """Append the due `flaky` records to the causes file. A file without a `start` record,
+    an absent one included, gets one of the current time.
+
+    Validates:  path -> absent or a regular file; anything else ends the call
+    Fails with: never fails; Rejected and OSError are swallowed, git failures leave the record as
+                it is
+    Invariants: only appends to the causes file, with one write; prints nothing
+    """
+    try:
+        _require_regular(path)
+        records = read_records(path)
+        new: List[Dict[str, object]] = []
+        if not any(record["kind"] == "start" for record in records):
+            new.append(_record(kind="start",
+                               ts=_stamp(datetime.now(timezone.utc).timestamp())))
+        new += _flaky_records(root, events, records)
+        append_lines(path, new)
+    except (Rejected, OSError):  # the causes log is advisory: sync goes on without it
+        return
+
+
+def gate_units(events: List[Dict[str, object]],
+               records: List[Dict[str, object]]) -> List[GateUnit]:
+    """The counted units: those whose first `gate-pass` or `gate-fail` is not older than the first
+    `start` record and that have a `gate-pass` from `gate-qga` or a `gate-fail` that is not
+    recorded as `infra`. In the order of each item's first event.
+
+    Validates:  none — internal, `events` come from read_events, `records` from read_records
+    Fails with: never fails
+    Invariants: pure; without a `start` record there is no unit
+    """
+    start = next((str(record["ts"]) for record in records if record["kind"] == "start"), None)
+    if start is None:
+        return []
+    failures = {(record["item"], record["event_ts"]): record for record in records
+                if record["kind"] == "failure"}
+    flaky = {(record["item"], record["event_ts"]) for record in records
+             if record["kind"] == "flaky"}
+    found: List[GateUnit] = []
+    for item, units in _units(events).items():
+        for unit in units:
+            gates = [event for event in unit if event["type"] in ("gate-pass", "gate-fail")]
+            if not gates or str(gates[0]["ts"]) < start:  # stamps of one form sort as times
+                continue
+            failed, flaked, causes = 0, 0, []
+            for event in gates:
+                key = (item, event["ts"])
+                record = failures.get(key)
+                if event["type"] != "gate-fail" or (record and record["reason"] == "infra"):
+                    continue
+                failed += 1
+                if key in flaky:
+                    flaked += 1
+                else:
+                    causes.append(str(record["class"]) if record else "unclassified")
+            if not failed and not any(event["type"] == "gate-pass" and event["from"] == "gate-qga"
+                                      for event in gates):
+                continue
+            fix_passes = sum(1 for event in unit
+                             if event["type"] == "stage-start" and event["to"] == "fix-pass")
+            found.append(GateUnit(item, not failed and not fix_passes, fix_passes, causes,
+                                  flaked))
+    return found
+
+
+def _read_gate_units(folder: str) -> Optional[List[GateUnit]]:
+    """The counted units of the causes file and event log of a folder; None when the causes file
+    is absent, not a regular file or unreadable. An event log like that has no units.
+
+    Validates:  none — internal, any folder
+    Fails with: never fails
+    Invariants: read-only; follows no link
+    """
+    causes_path = os.path.join(folder, CAUSES_FILE)
+    events_path = os.path.join(folder, EVENTS_FILE)
+    try:
+        _require_regular(causes_path)
+        if not os.path.exists(causes_path):
+            return None
+        records = read_records(causes_path)
+    except (Rejected, OSError):  # the summary is then that of the usage lines alone
+        return None
+    try:
+        _require_regular(events_path)
+        events = read_events(events_path)
+    except (Rejected, OSError):  # no event log to count from: no units
+        events = []
+    return gate_units(events, records)
 
 
 # ---------------------------------------------------------------- self-test
@@ -3633,11 +4353,14 @@ def _case_summary_text(tmp: str) -> None:
         "| implement | 0 | 1 | 2 | 3 | 4 | 60 s | - |",
         "| gate-build | 0 | 10 | 2 | 30 | 4 | 90 s | $0.5000 |", "",
         "Model cost: n/a (not reported per message). Command cost: $0.5000.", "",
+        "Gate: units 0, first pass 0, fix passes 0. Causes: none; flaky 0.", "",
         "## Coordinator", "",
         "| Ticks | Input | Output | Cache read | Cache write | Duration |",
         "|-------|-------|--------|------------|-------------|----------|",
         "| 1 | 1 | 0 | 0 | 0 | 5 s |", "",
-        "Stages without data: 0")) + "\n"
+        "Stages without data: 0", "",
+        "## Gate causes", "",
+        "No gated units yet.")) + "\n"
     _expect(_invoke(["summary", "--usage", path]), (EXIT_OK, expected, ""))
     with open(os.path.join(box.state, SUMMARY_FILE), encoding="utf-8") as handle:
         _expect(handle.read(), expected)
@@ -3775,6 +4498,945 @@ def _case_self_test_failure(tmp: str) -> None:
     _expect((code, out.getvalue()), (1, "broken: FAILED broken\ncases: 1, failed: 1\n"))
 
 
+_UNRECORDED = "usage: error no unrecorded gate-fail event of the item for this reason\n"
+
+
+def _failed(tmp: str, source: str = "gate-build") -> _Fixture:
+    """A fixture whose event log holds one `gate-fail` event, at second 10.
+
+    Validates:  none — internal
+    Fails with: OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Fixture(tmp)
+    box.event(10, "gate-fail", source=source)
+    return box
+
+
+def _classify(box: _Fixture, reason: str, *extra: str, stdin: str = "") -> Tuple[int, str, str]:
+    """Run `classify` for _ITEM.
+
+    Validates:  none — internal
+    Fails with: as _invoke
+    Invariants: as classify
+    """
+    return _invoke(["classify", "--root", box.root, "--item", _ITEM, "--reason", reason, *extra],
+                   stdin)
+
+
+def _causes(box: _Fixture) -> List[Dict[str, object]]:
+    """Every line of the causes file, each required to be a valid record; none without a file.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: read-only
+    """
+    records = []
+    for line in _lines(os.path.join(box.state, CAUSES_FILE)):
+        record = _json_object(line)
+        assert record is not None, "a line is not an object"
+        _expect((list(record), _valid_record(record)), (list(CAUSE_KEYS), True))
+        records.append(record)
+    return records
+
+
+def _content(path: str) -> str:
+    """The text of a file.
+
+    Validates:  none — internal
+    Fails with: OSError
+    Invariants: read-only
+    """
+    return "".join(_lines(path))
+
+
+def _row(check: object, evidence: str, result: str = "FAIL", name: str = "Check") -> str:
+    """One row of the Quality Gate Result table.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    return f"| {check} | {name} | {result} | {evidence} | hint |"
+
+
+def _case_classify_reasons(tmp: str) -> None:
+    """Every reason gives its class with each allowed `from`, and exit 3 with another one.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    step_1, build = ("implement", "deliver", "fix-pass"), ("gate-build",)
+    every = step_1 + ("gate-build", "gate-qga", "ci")
+    table = (
+        ("s1-status", "unclassified", step_1), ("s1-tests", "test-failed", step_1),
+        ("s1-lint", "lint", step_1), ("s1-review-open", "review-open", step_1),
+        ("s1-evidence", "unclassified", step_1), ("conflict", "unclassified", build),
+        ("verifier", "verifier-integrity", build), ("pre-gate", "build", build),
+        ("build", "build", build), ("lint", "lint", build),
+        ("preflight", "test-failed", build), ("test", "test-failed", build),
+        ("nothing-ran", "test-failed", build), ("qga", "unclassified", ("gate-qga",)),
+        ("ci", "ci", ("ci",)), ("infra", None, every),
+    )
+    _expect(tuple(reason for reason, _, _ in table), CAUSE_REASONS)
+    for reason, cause, allowed in table:
+        for source in every:
+            box = _failed(tmp, source)
+            code, out, _ = _classify(box, reason)
+            got = (reason, source, code, out, [record["class"] for record in _causes(box)])
+            if source not in allowed:
+                _expect(got, (reason, source, EXIT_REJECTED, _UNRECORDED, []))
+                continue
+            line = "infra" if cause is None else f"{cause} (attempt 1)"
+            _expect(got, (reason, source, EXIT_OK, f"gate cause: {line}\n", [None, cause]))
+            _expect(cause is None or cause in CAUSE_CLASSES, True)
+
+
+def _case_classify_qga_tags(tmp: str) -> None:
+    """Each allowed tag of each check gives its class, anything else the check's default; the
+    lowest check wins, then the first row; a PASS row never counts; four cells are enough.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    table = (
+        (1, ("untested-criterion", "scope"), "unclassified", "defensive"),
+        (2, ("untested-failure-mode", "untested-criterion", "verifier-integrity"),
+         "unclassified", "scope"),
+        (3, ("defensive",), "defensive", "scope"),
+        (4, ("contract-mismatch", "scope", "artifact-out-of-date"), "contract-mismatch",
+         "untested-criterion"),
+    )
+    for check, tags, default, foreign in table:
+        for tag in tags:
+            _expect(_qga_cause(_row(check, f"[{tag}] a.py:1")), (check, tag))
+        for evidence in ("a.py:1", "[no-such-class] a.py:1", f"[{foreign}] a.py:1",
+                         f"a.py:1 [{tags[0]}] x", f"[{tags[0]}]a.py:1"):
+            _expect((evidence, _qga_cause(_row(check, evidence))), (evidence, (check, default)))
+    _expect(_qga_cause("\n".join((_row(4, "[scope] x"), _row(2, "[verifier-integrity] x"),
+                                  _row(2, "[untested-criterion] x")))),
+            (2, "verifier-integrity"))
+    _expect(_qga_cause(_row(1, "[scope] x", name=r"a \| b")), (1, "scope"))
+    _expect(_qga_cause("\n".join((_row(1, "[scope] x", "PASS"), _row(3, "x")))),
+            (3, "defensive"))
+    for marked in (_row("**4**", "**[scope]** x", "**FAIL**"),
+                   _row("`4`", "`[scope]` x", "`FAIL`")):
+        _expect((marked, _qga_cause(marked)), (marked, (4, "scope")))
+    for four in ("| 1 | Name | FAIL | [scope] x |", "| 1 | Name | FAIL | [scope] x"):
+        _expect((four, _qga_cause(four)), (four, (1, "scope")))
+    box = _failed(tmp, "gate-qga")
+    rows = "\n".join((_row(3, "[defensive] x"), _row(1, "[scope] y"))) + "\n"
+    _expect(_classify(box, "qga", stdin=rows)[:2], (EXIT_OK, "gate cause: scope (attempt 1)\n"))
+    record = _causes(box)[-1]
+    _expect((record["check"], record["class"]), (1, "scope"))
+
+
+def _case_classify_qga_unparsed(tmp: str) -> None:
+    """Input without a FAIL row, or with one only past the read limit, is `unclassified`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    row = _row(1, "[scope] x")
+    for text in ("", "The gate failed: FAIL.\n", _row(1, "[scope] x", "PASS"),
+                 "| # | Check | Result | Evidence |\n|---|---|---|---|\n",
+                 "| 5 | Other | FAIL | x |", "| 1 | Traceability | FAIL |",
+                 "x" * MAX_ROWS_CHARS + "\n" + row):
+        box = _failed(tmp, "gate-qga")
+        _expect(_classify(box, "qga", stdin=text)[:2],
+                (EXIT_OK, "gate cause: unclassified (attempt 1)\n"))
+        record = _causes(box)[-1]
+        _expect((record["check"], record["class"]), (None, "unclassified"))
+
+
+def _case_classify_picks_event(tmp: str) -> None:
+    """The newest unrecorded event of an allowed `from` is taken, per item; the attempt skips
+    `infra` events and restarts after a `pr-merge`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _failed(tmp)
+    box.event(20, "gate-fail", source="gate-build")
+
+    def step(reason: str, line: str, at: int) -> None:
+        """One call: its printed line and the event of the appended record.
+
+        Validates:  none — internal
+        Fails with: AssertionError, OSError
+        Invariants: as classify
+        """
+        _expect(_classify(box, reason)[:2], (EXIT_OK, f"gate cause: {line}\n"))
+        _expect(_causes(box)[-1]["event_ts"], _at(at))
+
+    step("build", "build (attempt 2)", 20)
+    _expect(_causes(box)[0]["ts"], _at(20))      # the start record: the classified event's time
+    step("infra", "infra", 10)
+    box.event(30, "pr-merge", "done")
+    box.event(40, "gate-fail", source="gate-build")
+    step("lint", "lint (attempt 1)", 40)
+    box.event(50, "gate-fail", source="gate-build")
+    step("infra", "infra", 50)
+    box.event(60, "gate-fail", source="gate-build")
+    box.event(70, "gate-fail", item="other-item", source="gate-build")
+    step("test", "test-failed (attempt 2)", 60)
+
+    box = _failed(tmp)                                      # a newer event of another `from`
+    box.event(15, "gate-pass", source="gate-build")
+    box.event(20, "gate-fail", source="gate-qga")
+    step("build", "build (attempt 1)", 10)
+    step("qga", "unclassified (attempt 2)", 20)
+    box.event(30, "gate-fail", source="gate-build")
+    before = _content(os.path.join(box.state, CAUSES_FILE))
+    _expect(_classify(box, "qga")[:2], (EXIT_OK, "gate cause: unclassified (attempt 2)\n"))
+    _expect(_content(os.path.join(box.state, CAUSES_FILE)), before)
+
+    box = _failed(tmp)                                      # two items in the same second
+    box.event(10, "gate-fail", item="other-item", source="gate-build")
+    step("infra", "infra", 10)
+    _expect(_invoke(["classify", "--root", box.root, "--item", "other-item",
+                     "--reason", "infra"])[:2], (EXIT_OK, "gate cause: infra\n"))
+    _expect([each["item"] for each in _causes(box)], [None, _ITEM, "other-item"])
+    box = _failed(tmp)
+    box.event(10, "gate-fail", item="other-item", source="gate-build")
+    step("infra", "infra", 10)
+    _expect(_invoke(["classify", "--root", box.root, "--item", "other-item",
+                     "--reason", "build"])[:2], (EXIT_OK, "gate cause: build (attempt 1)\n"))
+
+
+def _case_classify_twice(tmp: str) -> None:
+    """A second call for the same event and reason prints the same line and writes nothing, also
+    with other rows and a damaged line in the file.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _failed(tmp, "gate-qga")
+    path = os.path.join(box.state, CAUSES_FILE)
+    first = _classify(box, "qga", stdin=_row(3, "x"))
+    _expect(first[:2], (EXIT_OK, "gate cause: defensive (attempt 1)\n"))
+    _put(path, _content(path) + '{"v": 1, "kind": []}\nnot json\n')
+    before = _content(path)
+    _expect(_classify(box, "qga", stdin=_row(1, "[scope] x")), first)
+    _expect((_content(path), len(read_records(path))), (before, 2))
+
+
+def _case_classify_commit(tmp: str) -> None:
+    """The sha is that of the item's branch, not of HEAD; no branch or a deleted one gives null.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; one git repository
+    """
+    box = _failed(tmp)
+    done = subprocess.run(["git", "-C", box.root, "init", "-q"], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+    _expect(done.returncode, 0)
+    _commit(box.root, "agent/demo", 1, "feat(demo-item): title")
+    _commit(box.root, "trunk", 2, "chore: other")
+    _put(os.path.join(box.state, STATE_FILE),
+         json.dumps({"items": {_ITEM: {"branch": "agent/demo"}}}))
+    branch, head = ((_git(box.root, "rev-parse", name) or b"").decode().strip()
+                    for name in ("agent/demo", "HEAD"))
+    _expect((bool(SHA_RE.fullmatch(branch)), branch != head), (True, True))
+    _expect(_classify(box, "test")[0], EXIT_OK)
+    _expect(_causes(box)[-1]["sha"], branch)
+    at = 11
+    for content in ({"items": {}}, {"items": {_ITEM: {}}}, None):   # HEAD resolves, no branch
+        if content is None:
+            os.remove(os.path.join(box.state, STATE_FILE))
+        else:
+            _put(os.path.join(box.state, STATE_FILE), json.dumps(content))
+        box.event(at, "gate-fail", source="gate-build")
+        _expect(_classify(box, "test")[0], EXIT_OK)
+        _expect((content, _causes(box)[-1]["sha"]), (content, None))
+        at += 1
+    _put(os.path.join(box.state, STATE_FILE),
+         json.dumps({"items": {_ITEM: {"branch": "agent/demo"}}}))
+    done = subprocess.run(["git", "-C", box.root, "branch", "-q", "-D", "agent/demo"],
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S,
+                          check=False)
+    _expect(done.returncode, 0)
+    done = subprocess.run(["git", "-C", box.root, "tag", "agent/demo", "HEAD"],  # not a branch
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S,
+                          check=False)
+    _expect(done.returncode, 0)
+    box.event(20, "gate-fail", source="gate-build")
+    _expect(_classify(box, "test")[0], EXIT_OK)
+    _expect(_causes(box)[-1]["sha"], None)
+
+
+def _case_classify_start_record(tmp: str) -> None:
+    """The first call writes `start` with the event's time, the second none; the failure record
+    holds the 12 keys, a repeated `--case` once and `cases_dir` without its trailing "/".
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _failed(tmp)
+    earliest = _stamp(datetime.now(timezone.utc).timestamp())
+    _expect(_classify(box, "test", "--cases-dir", "evals/", "--case", "b", "--case", "a",
+                      "--case", "b")[0], EXIT_OK)
+    latest = _stamp(datetime.now(timezone.utc).timestamp())
+    start, record = _causes(box)
+    _expect(start, {
+        "v": 1, "kind": "start", "ts": _at(10), "item": None, "event_ts": None, "reason": None,
+        "check": None, "class": None, "sha": None, "cases_dir": None, "cases": [],
+        "passed_sha": None})
+    written = str(record["ts"])                            # the time of writing, not the event's
+    _expect((earliest <= written <= latest, written != _at(10)), (True, True))
+    _expect(record, {
+        "v": 1, "kind": "failure", "ts": written, "item": _ITEM, "event_ts": _at(10),
+        "reason": "test", "check": None, "class": "test-failed", "sha": None,
+        "cases_dir": "evals", "cases": ["b", "a"], "passed_sha": None})
+    box.event(20, "gate-fail", source="gate-build")
+    _expect(_classify(box, "build")[0], EXIT_OK)
+    _expect([each["kind"] for each in _causes(box)], ["start", "failure", "failure"])
+
+    path = os.path.join(box.state, CAUSES_FILE)          # a file without a `start` record
+    _put(path, "".join(json.dumps(each) + "\n" for each in _causes(box)[1:2]))
+    _expect(_classify(box, "build")[0], EXIT_OK)
+    _expect([(each["kind"], each["ts"] == _at(20)) for each in _causes(box)][1], ("start", True))
+
+
+def _case_classify_rejected(tmp: str) -> None:
+    """Each refusal is exit 3 with its reason; a failed append is exit 4.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; restores append_lines
+    """
+    _expect(_classify(_Fixture(tmp), "test")[:2],
+            (EXIT_REJECTED, "usage: error no event log\n"))
+    box = _Fixture(tmp)
+    box.event(10, "gate-fail", item="other-item", source="gate-build")
+    _expect(_classify(box, "test")[:2], (EXIT_REJECTED, _UNRECORDED))
+    box = _failed(tmp)
+    _expect(_classify(box, "test")[0], EXIT_OK)
+    _expect(_classify(box, "build")[:2], (EXIT_REJECTED, _UNRECORDED))
+    for name in (EVENTS_FILE, CAUSES_FILE):
+        box = _Fixture(tmp)
+        os.symlink(os.devnull, os.path.join(box.state, name))
+        _expect(_classify(box, "test")[:2],
+                (EXIT_REJECTED, f"usage: error {name} is not a regular file\n"))
+
+    def refuse(path: str, lines: List[Dict[str, object]]) -> None:
+        """An append that fails.
+
+        Validates:  none — internal
+        Fails with: OSError, always
+        Invariants: writes nothing
+        """
+        raise OSError("short write")
+
+    global append_lines
+    real, box = append_lines, _failed(tmp)
+    append_lines = refuse
+    try:
+        got = _classify(box, "test")[:2]
+    finally:
+        append_lines = real
+    _expect(got, (EXIT_IO, "usage: error i/o failure\n"))
+
+
+def _case_classify_usage_errors(tmp: str) -> None:
+    """Each bad argument is exit 2 and writes nothing; the longest case name is accepted.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _failed(tmp)
+    base = ["classify", "--root", box.root, "--item", _ITEM, "--reason", "test"]
+    bad = [["classify"], base[:5], base[:3] + base[5:], ["classify"] + base[3:],
+           base + ["--root", os.path.join(box.root, "none")], base + ["--item", "a/b"],
+           base + ["--item", ""], base + ["--reason", "flaky"], base + ["--case", "a"],
+           base + ["--cases-dir", "evals", "--case", "a b"]]
+    bad += [base + ["--cases-dir", "evals", "--case", value]
+            for value in ("", ".a", "_a", "a/b", "a" * 65)]
+    bad += [base + ["--cases-dir", "evals", "--case=-a"]]   # one element: reaches the type
+    bad += [base + ["--item", value] for value in (".a", "a" * 65)]
+    bad += [base + ["--cases-dir", value]
+            for value in ("", "/abs", "..", "a/../b", "./a", "a//", "a//b", "a\\b")]
+    for argv in bad:
+        code, out, err = _invoke(argv)
+        _expect((argv, code, out, bool(err)), (argv, EXIT_USAGE, "", True))
+    _expect(os.listdir(box.state), [EVENTS_FILE])
+    longest = "0._-" + "a" * 60
+    _expect(_classify(box, "test", "--cases-dir", "evals", "--case", longest)[0], EXIT_OK)
+    _expect(_causes(box)[-1]["cases"], [longest])
+
+
+def _case_classify_privacy(tmp: str) -> None:
+    """No text of stdin reaches a file or the output.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    rows = _row(4, f"[scope] {_MARKER}", name=_MARKER) + f"\n{_MARKER}\n"
+    for reason, source in (("qga", "gate-qga"), ("test", "gate-build")):
+        box = _failed(tmp, source)
+        code, out, err = _classify(box, reason, stdin=rows)
+        _expect((code, _MARKER in out + err), (EXIT_OK, False))
+        written = [_content(os.path.join(folder, name))
+                   for folder, _, names in os.walk(box.root) for name in names]
+        _expect((len(written), any(_MARKER in text for text in written)), (2, False))
+
+
+_COVERED = {
+    "evals/a/prompt.md": "a\n", "evals/b/case.yaml": "b\n", "evals/c/prompt.md": "c\n",
+    "evals/a/covers.txt": "\ufeff# comment\n\nsrc/covered.py\nlib/\n",
+    "evals/b/covers.txt": "other/b.py\n",
+    "evals/c/covers.txt":
+        "src/free.py\nsrc/covered.py.bak\nagentic-backlog.yaml\n.claude-plugin/plugin.json\n",
+    "evals/shared/data.txt": "1\n",
+    "src/covered.py": "1\n", "src/free.py": "1\n", "lib/x.py": "1\n", "other/b.py": "1\n",
+    "src/covered.py.bak": "1\n",
+    "agentic-backlog.yaml": "1\n", ".claude-plugin/plugin.json": "1\n",
+}
+_PASSED = (("gate-pass", "gate-build"),)
+
+
+def _repo_git(box: _Fixture, *args: str) -> str:
+    """The stripped stdout of one git command in the fixture, required to succeed.
+
+    Validates:  none — internal
+    Fails with: AssertionError (git failed), OSError
+    Invariants: writes only inside the fixture; reads no user or system git config
+    """
+    done = subprocess.run(
+        ["git", "-C", box.root, "-c", "user.name=Self Test",
+         "-c", "user.email=self-test@example.invalid", "-c", "commit.gpgsign=false", *args],
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+    _expect((args, done.returncode), (args, 0))
+    return done.stdout.decode("utf-8").strip()
+
+
+def _snapshot(box: _Fixture, files: Dict[str, Optional[str]], at: float = 0) -> str:
+    """Write (None: remove) files of the fixture, commit them at `_at(at)` and return the commit
+    id.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside the fixture
+    """
+    for name, content in files.items():
+        if content is None:
+            os.remove(os.path.join(box.root, name))
+        else:
+            _put(os.path.join(box.root, name), content)
+    if files:
+        _repo_git(box, "add", "-A", "--", *files)
+    with _environment(GIT_COMMITTER_DATE=_at(at)):
+        _repo_git(box, "commit", "-q", "--allow-empty", "-m", "snapshot")
+    return _repo_git(box, "rev-parse", "HEAD")
+
+
+def _set_state(box: _Fixture, suite_head: Optional[str]) -> None:
+    """Write state.json with the item's branch `unit` and this `suite_head`.
+
+    Validates:  none — internal
+    Fails with: OSError
+    Invariants: replaces that file
+    """
+    _put(os.path.join(box.state, STATE_FILE),
+         json.dumps({"items": {_ITEM: {"branch": "unit", "suite_head": suite_head}}}))
+
+
+def _unit(tmp: str, change: Optional[Dict[str, Optional[str]]], cases: Sequence[str] = (),
+          base: Optional[Dict[str, str]] = None, later: Sequence[Tuple[str, str]] = _PASSED,
+          branch: bool = True) -> Tuple[_Fixture, str, str]:
+    """A repository with a classified `test` failure at the commit of `base`, then the events of
+    `later` and a commit with `change` (None: no further commit). Returns (fixture, failed
+    commit, passing commit). Without `branch` the failure has no commit.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; does not run `sync`
+    """
+    box = _Fixture(tmp)
+    _repo_git(box, "init", "-q")
+    sha = _snapshot(box, dict(_COVERED if base is None else base))
+    if branch:
+        _repo_git(box, "branch", "unit", sha)
+    _set_state(box, None)
+    box.event(10, "gate-fail", source="gate-build")
+    extra = ["--cases-dir", "evals"] if cases else []
+    for case in cases:
+        extra += ["--case", case]
+    _expect(_classify(box, "test", *extra)[0], EXIT_OK)
+    passed = sha if change is None else _snapshot(box, change)
+    for position, (kind, source) in enumerate(later):
+        box.event(20 + position, kind, "done" if kind == "pr-merge" else None, source=source)
+    return box, sha, passed
+
+
+def _judged(box: _Fixture, suite_head: Optional[str]) -> bool:
+    """Set `suite_head`, run `sync` and tell whether the causes file has a `flaky` record.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: as sync
+    """
+    _set_state(box, suite_head)
+    _expect(box.sync(), (EXIT_OK, "usage: 0 lines added\n", ""))
+    return any(record["kind"] == "flaky" for record in _causes(box))
+
+
+def _flaky_after(tmp: str, change: Optional[Dict[str, Optional[str]]],
+                 cases: Sequence[str] = (), base: Optional[Dict[str, str]] = None) -> bool:
+    """Whether the failure of _unit is judged flaky when `change` passes.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box, _, passed = _unit(tmp, change, cases, base)
+    return _judged(box, passed)
+
+
+def _case_flaky_same_commit(tmp: str) -> None:
+    """A pass at the failed commit appends one `flaky` record with both commits; `sync` creates
+    the causes file with a `start` record of the current time. The summary of the same `sync`
+    shows the record.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box, sha, _ = _unit(tmp, None)
+    path = os.path.join(box.state, CAUSES_FILE)
+    before = _content(path)
+    _expect(_judged(box, sha), True)
+    after = _content(path)
+    _expect(after.startswith(before), True)
+    _expect("Flaky: 1" in _content(os.path.join(box.state, SUMMARY_FILE)), True)
+    record = _causes(box)[-1]
+    _expect(record, {
+        "v": 1, "kind": "flaky", "ts": record["ts"], "item": _ITEM, "event_ts": _at(10),
+        "reason": "test", "check": None, "class": "flaky", "sha": sha, "cases_dir": None,
+        "cases": [], "passed_sha": sha})
+    _expect(len(_causes(box)), 3)
+    _expect(_judged(box, sha), True)
+    _expect(_content(path), after)
+
+    box = _failed(tmp)
+    earliest = _stamp(datetime.now(timezone.utc).timestamp())
+    _expect(box.sync()[0], EXIT_OK)
+    latest = _stamp(datetime.now(timezone.utc).timestamp())
+    records = _causes(box)
+    _expect([each["kind"] for each in records], ["start"])
+    _expect(earliest <= str(records[0]["ts"]) <= latest, True)
+
+    box, sha, _ = _unit(tmp, None)                      # a file that lost its `start` record
+    path = os.path.join(box.state, CAUSES_FILE)
+    _put(path, json.dumps(_causes(box)[-1]) + "\n")
+    _expect(_judged(box, sha), True)
+    _expect([each["kind"] for each in _causes(box)], ["failure", "start", "flaky"])
+
+
+def _case_flaky_artifact_changes(tmp: str) -> None:
+    """Changes only under specs/ and odd/ give `flaky`; a file moved from the code into specs/
+    does not.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    _expect(_flaky_after(tmp, {"specs/x/spec.md": "a\n", "odd/map.md": "b\n"}), True)
+    _expect(_flaky_after(tmp, {"src/free.py": None, "specs/free.py": "1\n"}), False)
+    _expect(_flaky_after(tmp, {"specs/x.md": "a\n", "src/free.py": "2\n"}), False)
+
+
+def _case_flaky_covered_case(tmp: str) -> None:
+    """A declared change that no failed case covers gives `flaky`, as does one in another case's
+    own folder; an exact entry, a folder entry or a file of the case's own folder does not, nor
+    does one touched case of two, an undeclared path, a path that forces a full run or a helper
+    folder of the cases folder.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    table = (
+        ("src/free.py", ("a",), True), ("src/covered.py.bak", ("a",), True),
+        ("src/covered.py", ("a",), False), ("lib/x.py", ("a",), False),
+        ("evals/a/prompt.md", ("a",), False), ("other/b.py", ("a", "b"), False),
+        ("src/free.py", ("a", "b"), True), ("evals/c/notes.md", ("a",), True),
+        ("src/new.py", ("a",), False), ("evals/shared/data.txt", ("a",), False),
+        ("agentic-backlog.yaml", ("a",), False), (".claude-plugin/plugin.json", ("a",), False),
+    )
+    for path, cases, expected in table:
+        got = _flaky_after(tmp, {path: "2\n"}, cases)
+        _expect((path, cases, got), (path, cases, expected))
+
+
+def _case_flaky_no_covers(tmp: str) -> None:
+    """A case without a usable covers.txt at the passing commit stays `test-failed`; an entry
+    that names nothing there makes it unusable.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    change: Dict[str, Optional[str]] = {"src/free.py": "2\n"}
+    table = (
+        ("src/covered.py\n", True), ("src/\n", False), ("lib/\nsrc/covered.py\n", False),
+        ("src/covered.py\nsrc/gone.py\n", False), ("src/covered.py\nsrc\n", False),
+        (None, False), ("", False), ("# only a comment\n", False),
+        ("src/covered.py\n../x\n", False), ("/abs\n", False),
+    )
+    for content, expected in table:
+        base = {"src/free.py": "1\n", "src/covered.py": "1\n", "evals/a/prompt.md": "a\n",
+                "evals/c/prompt.md": "c\n", "evals/c/covers.txt": "src/free.py\n"}
+        if content is not None:
+            base["evals/a/covers.txt"] = content
+        _expect((content, _flaky_after(tmp, change, ("a",), base)), (content, expected))
+    _expect(_flaky_after(tmp, change, ("a", "no-such-case")), False)
+    _expect(_flaky_after(tmp, change), False)          # no case name at all
+    _expect(_flaky_after(tmp, {"evals/a/covers.txt": None, "src/free.py": "2\n"}, ("a",)), False)
+
+
+def _case_flaky_not_judged(tmp: str) -> None:
+    """No `flaky` record without a passing commit, a failed commit and a later build gate pass
+    in the same unit, nor for a failure of a unit before the item's latest one or of a reason
+    other than the gate's test run. Without a descendant `suite_head` the branch head passes, when
+    it was committed before the newest build gate pass.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box, sha, _ = _unit(tmp, None)
+    unrelated = _repo_git(box, "commit-tree", "-m", "other", sha + "^{tree}")  # same files
+    late = _snapshot(box, {}, at=20)                      # at the time of the pass
+    _repo_git(box, "branch", "-f", "unit", late)
+    for head in (unrelated, None, "HEAD", "0" * 40):
+        _expect((head, _judged(box, head)), (head, False))
+    _expect(_judged(box, sha), True)                      # the control of this fixture
+
+    for head in (None, "0" * 40):                         # a subset pass at the same commit
+        box, sha, _ = _unit(tmp, None)
+        _expect((head, _judged(box, head)), (head, True))
+    box, sha, passed = _unit(tmp, {"specs/a.md": "a\n"})  # a subset pass after a specs commit
+    _repo_git(box, "branch", "-f", "unit", passed)
+    _expect(_judged(box, None), True)
+    _expect(_causes(box)[-1]["passed_sha"], passed)
+    box, sha, _ = _unit(tmp, None, later=_PASSED * 2)     # the newest pass, at 21, counts
+    _repo_git(box, "branch", "-f", "unit", _snapshot(box, {}, at=20))
+    _expect(_judged(box, None), True)
+
+    box, _, passed = _unit(tmp, {"specs/a.md": "a\n"}, branch=False)
+    _expect((_causes(box)[-1]["sha"], _judged(box, passed)), (None, False))
+    merged = (("gate-pass", "gate-build"), ("pr-merge", "push-pr"))
+    for later in ((), (("gate-pass", "gate-qga"),), (("gate-fail", "gate-build"),),
+                  (("pr-merge", "push-pr"), ("gate-pass", "gate-build")),
+                  merged + (("gate-pass", "gate-build"),)):     # suite_head is the next unit's
+        box, sha, _ = _unit(tmp, None, later=later)
+        _expect((later, _judged(box, sha)), (later, False))
+    box, sha, _ = _unit(tmp, None, later=merged)          # no next unit yet: still the latest
+    _expect(_judged(box, sha), True)
+    box, sha, _ = _unit(tmp, None, later=())               # another `from` and reason
+    box.event(11, "gate-fail", source="implement")
+    _expect(_classify(box, "s1-tests")[0], EXIT_OK)
+    box.event(20, "gate-pass", source="gate-build")
+    _expect(_judged(box, sha), True)
+    _expect([record["reason"] for record in _causes(box) if record["kind"] == "flaky"], ["test"])
+    box, sha, _ = _unit(tmp, None, later=())               # a `build` failure is never judged
+    box.event(11, "gate-fail", source="gate-build")
+    _expect(_classify(box, "build")[0], EXIT_OK)
+    box.event(20, "gate-pass", source="gate-build")
+    _expect(_judged(box, sha), True)                       # the `test` one of the same unit
+    _expect([record["reason"] for record in _causes(box) if record["kind"] == "flaky"], ["test"])
+
+
+def _case_flaky_never_breaks_sync(tmp: str) -> None:
+    """A causes file that is a link, or whose append fails, leaves the exit status and output of
+    `sync` as they are without it.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; restores append_lines
+    """
+    def box_with_run() -> Tuple[_Fixture, str]:
+        """A judgeable failure and one finished stage run.
+
+        Validates:  none — internal
+        Fails with: AssertionError, OSError
+        Invariants: writes only inside `tmp`
+        """
+        box, sha, _ = _unit(tmp, None)
+        box.run("implement", 30, 100)
+        _set_state(box, sha)
+        return box, os.path.join(box.state, CAUSES_FILE)
+
+    expected = (EXIT_OK, "usage: 1 lines added\n", "")
+    twin, path = box_with_run()
+    _expect((twin.sync(), len(_causes(twin))), (expected, 3))
+
+    global FLAKY_BUDGET_S
+    budget, FLAKY_BUDGET_S = FLAKY_BUDGET_S, 0              # no time left: not judged
+    try:
+        late, path = box_with_run()
+        _expect((late.sync(), len(_causes(late))), (expected, 2))
+    finally:
+        FLAKY_BUDGET_S = budget
+
+    box, path = box_with_run()
+    target = os.path.join(box.root, "elsewhere")
+    os.replace(path, target)
+    os.symlink(target, path)
+    before = _content(target)
+    _expect(box.sync(), expected)
+    _expect((os.path.islink(path), _content(target)), (True, before))
+    _expect("Gate" in _content(os.path.join(box.state, SUMMARY_FILE)), False)
+
+    global append_lines
+    real = append_lines
+
+    def refuse(target: str, lines: List[Dict[str, object]]) -> None:
+        """An append that fails for the causes file only.
+
+        Validates:  none — internal
+        Fails with: OSError for the causes file
+        Invariants: as append_lines otherwise
+        """
+        if os.path.basename(target) == CAUSES_FILE:
+            raise OSError("short write")
+        real(target, lines)
+
+    box, path = box_with_run()
+    before = _content(path)
+    append_lines = refuse
+    try:
+        got = box.sync()
+    finally:
+        append_lines = real
+    _expect((got, _content(path)), (expected, before))
+
+
+def _recorded(at: float, reason: str, cause: Optional[str],
+              item: str = _ITEM, check: Optional[int] = None) -> Dict[str, object]:
+    """A failure record of the event at `at`.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    return _record(**{"kind": "failure", "ts": _at(at), "item": item, "event_ts": _at(at),
+                      "reason": reason, "check": check, "class": cause})
+
+
+def _flaked(at: float, item: str = _ITEM) -> Dict[str, object]:
+    """A flaky record of the `test` failure at `at`.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: pure
+    """
+    return _record(**{"kind": "flaky", "ts": _at(at), "item": item, "event_ts": _at(at),
+                      "reason": "test", "class": "flaky", "sha": "a" * 40,
+                      "passed_sha": "b" * 40})
+
+
+def _gate_events(box: _Fixture, item: str, *events: Tuple[float, str, str]) -> None:
+    """Gate events as (time, type, from).
+
+    Validates:  none — internal
+    Fails with: OSError
+    Invariants: rewrites the event log
+    """
+    for at, kind, source in events:
+        box.event(at, kind, item=item, source=source)
+
+
+def _case_gate_summary(tmp: str) -> None:
+    """The exact figures of two items, one without usage lines, the same from `sync` and
+    `summary`; counted units without failures give a table without rows.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Fixture(tmp)
+    _gate_events(box, _ITEM, (10, "gate-pass", "gate-build"), (20, "gate-fail", "gate-qga"))
+    box.event(30, "stage-start", "fix-pass")
+    _gate_events(box, _ITEM, (40, "gate-fail", "gate-build"), (50, "gate-fail", "gate-build"),
+                 (60, "gate-fail", "gate-build"), (70, "gate-pass", "gate-build"),
+                 (80, "gate-pass", "gate-qga"))
+    box.event(90, "pr-merge", "done")
+    _gate_events(box, _ITEM, (100, "gate-pass", "gate-build"), (110, "gate-pass", "gate-qga"))
+    _gate_events(box, "other-item", (15, "gate-fail", "gate-build"),
+                 (25, "gate-fail", "gate-build"), (35, "gate-fail", "gate-build"))
+    records = [
+        _record(kind="start", ts=_at(0)),
+        _recorded(20, "qga", "contract-mismatch", check=4),     # 40: unrecorded
+        _recorded(50, "test", "test-failed"), _flaked(50),
+        _recorded(60, "infra", None),
+        _recorded(15, "lint", "lint", "other-item"),
+        _recorded(25, "build", "build", "other-item"),
+        _recorded(35, "build", "build", "other-item")]
+    append_lines(os.path.join(box.state, CAUSES_FILE), records)
+    usage = os.path.join(box.state, USAGE_FILE)
+    append_lines(usage, [_line(kind="stage", item=_ITEM, stage="fix-pass", tick=_TICK,
+                               start=_at(30), duration_s=10, reasons=[])])
+    expected = "\n".join((
+        "# Usage summary", "", "Written by the usage-log helper. Do not edit.", "",
+        "## demo-item", "",
+        "| Stage | Agents | Input | Output | Cache read | Cache write | Duration "
+        "| Command cost |",
+        "|-------|--------|-------|--------|------------|-------------|----------"
+        "|--------------|",
+        "| fix-pass | n/a | n/a | n/a | n/a | n/a | 10 s | - |", "",
+        "Model cost: n/a (not reported per message). Command cost: -.", "",
+        "Gate: units 2, first pass 1, fix passes 1. Causes: contract-mismatch 1, "
+        "unclassified 1; flaky 1.", "",
+        "## other-item", "",
+        "Gate: units 1, first pass 0, fix passes 0. Causes: build 2, lint 1; flaky 0.", "",
+        "## Coordinator", "", "No coordinator data.", "",
+        "Stages without data: 1", "",
+        "## Gate causes", "",
+        "First-pass yield: 1/3 units. Fix passes per unit: 0.33.", "",
+        "| Class | Failures |",
+        "|-------|----------|",
+        "| build | 2 |",
+        "| contract-mismatch | 1 |",
+        "| lint | 1 |",
+        "| unclassified | 1 |", "",
+        "Flaky: 1")) + "\n"
+    _expect(_invoke(["summary", "--usage", usage]), (EXIT_OK, expected, ""))
+    _expect(box.sync(), (EXIT_OK, "usage: 0 lines added\n", ""))
+    _expect(_content(os.path.join(box.state, SUMMARY_FILE)), expected)
+    clean = render_summary([], [GateUnit(_ITEM, True, 0, [], 0)])
+    _expect(clean.endswith(
+        "First-pass yield: 1/1 units. Fix passes per unit: 0.00.\n\n"
+        "| Class | Failures |\n|-------|----------|\n\nFlaky: 0\n"), True)
+
+
+def _case_gate_summary_not_counted(tmp: str) -> None:
+    """A unit that began before `start`, one with only `infra` failures and one that did not
+    reach the verifier are not counted; without `start` nothing is. A fix pass alone is not a
+    first pass; an `infra` failure alone is.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Fixture(tmp)
+    _gate_events(box, "old-item", (10, "gate-pass", "gate-build"), (60, "gate-fail", "gate-qga"))
+    _gate_events(box, "infra-item", (60, "gate-fail", "gate-build"))
+    _gate_events(box, "open-item", (60, "gate-pass", "gate-build"))
+    _gate_events(box, "new-item", (50, "gate-pass", "gate-qga"))    # at the time of `start`
+    records = [_record(kind="start", ts=_at(50)), _record(kind="start", ts=_at(0)),
+               _recorded(60, "infra", None, "infra-item")]
+    events = read_events(os.path.join(box.state, EVENTS_FILE))
+    _expect(gate_units(events, records), [GateUnit("new-item", True, 0, [], 0)])
+    _expect(gate_units(events, records[2:]), [])
+
+    box = _Fixture(tmp)                     # a fix pass alone, and an `infra` failure alone
+    _gate_events(box, "fixed-item", (60, "gate-pass", "gate-qga"))
+    box.event(61, "stage-start", "fix-pass", item="fixed-item")
+    _gate_events(box, "retried-item", (60, "gate-fail", "gate-build"),
+                 (70, "gate-pass", "gate-qga"))
+    events = read_events(os.path.join(box.state, EVENTS_FILE))
+    records = [_record(kind="start", ts=_at(0)), _recorded(60, "infra", None, "retried-item")]
+    _expect(sorted(gate_units(events, records)),
+            [GateUnit("fixed-item", False, 1, [], 0), GateUnit("retried-item", True, 0, [], 0)])
+
+
+def _case_gate_summary_absent(tmp: str) -> None:
+    """Without a causes file, or with a link or folder in its place, `summary` prints the text of
+    the usage lines alone; a causes file without an event log has no units.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Fixture(tmp)
+    usage, path = (os.path.join(box.state, name) for name in (USAGE_FILE, CAUSES_FILE))
+    append_lines(usage, [_line(kind="stage", item=_ITEM, stage="ci", tick=_TICK, start=_at(0),
+                               reasons=[])])
+    head = ["# Usage summary", "", "Written by the usage-log helper. Do not edit.", "",
+            "## demo-item", "",
+            "| Stage | Agents | Input | Output | Cache read | Cache write | Duration "
+            "| Command cost |",
+            "|-------|--------|-------|--------|------------|-------------|----------"
+            "|--------------|",
+            "| ci | n/a | n/a | n/a | n/a | n/a | n/a | - |", "",
+            "Model cost: n/a (not reported per message). Command cost: -."]
+    tail = ["", "## Coordinator", "", "No coordinator data.", "", "Stages without data: 1"]
+    today = (EXIT_OK, "\n".join(head + tail) + "\n", "")
+    argv = ["summary", "--usage", usage]
+    box.event(10, "gate-fail", source="gate-build")
+    _expect(_invoke(argv), today)
+    target = os.path.join(box.root, "elsewhere")
+    append_lines(target, [_record(kind="start", ts=_at(0))])
+    os.symlink(target, path)
+    _expect(_invoke(argv), today)
+    os.remove(path)
+    os.mkdir(path)
+    _expect(_invoke(argv), today)
+    os.rmdir(path)
+    os.replace(target, path)
+    os.remove(os.path.join(box.state, EVENTS_FILE))
+    none = "\n".join(head + ["", "Gate: units 0, first pass 0, fix passes 0. Causes: none; "
+                             "flaky 0."] + tail + ["", "## Gate causes", "",
+                                                   "No gated units yet."]) + "\n"
+    _expect(_invoke(argv), (EXIT_OK, none, ""))
+
+
+def _case_gate_damaged_lines(tmp: str) -> None:
+    """Broken JSON, wrong keys, values outside their rule and unhashable values are skipped by
+    `summary`, `sync` and `classify`.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _failed(tmp)
+    path = os.path.join(box.state, CAUSES_FILE)
+    start = _record(kind="start", ts=_at(0))
+    good, flaky = _recorded(10, "test", "test-failed"), _flaked(10)
+    _expect((_valid_record(good), _valid_record(flaky)), (True, True))
+    changed = [
+        (good, key, value) for key, value in (
+            ("v", 2), ("v", True), ("kind", "x"), ("kind", []), ("ts", "x"), ("item", "a/b"),
+            ("item", {}), ("event_ts", None), ("reason", "zzz"), ("reason", {}), ("class", []),
+            ("class", "lint"), ("check", 1), ("sha", "HEAD"), ("cases_dir", "../x"),
+            ("cases_dir", "evals/"), ("cases", "a"), ("cases", [[]]), ("cases", ["a"]),
+            ("passed_sha", "b" * 40))]
+    changed += [(_recorded(10, "qga", "scope", check=1), key, value)
+                for key, value in (("check", "1"), ("check", 5), ("check", []), ("class", {}))]
+    changed += [(flaky, key, value) for key, value in (
+        ("check", 1), ("reason", "build"), ("reason", "s1-tests"), ("sha", None),
+        ("sha", "a" * 39),
+        ("passed_sha", None), ("passed_sha", []), ("class", "test-failed"))]
+    changed += [(start, key, value) for key, value in (("item", _ITEM), ("cases", ["a"]))]
+    bad = [json.dumps({**record, key: value}) for record, key, value in changed]
+    bad += ["not json", "{", "[]", "{}", "[" * 100_000, json.dumps({**good, "extra": 1}),
+            json.dumps({key: value for key, value in good.items() if key != "cases"})]
+    _put(path, "\n".join([json.dumps(start), *bad]) + "\n")
+    _expect(read_records(path), [start])
+
+    usage = os.path.join(box.state, USAGE_FILE)
+    _put(usage, "")
+    code, out, err = _invoke(["summary", "--usage", usage])
+    _expect((code, err), (EXIT_OK, ""))
+    _expect("Causes: unclassified 1; flaky 0." in out, True)
+    before = _content(path)
+    _expect(box.sync(), (EXIT_OK, "usage: 0 lines added\n", ""))
+    _expect((_content(path), _content(os.path.join(box.state, SUMMARY_FILE))), (before, out))
+    _expect(_classify(box, "build")[:2], (EXIT_OK, "gate cause: build (attempt 1)\n"))
+    _expect([record["reason"] for record in read_records(path)], [None, "build"])
+
+
 _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("totals-once-per-message", _case_totals_once_per_message),
     ("totals-depth-3", _case_totals_depth_3),
@@ -3839,6 +5501,26 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("usage-errors", _case_usage_errors),
     ("default-transcript-folder", _case_default_transcript_folder),
     ("self-test-failure", _case_self_test_failure),
+    ("classify-reasons", _case_classify_reasons),
+    ("classify-qga-tags", _case_classify_qga_tags),
+    ("classify-qga-unparsed", _case_classify_qga_unparsed),
+    ("classify-picks-event", _case_classify_picks_event),
+    ("classify-twice", _case_classify_twice),
+    ("classify-commit", _case_classify_commit),
+    ("classify-start-record", _case_classify_start_record),
+    ("classify-rejected", _case_classify_rejected),
+    ("classify-usage-errors", _case_classify_usage_errors),
+    ("classify-privacy", _case_classify_privacy),
+    ("flaky-same-commit", _case_flaky_same_commit),
+    ("flaky-artifact-changes", _case_flaky_artifact_changes),
+    ("flaky-covered-case", _case_flaky_covered_case),
+    ("flaky-no-covers", _case_flaky_no_covers),
+    ("flaky-not-judged", _case_flaky_not_judged),
+    ("flaky-never-breaks-sync", _case_flaky_never_breaks_sync),
+    ("gate-summary", _case_gate_summary),
+    ("gate-summary-not-counted", _case_gate_summary_not_counted),
+    ("gate-summary-absent", _case_gate_summary_absent),
+    ("gate-damaged-lines", _case_gate_damaged_lines),
 )
 
 
@@ -3896,11 +5578,55 @@ def _tick(value: str) -> str:
     return value
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    """Entry point. Subcommands `sync` (cost pattern on stdin), `summary` and `self-test`.
+def _name(value: str) -> str:
+    """argparse type of --item and --case.
 
-    Validates:  argv -> argparse, --root a directory, --close-tick a tick id; stdin (sync only)
-                -> at most MAX_PATTERN_CHARS are read, one trailing newline is stripped
+    Validates:  value -> ITEM_RE (fullmatch)
+    Fails with: argparse.ArgumentTypeError (exit 2)
+    Invariants: pure
+    """
+    if not ITEM_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError("not an item or case name")
+    return value
+
+
+def _cases_dir(value: str) -> str:
+    """argparse type of --cases-dir; the result has no trailing "/".
+
+    Validates:  value -> _valid_entry() after one trailing "/" is removed, and no second one
+    Fails with: argparse.ArgumentTypeError (exit 2)
+    Invariants: pure
+    """
+    folder = value[:-1] if value.endswith("/") else value
+    if folder.endswith("/") or not _valid_entry(folder):
+        raise argparse.ArgumentTypeError("not a relative folder")
+    return folder
+
+
+def _read_stdin(limit: int) -> str:
+    """At most `limit` of stdin as text.
+
+    Validates:  none — any content; an undecodable byte becomes U+FFFD
+    Fails with: OSError
+    Invariants: reads at most `limit` bytes; a closed stdin is empty
+    """
+    stream = getattr(sys.stdin, "buffer", None)
+    if stream is not None:
+        data = stream.read(limit)
+    else:  # a closed stdin, or the text stream of the self-test
+        data = b"" if sys.stdin is None else sys.stdin.read(limit).encode("utf-8")
+    return data.decode("utf-8", errors="replace")
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Entry point. Subcommands `sync` (cost pattern on stdin), `summary`, `classify` (FAIL rows
+    on stdin) and `self-test`.
+
+    Validates:  argv -> argparse, --root a directory, --close-tick a tick id, --item and --case
+                ITEM_RE, --reason one of CAUSE_REASONS, --cases-dir a relative folder, --case
+                only with --cases-dir; stdin (sync) -> at most MAX_PATTERN_CHARS are read, one
+                trailing newline is stripped; stdin (classify, reason qga only) -> at most
+                MAX_ROWS_CHARS are read
     Fails with: 1 failed self-test | 2 usage (SystemExit) | 3 Rejected | 4 OSError; 3 and 4
                 print `usage: error <reason>` without a path
     Invariants: no traceback for any input data
@@ -3914,19 +5640,28 @@ def main(argv: Optional[List[str]] = None) -> int:
     command.add_argument("--transcripts")
     command = commands.add_parser("summary", help="print the summary of a usage file")
     command.add_argument("--usage", required=True)
+    command = commands.add_parser("classify",
+                                  help="record the cause of a gate failure (FAIL rows on stdin)")
+    command.add_argument("--root", required=True, type=_directory)
+    command.add_argument("--item", required=True, type=_name)
+    command.add_argument("--reason", required=True, choices=CAUSE_REASONS)
+    command.add_argument("--cases-dir", type=_cases_dir)
+    command.add_argument("--case", action="append", default=[], type=_name, dest="cases")
     commands.add_parser("self-test", help="run the built-in cases")
     args = parser.parse_args(argv)
     if args.cmd == "self-test":
         return self_test()
+    if args.cmd == "classify" and args.cases and args.cases_dir is None:
+        parser.error("--case needs --cases-dir")
     try:
         if args.cmd == "summary":
             return summary(args.usage)
-        stream = getattr(sys.stdin, "buffer", None)
-        if stream is not None:
-            data = stream.read(MAX_PATTERN_CHARS)
-        else:  # a closed stdin, or the text stream of the self-test
-            data = b"" if sys.stdin is None else sys.stdin.read(MAX_PATTERN_CHARS).encode("utf-8")
-        pattern = data.decode("utf-8", errors="replace")
+        if args.cmd == "classify":
+            failure = Failure(args.item, args.reason, args.cases_dir,
+                              list(dict.fromkeys(args.cases)))
+            rows = _read_stdin(MAX_ROWS_CHARS) if args.reason == "qga" else ""
+            return classify(args.root, failure, rows)
+        pattern = _read_stdin(MAX_PATTERN_CHARS)
         if pattern.endswith("\n"):
             pattern = pattern[:-1]
         return sync(args.root, args.close_tick, args.transcripts, pattern)

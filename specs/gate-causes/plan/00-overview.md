@@ -85,17 +85,21 @@ class Failure(NamedTuple):
     cases_dir: Optional[str]
     cases: List[str]
 
-def _git(root: str, *args: str) -> Optional[bytes]: ...
+def _git(root: str, *args: str, deadline: Optional[float] = None,
+         data: Optional[bytes] = None) -> Optional[bytes]: ...
 def _valid_entry(entry: str) -> bool: ...
 def _units(events: List[Dict[str, object]]) -> Dict[str, List[List[Dict[str, object]]]]: ...
 def _record(**values: object) -> Dict[str, object]: ...
 def _valid_record(record: Dict[str, object]) -> bool: ...
 def read_records(path: str) -> List[Dict[str, object]]: ...
 def _qga_cause(rows: str) -> Tuple[Optional[int], str]: ...
-def _branch_commit(root: str, item: str) -> Optional[str]: ...
+def _branch_commit(root: str, item: str, deadline: Optional[float] = None) -> Optional[str]: ...
 def _attempt(unit: List[Dict[str, object]], event: Dict[str, object],
              records: List[Dict[str, object]]) -> int: ...
 def classify(root: str, failure: Failure, rows: str) -> int: ...
+def _name(value: str) -> str: ...             # argparse type of --item and --case
+def _cases_dir(value: str) -> str: ...        # argparse type of --cases-dir
+def _read_stdin(limit: int) -> str: ...
 ```
 
 Command line:
@@ -124,8 +128,17 @@ gate-causes.jsonl (persisted format)
   Invariants: append-only; no path other than cases_dir, no message text, no command string
 _git
   Validates:  none — internal, arguments built by the callers
-  Fails with: never fails; a non-zero exit, a timeout (GIT_TIMEOUT_S) or git missing -> None
-  Invariants: read-only, stdin closed, no shell
+  Fails with: never fails; a non-zero exit, a timeout (GIT_TIMEOUT_S or the deadline), a passed
+              deadline or git missing -> None
+  Invariants: read-only, stdin closed or `data`, no shell
+_name, _cases_dir
+  Validates:  value -> ITEM_RE; a relative folder (_valid_entry)
+  Fails with: argparse.ArgumentTypeError (exit 2)
+  Invariants: pure
+_read_stdin
+  Validates:  none — any content
+  Fails with: OSError
+  Invariants: reads at most `limit`
 _valid_entry, _units, _record, _valid_record, _qga_cause, _branch_commit, _attempt, Failure
   Validates:  none — internal, inputs validated by classify, read_events and read_records
   Fails with: never fails
@@ -143,7 +156,7 @@ read_records
 - `_valid_record` applies the record table of spec 3.2:
   - `start`: only `v`, `kind` and `ts` are set, `cases` is `[]`.
   - `failure`: `class` equals the class of the reason; `null` for `infra`; for `qga` an allowed tag or the default class of its `check`, or `unclassified` when `check` is `null`. `passed_sha` is `null`.
-  - `flaky`: a reason whose class is `test-failed`, `class` is `flaky`, `sha` and `passed_sha` match `SHA_RE`.
+  - `flaky`: reason `preflight`, `test` or `nothing-ran`, `class` is `flaky`, `sha` and `passed_sha` match `SHA_RE`.
   - `cases` values match `ITEM_RE`; a non-empty `cases` needs a `cases_dir`. Test types before set membership, so that an unhashable value cannot raise.
 - `_qga_cause`: grammar A-1. Take the first FAIL row of the lowest check number. The tag is `[<class>]` at the start of the Evidence, followed by a space. A tag that the check does not allow counts as no tag. No row gives `(None, "unclassified")`.
 - Event choice, on the events of the item with type `gate-fail` and an allowed `from`, with a record looked up by (`item`, `event_ts`) among `failure` records:
@@ -151,7 +164,7 @@ read_records
   2. Otherwise take the newest one without a record; none is exit 3.
 - `sha`: read `branch` with `_state_items`, then `rev-parse --verify --quiet refs/heads/<branch>^{commit}`. Anything but a `SHA_RE` match is `null`. Never use `HEAD`.
 - `_attempt`: the position of the event among the `gate-fail` events of its unit whose record is not `infra`. An event without a record counts.
-- When the file is absent, write the `start` record (`ts` = the `event_ts` of the event) and the failure in the same `append_lines` call.
+- When the file holds no `start` record (an absent file included), write one (`ts` = the `event_ts` of the event) and the failure in the same `append_lines` call.
 - `main`: move the bounded stdin read to a small helper with the limit as argument and use it for both commands. `--case` without `--cases-dir` calls `parser.error`. Update the module docstring (command, exit codes, both spec paths) and the comment that counts the literal tuples.
 - Add these self-test cases to `_CASES`:
 
@@ -163,7 +176,7 @@ read_records
 | `classify-picks-event` | the newest unrecorded event; the attempt number skips `infra` and restarts after `pr-merge`; `gate cause: infra` |
 | `classify-twice` | EC-1: same output, file unchanged |
 | `classify-commit` | the sha of the item's branch while `HEAD` is on another one; EC-2: deleted branch gives `null` |
-| `classify-start-record` | first call writes `start` with the event's time; the second adds none; the record keeps a repeated `--case` once and `cases_dir` without its trailing `/` |
+| `classify-start-record` | first call writes `start` with the event's time; the second adds none; a file without `start` gets one; the record keeps a repeated `--case` once and `cases_dir` without its trailing `/` |
 | `classify-rejected` | exit 3 for each reason of the contract; exit 4 for a failed append |
 | `classify-usage-errors` | exit 2 for each argument rule; nothing is written |
 | `classify-privacy` | SC-6: `_MARKER` in the rows is in no written file and not on stdout, for `qga` and for another reason |
@@ -190,14 +203,24 @@ class GateUnit(NamedTuple):
     causes: List[str]
     flaky: int
 
-def _covers(root: str, commit: str, path: str) -> Optional[List[str]]: ...
-def _is_flaky(root: str, record: Dict[str, object], passed: str) -> bool: ...
+def _commit_files(root: str, commit: str, deadline: float) -> Optional[Dict[str, Tuple[str, str]]]: ...
+def _case_folders(tree: Dict[str, Tuple[str, str]], folder: str) -> Tuple[Set[str], Set[str]]: ...
+def _parse_covers(data: bytes) -> Optional[List[str]]: ...
+def _declarations(root: str, tree: Dict[str, Tuple[str, str]], folder: str,
+                  deadline: float) -> Optional[Dict[str, List[str]]]: ...
+def _is_flaky(root: str, record: Dict[str, object], passed: str, deadline: float) -> bool: ...
+def _passed_later(units: List[List[Dict[str, object]]],
+                  record: Dict[str, object]) -> Optional[str]: ...
+def _descends(root: str, sha: str, commit: str, deadline: float) -> bool: ...
+def _passing_commit(root: str, record: Dict[str, object], suite_head: Optional[str],
+                    passed_at: str, deadline: float) -> Optional[str]: ...
 def _flaky_records(root: str, events: List[Dict[str, object]],
                    records: List[Dict[str, object]]) -> List[Dict[str, object]]: ...
 def record_flaky(root: str, path: str, events: List[Dict[str, object]]) -> None: ...
 def gate_units(events: List[Dict[str, object]],
                records: List[Dict[str, object]]) -> List[GateUnit]: ...
 def _read_gate_units(folder: str) -> Optional[List[GateUnit]]: ...
+def _ordered_causes(units: List[GateUnit]) -> List[Tuple[str, int]]: ...
 def _gate_line(units: List[GateUnit]) -> str: ...
 def _gate_section(units: List[GateUnit]) -> List[str]: ...
 def render_summary(lines: List[Dict[str, object]],
@@ -224,7 +247,9 @@ summary (command)
   Validates:  as today; reads gate-causes.jsonl and events.jsonl in the folder of --usage
   Fails with: as today; a causes file that cannot be read counts as absent
   Invariants: writes no file
-_covers, _is_flaky, _flaky_records, gate_units, _read_gate_units, _gate_line, _gate_section, GateUnit
+_commit_files, _case_folders, _parse_covers, _declarations, _is_flaky, _passed_later, _descends,
+_passing_commit, _flaky_records, gate_units, _read_gate_units, _ordered_causes, _gate_line,
+_gate_section, GateUnit
   Validates:  none — internal, inputs come from read_events and read_records
   Fails with: never fails
   Invariants: read-only
@@ -232,13 +257,14 @@ _covers, _is_flaky, _flaky_records, gate_units, _read_gate_units, _gate_line, _g
 
 **Implementation Notes:**
 - Order inside the existing `if os.path.exists(events_path)` branch of `sync`: read events once, append the usage lines, `record_flaky`, `_read_gate_units`, summary. Write the summary when `existing or added or units`: without usage lines an empty unit list writes none, on purpose, as today; keep `bool(added)` as the `changed` argument, since `_write_summary` compares the content itself. A second `sync` must still change no file.
-- `record_flaky`: an absent file gets a `start` record with the current time. Then follow spec 4.1 for each `failure` with class `test-failed`, a `sha`, and no `flaky` record for its (`item`, `event_ts`). The later `gate-pass` has `from` `gate-build` and follows the failure in the list of the same unit. `suite_head` comes from `_state_items` and must match `SHA_RE`; it becomes `passed_sha`.
-- `_is_flaky`:
-  1. `sha` equals `passed`, or `merge-base --is-ancestor <sha> <passed>` succeeds.
-  2. `diff --name-only --no-renames --ignore-submodules=none -z <sha> <passed> --` lists the changes. Decode with `surrogateescape`.
-  3. True when every path starts with `specs/` or `odd/`; an empty list qualifies.
-  4. Otherwise true when `cases` is not empty and no case is touched, by its `covers.txt` or by its own folder `<cases_dir>/<case>/`.
-- `_covers` reads `<commit>:<path>` with `git show` and has the rules of `parse_covers` in `scripts/agentic_affected_cases.py`: UTF-8 with an optional byte order mark; empty lines and `#` lines are ignored; no entry or one invalid entry gives `None`. `None` means not flaky: any doubt keeps `test-failed`.
+- `record_flaky`: a file without a `start` record, an absent one included, gets one with the current time. Then follow spec 4.1 for each `failure` with reason `preflight`, `test` or `nothing-ran`, a `sha`, and no `flaky` record for its (`item`, `event_ts`). The later `gate-pass` has `from` `gate-build` and follows the failure in the list of the same unit. The step has one deadline, `FLAKY_BUDGET_S` (20 s) after its start, well below the 110 s of the loop's `timeout`; every git call of the step gets the remaining time as its limit.
+- `_passing_commit`: `suite_head` from `_state_items` when it matches `SHA_RE` and is `sha` or a descendant (`merge-base --is-ancestor`); else `_branch_commit`, when it is `sha` or a descendant and its committer time (`log -1 --format=%ct`) is strictly earlier than the `ts` of the newest later build-gate pass. It becomes `passed_sha`.
+- `_is_flaky` (the passing commit is already `sha` or a descendant):
+  1. `diff --name-only --no-renames --ignore-submodules=none -z <sha> <passed> --` lists the changes. Decode with `surrogateescape`.
+  2. True when every path starts with `specs/` or `odd/`; an empty list qualifies.
+  3. False without a case, or when a path is `agentic-backlog.yaml` or `.claude-plugin/plugin.json` or lies under `<cases_dir>/<case>/` of a failed case.
+  4. Only then list the files of both commits and read the covers files of the passing one. False when a failed case has no usable declaration, a path matches a failed case's entry, or a path outside `specs/` and `odd/` is in no case's declaration and in no case's own folder (the `owners` rule of `decide` in `scripts/agentic_affected_cases.py`, with `sha` as the base).
+- `_declarations` reads all `covers.txt` with one `git cat-file --batch`. `_parse_covers` has the rules of `parse_covers` in `scripts/agentic_affected_cases.py`; as `read_covers` there, an entry that names no file of the commit (a folder ends in `/`) makes the declaration unusable. `None` means not flaky: any doubt keeps `test-failed`.
 - `gate_units` follows the glossary of the spec. The start time is that of the first `start` record; without one no unit counts. A unit counts when its first `gate-pass` or `gate-fail` is not older than that, and it has a `gate-pass` from `gate-qga` or a `gate-fail` not recorded as `infra`. Fix passes are its `stage-start` events with `to` `fix-pass`. An unrecorded `gate-fail` is `unclassified`. A flaky failure still means that the unit is no first pass.
 - `render_summary` with `units`:
   - Each item section gets, after its cost line, an empty line and the `Gate:` line of spec 4.1, with zeros and `Causes: none; flaky 0.` for an item without counted units.
@@ -250,12 +276,12 @@ _covers, _is_flaky, _flaky_records, gate_units, _read_gate_units, _gate_line, _g
 
 | Case | Covers |
 |------|--------|
-| `flaky-same-commit` | SC-2: `suite_head` equals `sha`; the failure line is unchanged, the new record holds both commits; a second `sync` adds none; a `sync` without a causes file writes `start` with the current time |
+| `flaky-same-commit` | SC-2: `suite_head` equals `sha`; the failure line is unchanged, the new record holds both commits; a second `sync` adds none; a `sync` without a causes file writes `start` with the current time; so does one on a file without `start` |
 | `flaky-artifact-changes` | SC-2: only `specs/` and `odd/` changed; a file moved from code into `specs/` stays `test-failed` |
-| `flaky-covered-case` | SC-2: code changed that no failed case covers gives `flaky`; an exact entry, a folder entry or a file in the case's own folder that changed stays `test-failed`; so does one touched case of two |
-| `flaky-no-covers` | SC-2: a case without `covers.txt`, or with an invalid one, stays `test-failed` |
-| `flaky-not-judged` | SC-2, EC-2, EC-3: `suite_head` not a descendant; `suite_head` null; `sha` null; no later `gate-pass` from `gate-build` in the unit |
-| `flaky-never-breaks-sync` | the causes file is a link or its append fails: exit status and output of `sync` are those without it |
+| `flaky-covered-case` | SC-2: declared code that no failed case covers, or another case's own folder, gives `flaky`; an exact entry, a folder entry or a file in the case's own folder that changed stays `test-failed`; so do one touched case of two, an undeclared path, a full-run path and a helper folder of the cases folder |
+| `flaky-no-covers` | SC-2: a case without `covers.txt`, or with an invalid one or an entry that names nothing, stays `test-failed` |
+| `flaky-not-judged` | SC-2, EC-2, EC-3: without a descendant `suite_head` the branch head passes when committed before the newest build-gate pass (subset pass at the same commit and after a specs-only commit), else nothing is judged; `sha` null; no later `gate-pass` from `gate-build` in the unit; a `s1-tests` or `build` failure |
+| `flaky-never-breaks-sync` | the causes file is a link or its append fails: exit status and output of `sync` are those without it; with no time budget left nothing is judged |
 | `gate-summary` | SC-3: exact text with two items, one without usage lines; order of causes; `infra` left out; an unrecorded failure as `unclassified`; `flaky` apart; the same text from `sync` and `summary`; counted units without failures give a table without rows (A-5) |
 | `gate-summary-not-counted` | a unit whose first gate event is older than `start`, and a unit with only `infra` failures, are not counted |
 | `gate-summary-absent` | SC-5, EC-6: without the causes file `summary` prints exactly the text of today; so it does when the file is a link; a causes file without an event log gives `No gated units yet.` (A-3) |
@@ -301,10 +327,10 @@ EOF
 `agents/quality-gate-agent.md`, in `## Output` after the paragraph that follows the Result template:
 
 ```markdown
-**Class tag.** The Evidence cell of every FAIL row starts with one tag, `[<class>]` and a space, without backticks. The bullet of the check that failed decides the tag. PASS rows carry none.
+**Class tag.** The Evidence cell of every FAIL row starts with one tag, `[<class>]` and a space, without backticks. The bullet of the check that failed decides the tag. PASS rows carry none. A tag goes only on a row that is already FAIL and never turns an artifact note into a FAIL. An example row:
 ```
 
-It is followed by a table with the columns `Check`, `What failed` and `Tag`, one row per binding of spec 3.2.
+It is followed by the example row in a fenced block and by a table with the columns `Check`, `What failed` and `Tag`, one row per binding of spec 3.2.
 
 Defensive contract:
 
@@ -320,17 +346,18 @@ Class tag (wire format from quality-gate-agent to classify)
   - The two new sections must be `##` sections of their own: lint reads every backticked first cell of `## Usage line` as a usage key, and will read `## Gate cause record` the same way. Keep the reason table out of the latter.
   - Update the statements that stop being true: the summary is a function of three files; the helper has four commands; the exit table (codes 0 and 3 for `classify`); the layout with the `Gate:` line and the `## Gate causes` section; assumptions A-3 and A-5; "When the loop calls it".
   - The intro says that a model never types a number or time of the log. Add that the coordinator picks the reason of a failure from the fixed table, and the helper derives the class.
-  - Limits to state: the figures start with the first record; a failure that nobody recorded is `unclassified`; two failures of one item in the same second share a record; `flaky` is not judged for CI, nor while `suite_head` is `null`.
+  - Limits to state: the figures start with the first record; a failure that nobody recorded is `unclassified`; two failures of one item in the same second share a record; `flaky` is judged only for the gate's pre-flight and test run; configured `no_case_paths` and `full_paths` are not read; a passing affected subset counts as the pass of the unit.
 - `backlog-failure-handling.md`, after the command:
   - The reason comes from the table in `${CLAUDE_PLUGIN_ROOT}/references/usage-log.md`, section Gate causes. A failure classified `infra` has reason `infra`, whatever its step.
   - Append the stdout line to the item's report.
   - When the failed cases are known by name (affected cases, or a runner that names them), pass one `--case` per failed case and `--cases-dir` with `commands.affected_cases.cases_dir`, or the runner's case folder when that is unset.
+  - If any failed case name does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` or is not a folder of the cases folder, pass neither `--case` nor `--cases-dir`.
   - Only the coordinator runs it, never a worker.
   - A non-zero exit, a timeout or a missing `python3` adds `usage log` to `Fallbacks used` and the report line `gate cause: not recorded (<reason>)`, and nothing else. It never changes a verdict, a retry, a block or the tick's status.
   - Leave every existing sentence of the file as it is: lint pins several.
 - `quality-gate-agent.md`:
   - Bindings, exactly as in spec 3.2. Check 1: criterion without a real test or demo → `untested-criterion`; changed file outside the scope → `scope`. Check 2: failure-paths bullet → `untested-failure-mode`; verifier-integrity and skipped-test bullets → `verifier-integrity`; every other bullet → `untested-criterion`. Check 3 → `defensive`. Check 4: exposed symbol outside the contract → `scope`; the wrong side is a documentation file or a governing artifact while the code is right → `artifact-out-of-date`; every other case → `contract-mismatch`.
-  - In the Result template, start the Evidence placeholder of each check with `<FAIL: [class] first>`. Add one line to `## Rules`. Do not change the columns, the item order or the pinned artifact-notes sentences.
+  - Leave the Result template as it is (a placeholder for the tag could be copied literally): put a literal example row under the **Class tag** rule, `| 1 | Traceability | FAIL | [scope] tools/x.py:1 — not in the plan | remove it |`, and state that a tag goes only on a row that is already FAIL and never turns an artifact note into a FAIL. Add one line to `## Rules`. Do not change the columns, the item order or the pinned artifact-notes sentences.
 - `README.md`: extend the **Usage log** paragraph (the third file `.agentic-backlog/gate-causes.jsonl`, what the summary shows, that it changes no verdict) and its list of limits. Name the figures in the `Usage` entry of the `workflow-status` report sections.
 
 **Done-when:** the lint exits 0; every value of the four new helper constants is in `references/usage-log.md`; `git diff --stat` shows no change in the files that Conventions excludes.
