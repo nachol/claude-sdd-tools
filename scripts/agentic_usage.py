@@ -4952,8 +4952,8 @@ def _set_state(box: _Fixture, suite_head: Optional[str]) -> None:
 
 def _unit(tmp: str, change: Optional[Dict[str, Optional[str]]], cases: Sequence[str] = (),
           base: Optional[Dict[str, str]] = None, later: Sequence[Tuple[str, str]] = _PASSED,
-          branch: bool = True) -> Tuple[_Fixture, str, str]:
-    """A repository with a classified `test` failure at the commit of `base`, then the events of
+          branch: bool = True, reason: str = "test") -> Tuple[_Fixture, str, str]:
+    """A repository with a classified `reason` failure at the commit of `base`, then the events of
     `later` and a commit with `change` (None: no further commit). Returns (fixture, failed
     commit, passing commit). Without `branch` the failure has no commit.
 
@@ -4971,7 +4971,7 @@ def _unit(tmp: str, change: Optional[Dict[str, Optional[str]]], cases: Sequence[
     extra = ["--cases-dir", "evals"] if cases else []
     for case in cases:
         extra += ["--case", case]
-    _expect(_classify(box, "test", *extra)[0], EXIT_OK)
+    _expect(_classify(box, reason, *extra)[0], EXIT_OK)
     passed = sha if change is None else _snapshot(box, change)
     for position, (kind, source) in enumerate(later):
         box.event(20 + position, kind, "done" if kind == "pr-merge" else None, source=source)
@@ -5005,7 +5005,7 @@ def _flaky_after(tmp: str, change: Optional[Dict[str, Optional[str]]],
 def _case_flaky_same_commit(tmp: str) -> None:
     """A pass at the failed commit appends one `flaky` record with both commits; `sync` creates
     the causes file with a `start` record of the current time. The summary of the same `sync`
-    shows the record.
+    shows the record. A `preflight` and a `nothing-ran` failure get one with their own reason.
 
     Validates:  none — internal
     Fails with: AssertionError, OSError
@@ -5026,6 +5026,13 @@ def _case_flaky_same_commit(tmp: str) -> None:
     _expect(len(_causes(box)), 3)
     _expect(_judged(box, sha), True)
     _expect(_content(path), after)
+
+    for reason in ("preflight", "nothing-ran"):
+        box, sha, _ = _unit(tmp, None, reason=reason)
+        _expect((reason, _judged(box, sha)), (reason, True))
+        record = _causes(box)[-1]
+        _expect((record["kind"], record["reason"], record["sha"], record["passed_sha"]),
+                ("flaky", reason, sha, sha))
 
     box = _failed(tmp)
     earliest = _stamp(datetime.now(timezone.utc).timestamp())
@@ -5076,6 +5083,10 @@ def _case_flaky_covered_case(tmp: str) -> None:
     for path, cases, expected in table:
         got = _flaky_after(tmp, {path: "2\n"}, cases)
         _expect((path, cases, got), (path, cases, expected))
+    # A helper folder that becomes a case in the passing commit does not own its changes.
+    promoted: Dict[str, Optional[str]] = {"evals/shared/data.txt": "2\n",
+                                          "evals/shared/prompt.md": "s\n"}
+    _expect(_flaky_after(tmp, promoted, ("a",)), False)
 
 
 def _case_flaky_no_covers(tmp: str) -> None:
