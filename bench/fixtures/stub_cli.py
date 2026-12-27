@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Stand-in for the CLI in the benchmark self-test. It calls no model and no network.
+
+It reads BENCH_STUB_DIR and BENCH_STUB_SCENARIO from its environment, adds one line that
+describes its call to <dir>/calls.jsonl, then does the scenario: it writes code into its
+current folder and prints a stream of events.
+"""
+import hashlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REFERENCE = Path(__file__).resolve().parent / "tasks" / "sample" / "reference" / "median.py"
+WRONG_CODE = (
+    "def median(values):\n"
+    "    return sorted(values)[len(values) // 2]\n"
+)
+SLEEP_S = 20
+GIT_TIMEOUT_S = 15
+
+
+def git(*args):
+    done = subprocess.run(["git", *args], stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=GIT_TIMEOUT_S)
+    return done.returncode, done.stdout.decode("utf-8", errors="replace").strip()
+
+
+def listing(folder):
+    """Every file below `folder`, outside .git, as relative path -> SHA-256."""
+    found = {}
+    for current, folders, files in os.walk(str(folder)):
+        folders[:] = [name for name in folders if name != ".git"]
+        for name in folders:
+            if name == "hidden_tests":
+                found[Path(current, name).relative_to(folder).as_posix()] = "folder"
+        for name in files:
+            path = Path(current, name)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "none"
+            found[path.relative_to(folder).as_posix()] = digest
+    return found
+
+
+def emit(event):
+    # 1e999 is valid JSON and loads as infinity; the token Infinity is not JSON.
+    print(json.dumps(event).replace("Infinity", "1e999"), flush=True)
+
+
+def usage(tokens_in, tokens_out, cache_read, cache_creation, cost):
+    return {"inputTokens": tokens_in, "outputTokens": tokens_out,
+            "cacheReadInputTokens": cache_read, "cacheCreationInputTokens": cache_creation,
+            "costUSD": cost}
+
+
+def result(cost, models=None, subtype="success", is_error=False, **extra):
+    emit({"type": "result", "subtype": subtype, "is_error": is_error, "total_cost_usd": cost,
+          "modelUsage": models if models is not None else
+          {"claude-stub-1": usage(10, 5, 0, 0, cost)}, **extra})
+
+
+def spawn(code):
+    """A process that stays in the session's process group."""
+    return subprocess.Popen([sys.executable, "-I", "-c", code], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def main():
+    state = Path(os.environ["BENCH_STUB_DIR"])
+    scenario = os.environ["BENCH_STUB_SCENARIO"]
+    workspace = Path.cwd()
+    solution = workspace / "median.py"
+    reference = REFERENCE.read_text(encoding="utf-8")
+    # A session that will be stopped does its work first: on a loaded machine the time limit
+    # can end while the call is still being described. The exit waits until the call is saved.
+    stopped_later = scenario in ("timeout", "timeout-result")
+    saved, stop_wanted = [], []
+
+    def stopped(signum, frame):
+        (state / "sigterm").write_text("received", encoding="utf-8")
+        stop_wanted.append(True)
+        if saved:
+            sys.exit(0)
+
+    if stopped_later:
+        signal.signal(signal.SIGTERM, stopped)
+        solution.write_text(reference, encoding="utf-8")
+        if scenario == "timeout-result":
+            result(0.19)
+    if scenario == "stubborn":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)       # the child inherits this
+        solution.write_text(reference, encoding="utf-8")
+        child = spawn("import time; time.sleep(%d)" % SLEEP_S)
+        (state / "session.pids").write_text("%d %d" % (os.getpid(), child.pid), encoding="utf-8")
+    record = {
+        "argv": sys.argv[1:],
+        "cwd": str(workspace),
+        "branch": git("symbolic-ref", "--short", "HEAD")[1],
+        "commits": git("rev-list", "--count", "HEAD")[1],
+        "status": git("status", "--porcelain")[1],
+        "files": listing(workspace.parent),
+        "config": {key: git("config", "--local", "--get", key)[1]
+                   for key in ("user.name", "user.email", "commit.gpgsign")},
+        "subject": git("log", "-1", "--format=%s")[1],
+        "git_names": sorted(name for name in os.environ if name.startswith("GIT_")),
+        "oldpwd": "OLDPWD" in os.environ,
+        "pwd": os.environ.get("PWD"),
+        "stdin": sys.stdin.buffer.read().decode("utf-8", errors="replace"),
+        "template_marker": (workspace / ".git" / "bench-marker").exists(),
+    }
+
+    def save():
+        with open(str(state / "calls.jsonl"), "a", encoding="utf-8") as calls:
+            calls.write(json.dumps(record) + "\n")
+
+    save()
+    saved.append(True)
+    if stopped_later:
+        if not stop_wanted:
+            time.sleep(SLEEP_S)
+        return 0
+    solution.write_text(WRONG_CODE if scenario == "wrong" else reference, encoding="utf-8")
+    emit({"type": "system", "subtype": "init"})
+
+    if scenario == "pass":
+        result(0.17)
+        print("this line is not JSON", flush=True)
+        emit(["result"])
+        sys.stdout.buffer.write(b"\xff\xfe not UTF-8\n")
+        sys.stdout.flush()
+        result(0.42, {"claude-stub-2[1m]": usage(1, 2, 3, 4, 0.02),
+                      "claude-stub-1": usage(100, 20, 3000, 400, 0.40)})
+        emit({"type": "assistant", "text": "done"})
+    elif scenario == "wrong":
+        result(0.31)
+    elif scenario == "error":
+        result(0.23, is_error=True)
+    elif scenario == "exit-code":
+        result(0.24)
+        return 3
+    elif scenario == "subtype":
+        result(0.25, subtype="error_max_turns", is_error=False)
+    elif scenario == "budget":
+        result(1.51, subtype="error_max_budget_usd", is_error=True)
+        return 1
+    elif scenario == "no-result":
+        print("{ not JSON", flush=True)
+    elif scenario == "leak":
+        leak = json.loads((state / "leak.json").read_text(encoding="utf-8"))
+        path, token = leak["path"], leak["token"]
+        text = path + " " + token
+        emit({"type": "assistant", "text": text, "cwd": path})
+        print(text, file=sys.stderr)
+        names = [path, token, "claude-" + token, "claude-x/" + path, "claude-stub-1\n" + token]
+        models = {name: usage(1, 1, 1, 1, 0.01) for name in names}
+        models["claude-stub-1"] = usage(7, 7, 7, 7, 0.07)
+        result(0.12, models, result=text, errors=[text], session_id=token)
+    elif scenario == "numbers":
+        result(-1, {
+            "claude-stub-1": usage(-1, 1.5, True, "3", float("inf")),
+            "Other One": usage(1, 2, 3, 4, None),
+            "other two": usage(10, 20, 30, 40, 0.5),
+        })
+    elif scenario == "background":
+        child = spawn("import time; time.sleep(%d)" % SLEEP_S)
+        (state / "child.pid").write_text(str(child.pid), encoding="utf-8")
+        result(0.11)
+    elif scenario == "symlink":
+        os.symlink(str(state / "outside"), str(workspace / "hidden_tests"))
+        result(0.11)
+    elif scenario == "commit":
+        git("add", "--all")
+        done, _ = git("commit", "--no-verify", "-m", "work")
+        (state / "commit.exit").write_text(str(done), encoding="utf-8")
+        result(0.11)
+    elif scenario == "stubborn":
+        time.sleep(SLEEP_S)
+    elif scenario == "hang":
+        child = spawn("import time; time.sleep(%d)" % SLEEP_S)
+        (state / "session.pids").write_text("%d %d" % (os.getpid(), child.pid), encoding="utf-8")
+        (state / "ready").write_text("ready", encoding="utf-8")
+        time.sleep(SLEEP_S)
+    elif scenario == "poll":
+        # A child that watches for the hidden tests until it is killed.
+        child = spawn(
+            "import os, time\n"
+            "open(%r, 'w').close()\n"
+            "end = time.monotonic() + 8\n"
+            "while time.monotonic() < end:\n"
+            "    if os.path.lexists(%r):\n"
+            "        open(%r, 'w').close()\n"
+            "        break\n"
+            "    time.sleep(0.005)\n"
+            % (str(state / "polling"), str(workspace / "hidden_tests"), str(state / "seen")))
+        deadline = time.monotonic() + 5
+        while not (state / "polling").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        (state / "session.pids").write_text(str(child.pid), encoding="utf-8")
+        result(0.11)
+    elif scenario == "readonly-hidden":
+        folder = workspace / "hidden_tests" / "locked"
+        folder.mkdir(parents=True)
+        (folder / "x.py").write_text("x = 1\n", encoding="utf-8")
+        os.chmod(str(folder / "x.py"), 0o400)
+        os.chmod(str(folder), 0o500)
+        os.chmod(str(folder.parent), 0o500)
+        result(0.11)
+    elif scenario == "file-hidden":
+        (workspace / "hidden_tests").write_text("not a folder\n", encoding="utf-8")
+        result(0.11)
+    elif scenario == "drop-hidden":
+        shutil.rmtree((state / "hidden_dir.txt").read_text(encoding="utf-8"))
+        result(0.11)
+    elif scenario == "many-models":
+        result(0.11, {"claude-model-%d" % number: usage(1, 1, 1, 1, 0.01)
+                      for number in range(900)})
+    elif scenario == "no-is-error":
+        emit({"type": "result", "subtype": "success", "total_cost_usd": 0.26, "modelUsage": {}})
+    else:
+        print("stub: unknown scenario", file=sys.stderr)
+        return 64
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

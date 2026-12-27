@@ -1,0 +1,959 @@
+#!/usr/bin/env python3
+"""Benchmark harness (card O-08): deliver one task with one arm, once, and report the results.
+
+Usage:
+    bench.py run --arm <id> --task <id> --max-spend <usd> [options]
+    bench.py report --out <file> [--results-dir <dir>]
+
+Exit codes: 0 done; 1 the session ran but its result could not be written; 2 invalid input, and
+nothing was spent or written. Python 3.8, standard library only. Needs `git` and POSIX process
+groups.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import math
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, Iterator, List, NamedTuple, NoReturn, Optional, Tuple
+
+VERSION = 1
+ID_PATTERN = r"[a-z0-9][a-z0-9-]{0,39}"
+MODEL_PATTERN = r"claude-[a-z0-9.-]{1,60}(\[1m\])?"
+HARNESS_FLAGS = ("-p", "--print", "--output-format", "--max-budget-usd", "--plugin-dir")
+ENDS = ("finished", "error", "budget", "no-result", "timeout")
+NOT_CHECKED = "not checked"
+HIDDEN_DIR = "hidden_tests"
+DEFAULT_TIMEOUT_S = 7200
+KILL_GRACE_S = 10          # between SIGTERM and SIGKILL of the session's process group
+TEST_TIMEOUT_S = 60
+GIT_TIMEOUT_S = 60
+RESULT_MAX_BYTES = 65536
+
+_HERE = Path(__file__).resolve().parent
+_PLUGIN_EXCLUDES = (".", ":(exclude,top)bench", ":(exclude,top)odd", ":(exclude,top)evals")
+_MAX_SPEND_PATTERN = r"[0-9]{1,5}(\.[0-9]{1,2})?"
+_TIMEOUT_PATTERN = r"[0-9]{1,5}"
+_TIMEOUT_MAX_S = 86400
+_HIDDEN_NAME_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+_HIDDEN_MAX = 50
+_PROMPT_MAX_BYTES = 65536
+_RUN_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
+_RUN_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
+_STARTED_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+_STARTED_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_COMMIT_PATTERN = r"[0-9a-f]{40}"
+_PLUGIN_VERSION_PATTERN = r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}"
+_OTHER_MODEL = "other"
+# Result key of a model's usage -> key of `modelUsage` in the stream.
+_TOKEN_KEYS = (
+    ("input_tokens", "inputTokens"),
+    ("output_tokens", "outputTokens"),
+    ("cache_read_tokens", "cacheReadInputTokens"),
+    ("cache_creation_tokens", "cacheCreationInputTokens"),
+)
+_MODEL_KEYS = frozenset([name for name, _ in _TOKEN_KEYS] + ["cost_usd"])
+_RESULT_KEYS = (
+    "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
+    "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
+    "contamination", "deliverable",
+)
+
+
+class BenchError(Exception):
+    """Invalid input. The message has no value taken from a file and no absolute path."""
+
+
+class Arm(NamedTuple):
+    """One arm: the CLI arguments and the plugin ref that deliver a task."""
+
+    id: str
+    args: Tuple[str, ...]
+    plugin_ref: Optional[str]
+
+
+class Task(NamedTuple):
+    """One task: its prompt, its hidden tests and the folder that holds them."""
+
+    id: str
+    prompt: str
+    test_command: Tuple[str, ...]
+    hidden_tests: Tuple[str, ...]
+    folder: Path
+
+
+class Outcome(NamedTuple):
+    """How a session ended and what it reported."""
+
+    end: str
+    cost_usd: Optional[float]
+    models: Dict[str, Dict[str, Optional[float]]]
+
+
+# -- arms and tasks ------------------------------------------------------------------------
+
+
+def _is_version(value: object) -> bool:
+    return type(value) is int and value == VERSION
+
+
+def _is_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(ID_PATTERN, value) is not None
+
+
+@contextlib.contextmanager
+def _path_check(what: str) -> Iterator[None]:
+    """Turn a path that cannot be examined into a BenchError that names `what`, not the path.
+
+    Only for checks made before the session or by `report`: a BenchError means nothing was spent.
+    """
+    try:
+        yield
+    except (OSError, RuntimeError):        # RuntimeError: resolve() on a loop of links
+        raise BenchError(what + " cannot be accessed") from None
+
+
+def _load_object(path: Path, keys: Tuple[str, ...], what: str) -> Dict[str, object]:
+    """Read a JSON file that holds an object with exactly `keys`."""
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        raise BenchError(what + " cannot be read as UTF-8 JSON") from None
+    if not isinstance(data, dict) or set(data) != set(keys):
+        raise BenchError(what + " does not have exactly the keys " + ", ".join(keys))
+    if not _is_version(data["version"]):
+        raise BenchError(what + ": version must be 1")
+    return data
+
+
+def load_arm(arms_dir: Path, arm_id: str) -> Arm:
+    """Return the arm `<arms_dir>/<arm_id>.json`.
+
+    Validates:  the rules of 5.2 of the card
+    Fails with: any difference -> BenchError
+    Invariants: read-only
+    """
+    if not _is_id(arm_id):
+        raise BenchError("--arm is not a valid id")
+    path = arms_dir / (arm_id + ".json")
+    with _path_check("--arms-dir"):
+        if not path.is_file():
+            raise BenchError("unknown arm " + arm_id)
+    data = _load_object(path, ("version", "id", "args", "plugin_ref"), "arm file")
+    if data["id"] != arm_id:
+        raise BenchError("arm file: id must equal the file name")
+    args = data["args"]
+    if not isinstance(args, list) or not all(isinstance(item, str) for item in args):
+        raise BenchError("arm file: args must be a list of strings")
+    for item in args:
+        for flag in HARNESS_FLAGS:
+            if item == flag or item.startswith(flag + "="):
+                raise BenchError("arm file: args sets the harness flag " + flag)
+    ref = data["plugin_ref"]
+    if ref is not None and (not isinstance(ref, str) or not ref or ref.startswith("-")):
+        raise BenchError("arm file: plugin_ref must be null or a git ref that does not start "
+                         "with '-'")
+    return Arm(arm_id, tuple(args), ref)
+
+
+def _has_file(folder: Path) -> bool:
+    return any(files for _, _, files in os.walk(str(folder)))
+
+
+def _has_hidden_dir_entry(folder: Path) -> bool:
+    return any(HIDDEN_DIR in folders or HIDDEN_DIR in files
+               for _, folders, files in os.walk(str(folder)))
+
+
+def _read_prompt(path: Path) -> str:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_PROMPT_MAX_BYTES + 1)
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise BenchError("task prompt.md cannot be read as UTF-8") from None
+    if not 1 <= len(raw) <= _PROMPT_MAX_BYTES:
+        raise BenchError("task prompt.md must have 1 to %d bytes" % _PROMPT_MAX_BYTES)
+    if text.startswith("-") or "\0" in text:
+        raise BenchError("task prompt.md must not start with '-' or hold a NUL byte")
+    return text
+
+
+def load_task(tasks_dir: Path, task_id: str) -> Task:
+    """Return the task `<tasks_dir>/<task_id>/`.
+
+    Validates:  the rules of 5.2 of the card
+    Fails with: any difference -> BenchError
+    Invariants: read-only
+    """
+    if not _is_id(task_id):
+        raise BenchError("--task is not a valid id")
+    folder = tasks_dir / task_id
+    with _path_check("--tasks-dir"):
+        if not folder.is_dir():
+            raise BenchError("unknown task " + task_id)
+    data = _load_object(folder / "task.json",
+                        ("version", "id", "test_command", "hidden_tests"), "task.json")
+    if data["id"] != task_id:
+        raise BenchError("task.json: id must equal the folder name")
+    command = data["test_command"]
+    if (not isinstance(command, list)
+            or not all(isinstance(item, str) and item for item in command)
+            or command.count("{file}") != 1):
+        raise BenchError("task.json: test_command must be a list of non-empty strings with "
+                         "exactly one '{file}'")
+    names = data["hidden_tests"]
+    if (not isinstance(names, list) or not 1 <= len(names) <= _HIDDEN_MAX
+            or not all(isinstance(name, str) and re.fullmatch(_HIDDEN_NAME_PATTERN, name)
+                       for name in names)
+            or len(set(names)) != len(names)):
+        raise BenchError("task.json: hidden_tests must be 1 to %d different file names"
+                         % _HIDDEN_MAX)
+    with _path_check("task hidden/"):
+        if not all((folder / "hidden" / name).is_file() for name in names):
+            raise BenchError("task.json: a hidden test is not a file in hidden/")
+    prompt = _read_prompt(folder / "prompt.md")
+    start = folder / "start"
+    if not _has_file(start):
+        raise BenchError("task start/ has no file")
+    if _has_hidden_dir_entry(start):
+        raise BenchError("task start/ has an entry called " + HIDDEN_DIR)
+    return Task(task_id, prompt, tuple(command), tuple(names), folder)
+
+
+# -- workspace and plugin copy -------------------------------------------------------------
+
+
+def _without_git_names() -> Dict[str, str]:
+    return {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+
+def _git(folder: Path, *args: str) -> bytes:
+    """Run git in `folder` without the person's config or hooks and return its stdout."""
+    env = _without_git_names()
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    try:
+        done = subprocess.run(
+            # Without core.attributesFile, git reads the person's default attributes file.
+            ["git", "-c", "core.hooksPath=" + os.devnull,
+             "-c", "core.attributesFile=" + os.devnull, *args], cwd=str(folder), env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise BenchError("a git command could not be run") from None
+    if done.returncode != 0:
+        # args[0] is a subcommand named by this module; git's own text may hold paths.
+        raise BenchError("git %s failed" % args[0])
+    return done.stdout
+
+
+def make_workspace(task: Task, run_dir: Path) -> Path:
+    """Copy the task's start/ to <run_dir>/workspace and commit it on `main`.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: a git command that fails, or a copy that fails -> BenchError
+    Invariants: writes only in the run folder
+    """
+    workspace = run_dir / "workspace"
+    try:
+        shutil.copytree(str(task.folder / "start"), str(workspace))
+    except (OSError, shutil.Error):
+        raise BenchError("the task's start/ folder cannot be copied") from None
+    _git(workspace, "init", "--quiet")
+    _git(workspace, "symbolic-ref", "HEAD", "refs/heads/main")
+    for key, value in (("user.name", "bench"), ("user.email", "bench@example.invalid"),
+                       ("commit.gpgsign", "false")):
+        _git(workspace, "config", "--local", key, value)
+    _git(workspace, "add", "--all", "--force")
+    _git(workspace, "commit", "--quiet", "--message", "start")
+    return workspace
+
+
+def resolve_ref(plugin_repo: Path, ref: str) -> str:
+    """Return the commit id of `ref` in the plugin repository.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: an unknown ref, or a git command that fails -> BenchError
+    Invariants: the plugin repository is read, never changed
+    """
+    try:
+        out = _git(plugin_repo, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                   ref + "^{commit}")
+    except BenchError:
+        raise BenchError("plugin_ref is not a commit of the plugin repository") from None
+    commit = out.decode("ascii", errors="replace").strip()
+    if not re.fullmatch(_COMMIT_PATTERN, commit):
+        raise BenchError("plugin_ref is not a commit of the plugin repository")
+    return commit
+
+
+def _plugin_version(plugin: Path) -> Optional[str]:
+    """The `version` of the copy's manifest when it is X.Y.Z, else None."""
+    manifest = plugin / ".claude-plugin" / "plugin.json"
+    try:
+        # A link could point outside the copy.
+        if manifest.is_symlink() or not manifest.is_file():
+            return None
+        data = json.loads(manifest.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    version = data.get("version") if isinstance(data, dict) else None
+    if isinstance(version, str) and re.fullmatch(_PLUGIN_VERSION_PATTERN, version):
+        return version
+    return None
+
+
+def export_plugin(plugin_repo: Path, commit: str, run_dir: Path) -> Tuple[Path, Optional[str]]:
+    """Return the folder of the copy and its plugin version.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: a git command that fails, or an archive that cannot be extracted -> BenchError
+    Invariants: writes only in the run folder; the plugin repository is read, never changed
+    """
+    archive = _git(plugin_repo, "archive", "--format=tar", commit, "--", *_PLUGIN_EXCLUDES)
+    plugin = run_dir / "plugin"
+    try:
+        plugin.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as tar:
+            if hasattr(tarfile, "data_filter"):
+                tar.extractall(str(plugin), filter="data")
+            else:
+                tar.extractall(str(plugin))
+    except (OSError, tarfile.TarError):
+        raise BenchError("the plugin copy cannot be extracted") from None
+    return plugin, _plugin_version(plugin)
+
+
+def _make_writable(folder: Path) -> None:
+    """Give the owner write access to every folder below `folder`, links not followed."""
+    pending = [str(folder)]
+    while pending:
+        current = pending.pop()
+        try:
+            os.chmod(current, 0o700)
+            with os.scandir(current) as entries:
+                pending.extend(entry.path for entry in entries
+                               if entry.is_dir(follow_symlinks=False))
+        except OSError:
+            continue        # the removal that follows reports what is left
+
+
+def _remove_tree(folder: Path) -> None:
+    """Remove `folder`, read-only entries included. A failure is reported, not raised."""
+    _make_writable(folder)
+    try:
+        shutil.rmtree(str(folder))
+    except OSError:
+        # Raising here would replace the result of the run that just ended.
+        print("bench: the run folder could not be removed", file=sys.stderr)
+
+
+# -- session and score ---------------------------------------------------------------------
+
+
+def _signal_group(process: subprocess.Popen, number: int) -> None:
+    try:
+        os.killpg(process.pid, number)
+    except (ProcessLookupError, PermissionError):
+        pass        # the group no longer exists (some systems say "not permitted" for that)
+
+
+def run_session(argv: List[str], workspace: Path, stream: Path,
+                timeout_s: int) -> Tuple[bool, int, float]:
+    """Run the session and return (timed out, exit code, seconds). Its process group is gone
+    on return.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: OSError
+    Invariants: the CLI starts once, without a shell
+    """
+    env = _without_git_names()
+    env.pop("OLDPWD", None)
+    env["PWD"] = str(workspace)
+    timed_out = False
+    with stream.open("wb") as out:
+        started = time.monotonic()
+        process = subprocess.Popen(argv, cwd=str(workspace), env=env, stdin=subprocess.DEVNULL,
+                                   stdout=out, start_new_session=True)
+        try:
+            try:
+                process.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _signal_group(process, signal.SIGTERM)
+                try:
+                    process.wait(timeout=KILL_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    pass        # SIGKILL follows
+            seconds = time.monotonic() - started
+        finally:
+            _signal_group(process, signal.SIGKILL)
+            process.wait()
+    return timed_out, process.returncode, seconds
+
+
+def place_hidden_tests(task: Task, workspace: Path) -> None:
+    """Replace <workspace>/hidden_tests with a copy of the task's hidden/ folder.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: OSError
+    Invariants: a symbolic link called hidden_tests is unlinked, never followed
+    """
+    target = workspace / HIDDEN_DIR
+    if target.is_symlink():
+        target.unlink()
+    elif target.is_dir():
+        _make_writable(target)
+        shutil.rmtree(str(target))
+    elif target.exists():
+        target.unlink()
+    shutil.copytree(str(task.folder / "hidden"), str(target))
+
+
+def _number(value: object) -> Optional[float]:
+    """`value` when it is a finite number, 0 or more; else None."""
+    if type(value) not in (int, float):
+        return None
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        return None
+    return value if finite and value >= 0 else None
+
+
+def _count(value: object) -> Optional[int]:
+    """`value` when it is an integer, 0 or more; else None."""
+    return value if type(value) is int and value >= 0 else None
+
+
+def _total(first: Optional[float], second: Optional[float]) -> Optional[float]:
+    return None if first is None or second is None else _number(first + second)
+
+
+def _models(usage: object) -> Dict[str, Dict[str, Optional[float]]]:
+    """The `models` of 5.3 from the `modelUsage` of a result event."""
+    models: Dict[str, Dict[str, Optional[float]]] = {}
+    if not isinstance(usage, dict):
+        return models
+    for name, raw in usage.items():
+        fields = raw if isinstance(raw, dict) else {}
+        values = {key: _count(fields.get(source)) for key, source in _TOKEN_KEYS}
+        values["cost_usd"] = _number(fields.get("costUSD"))
+        safe = name if re.fullmatch(MODEL_PATTERN, name) else _OTHER_MODEL
+        if safe in models:
+            values = {key: _total(models[safe][key], value) for key, value in values.items()}
+        models[safe] = values
+    return models
+
+
+def _last_result_event(stream: Path) -> Optional[Dict[str, object]]:
+    last = None
+    try:
+        with stream.open("rb") as handle:
+            for line in handle:
+                try:
+                    event = json.loads(line.decode("utf-8", errors="replace"))
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(event, dict) and event.get("type") == "result":
+                    last = event
+    except OSError:
+        return last     # a stream that cannot be read holds no further event
+    return last
+
+
+def read_stream(stream: Path, timed_out: bool, exit_code: int) -> Outcome:
+    """Say how the session ended and what it reported (5.5 of the card).
+
+    Validates:  every event is external data -> the table of 5.5 and the number and name rules
+                of 5.3
+    Fails with: never raises for the content of the stream
+    Invariants: no text of the stream is returned, except model names that match MODEL_PATTERN
+    """
+    event = _last_result_event(stream)
+    if timed_out:
+        end = "timeout"
+    elif event is None:
+        end = "no-result"
+    elif event.get("subtype") == "error_max_budget_usd":
+        end = "budget"
+    elif (event.get("subtype") != "success" or event.get("is_error") is not False
+          or exit_code != 0):
+        end = "error"
+    else:
+        end = "finished"
+    if event is None:
+        return Outcome(end, None, {})
+    return Outcome(end, _number(event.get("total_cost_usd")), _models(event.get("modelUsage")))
+
+
+def _hidden_test_passes(command: List[str], workspace: Path, env: Dict[str, str]) -> bool:
+    try:
+        process = subprocess.Popen(
+            command, cwd=str(workspace), env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except (OSError, ValueError):
+        return False        # a command that does not start is not a pass
+    try:
+        return process.wait(timeout=TEST_TIMEOUT_S) == 0
+    except subprocess.TimeoutExpired:
+        return False
+    finally:
+        _signal_group(process, signal.SIGKILL)
+        process.wait()
+
+
+def score(task: Task, workspace: Path) -> int:
+    """Run each hidden test file and return how many passed.
+
+    Validates:  none — internal, inputs validated by `bench.py run`
+    Fails with: never raises for a test that fails, times out or does not start
+    Invariants: the tests get only PATH, LANG, LC_ALL and TMPDIR
+    """
+    env = {name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL", "TMPDIR")
+           if name in os.environ}
+    return sum(
+        _hidden_test_passes(
+            [HIDDEN_DIR + "/" + name if item == "{file}" else item
+             for item in task.test_command], workspace, env)
+        for name in task.hidden_tests)
+
+
+# -- result files --------------------------------------------------------------------------
+
+
+def _require(condition: object, key: str) -> None:
+    if not condition:
+        raise BenchError("invalid value of " + key)
+
+
+def _is_amount(value: object) -> bool:
+    return _number(value) is not None
+
+
+def _is_time(value: object, pattern: str, layout: str) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        return False
+    try:
+        datetime.strptime(value, layout)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_run(value: object) -> bool:
+    return (isinstance(value, str) and re.fullmatch(_RUN_PATTERN, value) is not None
+            and _is_time(value[:16], r".{16}", _RUN_TIME_FORMAT))
+
+
+def _check_models(models: object) -> None:
+    _require(isinstance(models, dict), "models")
+    for name, values in models.items():
+        _require(name == _OTHER_MODEL or re.fullmatch(MODEL_PATTERN, name), "models")
+        _require(isinstance(values, dict) and set(values) == _MODEL_KEYS, "models")
+        for key, _ in _TOKEN_KEYS:
+            _require(values[key] is None or _count(values[key]) is not None, "models")
+        _require(values["cost_usd"] is None or _is_amount(values["cost_usd"]), "models")
+
+
+def _reject_constant(_: str) -> NoReturn:
+    raise ValueError("not a finite number")
+
+
+def parse_result(data: bytes, run: str) -> Dict[str, object]:
+    """Return the result of 5.3, or raise BenchError.
+
+    Validates:  data -> the table of 5.3; run -> equal to the `run` key
+    Fails with: any difference -> BenchError that names the key, never its value
+    Invariants: reads nothing but its arguments
+    """
+    if len(data) > RESULT_MAX_BYTES:
+        raise BenchError("larger than %d bytes" % RESULT_MAX_BYTES)
+    try:
+        result = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        raise BenchError("not UTF-8 JSON") from None
+    if not isinstance(result, dict) or set(result) != set(_RESULT_KEYS):
+        raise BenchError("not an object with exactly the keys of version 1")
+    _require(_is_version(result["version"]), "version")
+    _require(_is_run(result["run"]) and result["run"] == run, "run")
+    _require(_is_time(result["started_at"], _STARTED_PATTERN, _STARTED_FORMAT), "started_at")
+    _require(_is_id(result["arm"]), "arm")
+    _require(_is_id(result["task"]), "task")
+    _require(result["end"] in ENDS, "end")
+    _require(_is_amount(result["budget_usd"]) and result["budget_usd"] > 0, "budget_usd")
+    _require(result["cost_usd"] is None or _is_amount(result["cost_usd"]), "cost_usd")
+    wall = result["wall_s"]
+    _require(_is_amount(wall) and round(wall, 1) == wall, "wall_s")
+    _check_models(result["models"])
+    commit = result["plugin_commit"]
+    _require(commit is None or (isinstance(commit, str)
+                                and re.fullmatch(_COMMIT_PATTERN, commit)), "plugin_commit")
+    version = result["plugin_version"]
+    _require(version is None or (isinstance(version, str)
+                                 and re.fullmatch(_PLUGIN_VERSION_PATTERN, version)),
+             "plugin_version")
+    total, passed = result["hidden_total"], result["hidden_passed"]
+    _require(type(total) is int and 1 <= total <= _HIDDEN_MAX, "hidden_total")
+    _require(passed is None or (type(passed) is int and 0 <= passed <= total), "hidden_passed")
+    accepted = result["end"] == "finished" and passed == total
+    _require(result["accepted"] is accepted, "accepted")
+    _require(result["contamination"] == NOT_CHECKED, "contamination")
+    _require(result["deliverable"] == NOT_CHECKED, "deliverable")
+    return result
+
+
+def write_result(results_dir: Path, result: Dict[str, object]) -> Path:
+    """Write `result` as <results_dir>/<run>.json and return its path.
+
+    Validates:  passes its own output through parse_result before the rename
+    Fails with: OSError or BenchError
+    Invariants: an existing result file is never replaced; no partial *.json file is left
+    """
+    run = str(result["run"])
+    data = (json.dumps(result, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    parse_result(data, run)
+    target = results_dir / (run + ".json")
+    temporary = results_dir / (run + ".tmp")
+    created = False
+    try:
+        with temporary.open("xb") as handle:
+            created = True
+            handle.write(data)
+        # rename replaces an existing file without a word, so look first.
+        if os.path.lexists(str(target)):
+            raise FileExistsError("the result file exists")
+        os.rename(str(temporary), str(target))
+        created = False
+    finally:
+        if created:
+            temporary.unlink()
+    return target
+
+
+# -- report --------------------------------------------------------------------------------
+
+
+def _money(value: Optional[float]) -> str:
+    return "unknown" if value is None else "%.2f" % value
+
+
+def _plugin_cell(commit: Optional[str], version: Optional[str]) -> str:
+    if commit is None:
+        return "none"
+    return "%s (%s)" % (version or "unknown", commit[:7])
+
+
+def _report_row(result: Dict[str, object]) -> str:
+    passed = result["hidden_passed"]
+    cells = (
+        result["run"], result["arm"], result["task"], result["started_at"], result["end"],
+        "%s/%d" % ("unknown" if passed is None else passed, result["hidden_total"]),
+        "yes" if result["accepted"] else "no",
+        _money(result["cost_usd"]),
+        _money(result["budget_usd"]),
+        "%.1f" % result["wall_s"],
+        _plugin_cell(result["plugin_commit"], result["plugin_version"]),
+        ", ".join(sorted(result["models"])) or "none",
+        "no (%s)" % NOT_CHECKED,
+    )
+    return "| " + " | ".join(str(cell) for cell in cells) + " |"
+
+
+def render_report(results: List[Dict[str, object]], built: str) -> str:
+    """Return the report of 5.3, one row per result in the order of `run`.
+
+    Validates:  none — internal, results come from parse_result
+    Fails with: never fails for parsed results
+    Invariants: pure
+    """
+    lines = [
+        "# Benchmark report",
+        "",
+        "- Built: " + built,
+        # Version 1 has no value that lets a run count.
+        "- Runs: %d (counted: 0; not checked: %d)" % (len(results), len(results)),
+        "",
+        "No run counts yet: contamination and the deliverable are not checked.",
+        "",
+        "| Run | Arm | Task | Started | End | Hidden tests | Accepted | Cost (US$) "
+        "| Budget (US$) | Wall (s) | Plugin | Models | Counted |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    lines += [_report_row(result) for result in sorted(results, key=lambda item: item["run"])]
+    return "\n".join(lines) + "\n"
+
+
+def _report(options: argparse.Namespace) -> int:
+    out = Path(options.out)
+    if not options.out or os.path.lexists(str(out)):
+        raise BenchError("--out must name a file that does not exist")
+    with _path_check("the folder of --out"):
+        if not out.parent.is_dir():
+            raise BenchError("the folder of --out does not exist")
+    results_dir = Path(options.results_dir)
+    with _path_check("--results-dir"):
+        paths = sorted(path for path in results_dir.iterdir() if path.name.endswith(".json"))
+    if not paths:
+        raise BenchError("--results-dir has no result file")
+    results = []
+    for path in paths:
+        run = path.name[:-len(".json")]
+        # A name is shown only when it has the form of a run: any other text may be private.
+        label = path.name if _is_run(run) else "a file that is not named after a run"
+        try:
+            if not path.is_file():
+                raise BenchError("not a regular file")
+            with path.open("rb") as handle:
+                data = handle.read(RESULT_MAX_BYTES + 1)
+            results.append(parse_result(data, run))
+        except OSError:
+            raise BenchError("invalid result file: %s: cannot be read" % label) from None
+        except BenchError as error:
+            raise BenchError("invalid result file: %s: %s" % (label, error)) from None
+    text = render_report(results, datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    created = False
+    try:
+        with out.open("x", encoding="utf-8") as handle:
+            created = True
+            handle.write(text)
+    except OSError:
+        if created:
+            # The failed write is what gets reported, whether or not the removal works.
+            with contextlib.suppress(OSError):
+                out.unlink()
+        raise BenchError("the report cannot be written") from None
+    print("report: %d run(s)" % len(results))
+    return 0
+
+
+# -- run -----------------------------------------------------------------------------------
+
+
+def _max_spend(text: str) -> float:
+    if not re.fullmatch(_MAX_SPEND_PATTERN, text) or float(text) <= 0:
+        raise BenchError("--max-spend must be an amount above 0, with at most 5 digits and "
+                         "2 decimals")
+    return float(text)
+
+
+def _timeout_s(text: str) -> int:
+    if not re.fullmatch(_TIMEOUT_PATTERN, text) or not 1 <= int(text) <= _TIMEOUT_MAX_S:
+        raise BenchError("--timeout-s must be an integer from 1 to %d" % _TIMEOUT_MAX_S)
+    return int(text)
+
+
+def _cli_words(command: str) -> List[str]:
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        raise BenchError("--cli cannot be split into words") from None
+    found = shutil.which(words[0]) if words else None
+    if found is None:
+        raise BenchError("--cli does not name a program that can be run")
+    # The session starts in another folder, where a relative path would name another file.
+    if os.path.dirname(words[0]):
+        words[0] = os.path.abspath(found)
+    return words
+
+
+def _check_temporary_folder() -> None:
+    with _path_check("the temporary folder"):
+        temporary = Path(tempfile.gettempdir()).resolve()
+    repository = _HERE.parent
+    if temporary == repository or repository in temporary.parents:
+        raise BenchError("the temporary folder is inside the repository of the harness")
+
+
+def _prepare_results_dir(text: str) -> Path:
+    try:
+        results_dir = Path(text).resolve()
+        results_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=str(results_dir)) as probe:
+            probe.write(b"x")
+    except (OSError, RuntimeError):
+        raise BenchError("--results-dir cannot be created or written") from None
+    return results_dir
+
+
+@contextlib.contextmanager
+def _exit_on_signals() -> Iterator[None]:
+    """Make SIGTERM and SIGHUP raise SystemExit(128 + n), so that the cleanup blocks run.
+
+    A SIGHUP that is already ignored stays ignored. The previous handlers come back on exit.
+    Only the main thread can set handlers; in another one nothing changes.
+    """
+    previous = {}
+
+    def stop(number: int, frame: object) -> NoReturn:
+        for name in previous:
+            signal.signal(name, signal.SIG_IGN)     # a second signal must not cut the cleanup
+        raise SystemExit(128 + number)
+
+    if threading.current_thread() is threading.main_thread():
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            handler = signal.getsignal(number)
+            if number == signal.SIGHUP and handler == signal.SIG_IGN:
+                continue
+            previous[number] = handler
+            signal.signal(number, stop)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            # None: set outside Python, which signal() cannot put back.
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
+
+
+def _run(options: argparse.Namespace) -> int:
+    budget = _max_spend(options.max_spend)
+    timeout_s = _timeout_s(options.timeout_s)
+    with _path_check("--tasks-dir"):
+        tasks_dir = Path(options.tasks_dir).resolve()
+    arm = load_arm(Path(options.arms_dir), options.arm)
+    task = load_task(tasks_dir, options.task)
+    words = _cli_words(options.cli)
+    plugin_repo = Path(options.plugin_repo)
+    commit = None
+    if arm.plugin_ref is not None:
+        commit = resolve_ref(plugin_repo, arm.plugin_ref)
+    _check_temporary_folder()
+    results_dir = _prepare_results_dir(options.results_dir)
+
+    with _exit_on_signals():
+        return _deliver(options, budget, timeout_s, words, arm, task, plugin_repo, commit,
+                        results_dir)
+
+
+def _deliver(options: argparse.Namespace, budget: float, timeout_s: int, words: List[str],
+             arm: Arm, task: Task, plugin_repo: Path, commit: Optional[str],
+             results_dir: Path) -> int:
+    """Prepare the run folder, run the session once, score it and write the result."""
+    try:
+        run_dir = Path(tempfile.mkdtemp(prefix="bench-run-")).resolve()
+    except OSError:
+        raise BenchError("the run folder cannot be created") from None
+    try:
+        workspace = make_workspace(task, run_dir)
+        plugin_args: List[str] = []
+        version = None
+        if commit is not None:
+            plugin, version = export_plugin(plugin_repo, commit, run_dir)
+            plugin_args = ["--plugin-dir", str(plugin)]
+        argv = [*words, "-p", task.prompt, "--output-format", "stream-json", "--verbose",
+                "--max-budget-usd", options.max_spend, *arm.args, *plugin_args]
+        stream = run_dir / "stream.jsonl"
+        now = datetime.now(timezone.utc)
+        try:
+            timed_out, exit_code, seconds = run_session(argv, workspace, stream, timeout_s)
+        except (OSError, ValueError):
+            # Popen raises before the program runs, so nothing was spent.
+            raise BenchError("the CLI could not be started") from None
+        outcome = read_stream(stream, timed_out, exit_code)
+        try:
+            place_hidden_tests(task, workspace)
+            passed: Optional[int] = score(task, workspace)
+        except OSError:     # shutil.Error is a subclass
+            passed = None
+        total = len(task.hidden_tests)
+        result: Dict[str, object] = {
+            "version": VERSION,
+            "run": now.strftime(_RUN_TIME_FORMAT) + "-" + secrets.token_hex(4),
+            "started_at": now.strftime(_STARTED_FORMAT),
+            "arm": arm.id,
+            "task": task.id,
+            "end": outcome.end,
+            "budget_usd": budget,
+            "cost_usd": outcome.cost_usd,
+            "wall_s": round(seconds, 1),
+            "models": outcome.models,
+            "plugin_commit": commit,
+            "plugin_version": version,
+            "hidden_total": total,
+            "hidden_passed": passed,
+            "accepted": outcome.end == "finished" and passed == total,
+            "contamination": NOT_CHECKED,
+            "deliverable": NOT_CHECKED,
+        }
+        try:
+            path = write_result(results_dir, result)
+        except (OSError, BenchError):
+            print("bench: the session ran but its result could not be written",
+                  file=sys.stderr)
+            return 1
+        print("result: " + path.name)
+        return 0
+    finally:
+        _remove_tree(run_dir)
+
+
+# -- command line --------------------------------------------------------------------------
+
+
+class _Parser(argparse.ArgumentParser):
+    """Report a command line error as one `bench:` line with exit code 2."""
+
+    def error(self, message: str) -> NoReturn:
+        # Unknown arguments are not echoed: they can hold paths or secrets.
+        if message.startswith("unrecognized arguments"):
+            message = "unrecognized arguments"
+        self.exit(2, "bench: " + " ".join(message.split()) + "\n")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = _Parser(prog="bench.py", allow_abbrev=False,
+                     description="Run one benchmark task, or report the results.")
+    commands = parser.add_subparsers(dest="command", metavar="command", required=True)
+
+    run = commands.add_parser("run", allow_abbrev=False, help="deliver one task with one arm")
+    run.add_argument("--arm", required=True)
+    run.add_argument("--task", required=True)
+    run.add_argument("--max-spend", required=True)
+    run.add_argument("--cli", default="claude")
+    run.add_argument("--timeout-s", default=str(DEFAULT_TIMEOUT_S))
+    run.add_argument("--arms-dir", default=str(_HERE / "arms"))
+    run.add_argument("--tasks-dir", default=str(_HERE / "tasks"))
+    run.add_argument("--results-dir", default=str(_HERE / "results"))
+    run.add_argument("--plugin-repo", default=str(_HERE.parent))
+    run.set_defaults(handler=_run)
+
+    report = commands.add_parser("report", allow_abbrev=False,
+                                 help="build a report from the result files")
+    report.add_argument("--out", required=True)
+    report.add_argument("--results-dir", default=str(_HERE / "results"))
+    report.set_defaults(handler=_report)
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Run one command and return its exit code.
+
+    Validates:  argv -> 5.1 of the card; None means sys.argv[1:]
+    Fails with: returns the exit codes of 5.1; argparse may raise SystemExit(2)
+    Invariants: importing this module runs nothing and prints nothing
+    """
+    options = _parser().parse_args(argv)
+    try:
+        return options.handler(options)
+    except BenchError as error:
+        print("bench: %s" % error, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

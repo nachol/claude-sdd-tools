@@ -115,6 +115,10 @@ Checks, with the standard library only:
       rule and each tag binding row; `summary` of the eval fixture's usage lines, gate causes and
       events is the fixture's summary; self-tested on every run.
 
+  24. Bench contract: bench/bench.py and bench/selftest.py exist and parse as Python 3.8; the
+      self-test, run from a temporary directory, exits 0 in time with the ok line of every named
+      case and of the mutant; self-tested on every run.
+
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
   and the fix list; contract-sweep names the exception; gate step 3 of the
@@ -6601,6 +6605,88 @@ def check_usage_log_contract(root: Path) -> None:
                                     f"{tags} (exit {code})")
 
 
+BENCH_PREFIX = "bench contract: "
+BENCH_HARNESS = "bench/bench.py"
+BENCH_SELFTEST = "bench/selftest.py"
+BENCH_SELFTEST_TIMEOUT_S = 120    # twice the limit of NFR 2.2: lint may run on a busy machine
+BENCH_CASES: Tuple[str, ...] = (
+    "run-result", "report", "isolation", "accept-pass", "accept-wrong", "accept-error",
+    "accept-budget", "accept-no-result", "accept-timeout", "privacy", "report-rejects",
+    "reject-max-spend", "reject-task", "reject-arm", "reject-arm-flag", "reject-ref",
+)
+BENCH_MUTANT = "mutant early-hidden"
+
+
+def _bench_findings(code: int, out: str, err: str) -> List[str]:
+    """Judge one run of the bench self-test.
+
+    Validates:  none — internal, called by check_bench_contract
+    Fails with: never raises; a non-zero exit -> one finding with the first FAILED line or
+                "timeout"; each case or mutant without its "ok" line -> one finding
+    Invariants: pure
+    """
+    findings: List[str] = []
+    lines = out.splitlines()
+    if code != 0:
+        detail = "timeout" if (code, err) == (-1, "timeout") else next(
+            (line for line in lines if ": FAILED " in line), err.strip().split("\n")[-1])
+        findings.append(f"self-test failed (exit {code}): {detail}")
+    findings += [f"self-test has no passing case '{name}'"
+                 for name in (*BENCH_CASES, BENCH_MUTANT) if f"{name}: ok" not in lines]
+    return findings
+
+
+def _selftest_bench() -> List[str]:
+    """A clean output gives no finding; each mutant of it gives at least one.
+
+    Validates:  none — internal, called by check_bench_contract
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: pure, in memory
+    """
+    ok = [f"{name}: ok" for name in (*BENCH_CASES, BENCH_MUTANT)]
+    clean = "\n".join(ok)
+    mutants: List[Tuple[str, int, str, str]] = [          # (label, exit code, stdout, stderr)
+        ("exit 1", 1, clean, ""),
+        ("timeout", -1, "", "timeout"),
+        ("timeout with every ok line", -1, clean, "timeout"),
+    ]
+    mutants += [(f"'{line}' removed", 0, "\n".join(other for other in ok if other != line), "")
+                for line in ok]
+    failures: List[str] = []
+    if _bench_findings(0, clean, ""):
+        failures.append("self-test: clean output not detected as clean")
+    failures += [f"self-test: {label} not detected"
+                 for label, code, out, err in mutants if not _bench_findings(code, out, err)]
+    return failures
+
+
+def check_bench_contract(root: Path) -> None:
+    """Check 24: the benchmark harness and its offline self-test exist, parse as Python 3.8, and
+    the self-test passes with every named case and the mutant; self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report line with BENCH_PREFIX
+    Invariants: runs the self-test only through _run_helper, from a temporary directory; changes
+                no file; calls no CLI
+    """
+    for rel in (BENCH_HARNESS, BENCH_SELFTEST):
+        try:
+            ast.parse((root / rel).read_text(encoding="utf-8"), feature_version=(3, 8))
+        except OSError:
+            report(root / rel, 1, BENCH_PREFIX + "missing or unreadable", root)
+        except (SyntaxError, ValueError):
+            report(root / rel, 1, BENCH_PREFIX + "does not parse as Python 3.8", root)
+    for message in _selftest_bench():
+        report(root / "scripts/lint_plugin.py", 1, BENCH_PREFIX + message, root)
+    selftest = root / BENCH_SELFTEST
+    if not selftest.is_file():
+        return                                     # reported above
+    with tempfile.TemporaryDirectory() as folder:
+        code, out, err = _run_helper(selftest, [], "", Path(folder), BENCH_SELFTEST_TIMEOUT_S)
+    for message in _bench_findings(code, out, err):
+        report(selftest, 1, BENCH_PREFIX + message, root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -6631,6 +6717,7 @@ def main() -> int:
     check_merge_queue_template_contract(root)
     check_parallel_contract(root)
     check_usage_log_contract(root)
+    check_bench_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

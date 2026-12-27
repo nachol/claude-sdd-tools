@@ -110,33 +110,40 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 
 | ID | Outcome | Acceptance (one line) | Depends on | Status | Risk |
 |----|---------|-----------------------|------------|--------|------|
-| O-01 | One command runs one arm on one sample task with a stub CLI and another writes a report | Result file and report exist; hidden tests absent from workspace and plugin copy; `--max-spend` stops and marks partial; contaminated and result-less runs are recorded as such; lint runs the self-test and a broken harness fails it | — | pending | High |
-| O-02 | The three arms are data and produce the right command line | `plain`, `current`, `variant` build the expected argv and environment; a ref that does not exist fails before spending; route and end state of a workflow run are recorded, a route other than a finished SDD unit in its own class | O-01 | pending | High |
-| O-03 | The three pilot tasks (small, medium, contract) | A free check shows hidden tests fail on `start/` and pass on `reference/` for both languages; without `node` it prints a fixed skip line | O-01 | pending | Medium |
-| O-04 | Cost estimate from the usage log before spending | With a fixture log, a figure per stage, the number of units behind it and the range; the runner prints it before asking for the maximum | O-01 | pending | Medium |
+| O-01 | One command runs one arm on one sample task with a stub CLI and another writes a report (split into O-08, O-09, O-10) | Superseded by the three rows below | — | dropped | High |
+| O-08 | One command runs one arm once on one sample task with an injected CLI and another builds a report | Result and report hold only allowed fields and no absolute path; no hidden test in workspace or plugin copy; hidden tests decide `accepted` after the session exits; missing `--max-spend` or unknown task fails before the CLI starts; lint runs the self-test and a harness that copies the tests early fails it | — | delivered | High |
+| O-09 | One command runs an arm several times within the approved maximum | Each run gets min(per-run limit, what is left); the runner stops at `--max-spend` and the report is marked partial; a run without a cost is charged its whole budget and listed | O-08 | pending | Medium |
+| O-10 | A run counts only when it stayed away from the harness, scored on the delivered code | A session naming the harness directory is contaminated and not counted; work on the branch named in `state.json` is what is tested; a missing state or branch is "no deliverable" | O-08 | pending | Medium |
+| O-02 | The three arms are data and produce the right command line | `plain`, `current`, `variant` build the expected argv and environment; a ref that does not exist fails before spending; route and end state of a workflow run are recorded, a route other than a finished SDD unit in its own class | O-09, O-10 | pending | High |
+| O-03 | The three pilot tasks (small, medium, contract) | A free check shows hidden tests fail on `start/` and pass on `reference/` for both languages; without `node` it prints a fixed skip line | O-08 | pending | Medium |
+| O-04 | Cost estimate from the usage log before spending | With a fixture log, a figure per stage, the number of units behind it and the range; the runner prints it before asking for the maximum | O-09 | pending | Medium |
 | O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02 | pending | Medium |
 | O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02 | pending | Medium |
 | O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03 | pending | Low |
 
-O-01 to O-04 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies.
+O-08, O-09, O-10 and O-02 to O-04 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies.
 
 ### 4.1 Requirements Traceability
 
 | Requirement of the item | Covered by |
 |-------------------------|------------|
-| Run by hand, never in the gate | §2.1, O-01 |
+| Run by hand, never in the gate | §2.1, O-08 |
 | 10 tasks, at least two languages, hidden tests | O-03, O-07, A-2, A-5 |
 | Seeded diffs, weakened tests, clean diffs | O-06 |
-| Three arms, same model, max_parallel 1, 3 runs per task and arm | O-02, A-13; runs per arm is a runner option (O-01) |
+| Three arms, same model, max_parallel 1, 3 runs per task and arm | O-02, A-13; runs per arm is a runner option (O-09) |
 | Report contents, plugin version, models, date | A-8, O-05 |
 | Estimate first, person approves; pilot then baseline | O-04, §1.2 |
-| Runner asks maximum spend and stops | A-10, O-01 |
+| Runner asks maximum spend and stops | A-10, O-09 |
 | Decision rule fixed | O-05, O-06 |
 | Success criteria 1–4 | SC-1 to SC-4 |
 
 ## 5. Learnings Log
 
-None.
+| Date | Outcome | Learning | Map change |
+|------|---------|----------|------------|
+| 2026-12-27 | O-01 | The skeleton needs at least 10 criteria, over the card limit | Split into O-08, O-09, O-10. A-4, A-5 and A-11 are checked in O-08; A-10 in O-09; A-6 and A-7 in O-10 |
+| 2026-12-27 | O-08 | Notes for later cards: a run ending `budget` below the per-run limit was cut by the total (O-09 lists it, it does not count against its arm); cost per accepted task divides the cost of every run by the accepted count (O-05); an installed plugin copy may also hold `bench/`, so contamination must match hidden-test paths and names (O-10) | none |
+| 2026-12-27 | O-08 | The harness self-test adds about 27 s to every lint run, so later cases must stay cheap; Ctrl-C ends with a traceback on stderr (O-09 handles interrupts) | none |
 
 ## 6. Decision Log
 
@@ -147,6 +154,9 @@ None.
 | D-3 | 2 | Runway, including the workflow arm | A-1 to A-14 | advisor-reviewed | Added: deliverable branch from state, route classes, mandatory maximum in O-01, output allow list |
 | D-4 | 2 | Test runners | `unittest`, `node --test` | from-evidence | No third-party test package is assumed |
 | D-5 | 3 | Outcomes and order | §4 | advisor-reviewed | Export, late copy and contamination check moved into O-01; spend cap no longer follows real arms |
+| D-6 | deliver/O-01 | Split the walking skeleton? | O-08, O-09, O-10; self-test in `bench/selftest.py` | advisor-reviewed | The dependencies of O-02 keep any real arm behind the spend cap and the contamination check |
+| D-7 | deliver/O-08 | Does `accepted` need a finished session? (card J-4) | Yes: `end: finished` and every hidden test | advisor-reviewed | A run cut by its budget has a truncated cost and would make its arm look cheaper |
+| D-8 | deliver/O-08 | Gate 1: card approved? | Yes, with J-4 decided, extra self-test cases allowed and the Ctrl-C rule dropped | advisor-reviewed | Edits applied by the deliver thread, not a new outcome-agent launch, to save cost |
 
 ## 7. Open Questions for the Requester
 

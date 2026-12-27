@@ -1,0 +1,1473 @@
+#!/usr/bin/env python3
+"""Offline self-test of bench/bench.py (card O-08, sections 2 and 5).
+
+Usage: python3 -I -B bench/selftest.py [--bench <path>] [--only <case>]
+
+Every case runs the harness as a subprocess with the stub CLI of bench/fixtures/, so no model is
+called and no network is used. Everything is written in temporary folders. Python 3.8, standard
+library only.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+
+HERE = Path(__file__).resolve().parent
+FIXTURES = HERE / "fixtures"
+STUB = FIXTURES / "stub_cli.py"
+ARMS = FIXTURES / "arms"
+TASKS = FIXTURES / "tasks"
+SAMPLE = TASKS / "sample"
+ARM_ID = "sample-plugin"
+TASK_ID = "sample"
+HIDDEN = ("test_median_basic.py", "test_median_edges.py")
+
+BENCH_TIMEOUT_S = 30
+GIT_TIMEOUT_S = 30
+MUTANT_TIMEOUT_S = 30
+MUTANT = "mutant early-hidden"
+LINT = HERE.parent / "scripts" / "lint_plugin.py"
+# Stands for "the stub" in `bench_command`; None leaves --cli out.
+STUB_CLI = shlex.join([sys.executable, "-I", "-B", str(STUB)])
+MISSING_CLI = "no-such-cli"
+
+RESULT_KEYS = frozenset((
+    "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
+    "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
+    "contamination", "deliverable",
+))
+MODEL_KEYS = frozenset((
+    "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd",
+))
+RUN_PATTERN = r"\d{8}T\d{6}Z-[0-9a-f]{8}"
+STARTED_PATTERN = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
+HARNESS_FLAGS = ("-p", "--print", "--output-format", "--max-budget-usd", "--plugin-dir")
+RESULT_MAX_BYTES = 65536
+TABLE_HEAD = (
+    "| Run | Arm | Task | Started | End | Hidden tests | Accepted | Cost (US$) | Budget (US$) "
+    "| Wall (s) | Plugin | Models | Counted |"
+)
+TABLE_RULE = "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+
+# The mutant harness of card 5.4. It is written to a temporary file and takes the place of the
+# harness: it loads the real one from its path and calls its main. With EARLY it also copies the
+# hidden tests before the session, through the harness's own names.
+WRAPPER = """import importlib.util
+import sys
+from pathlib import Path
+
+EARLY = {early}
+spec = importlib.util.spec_from_file_location("bench_under_test", {bench})
+bench = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = bench
+spec.loader.exec_module(bench)
+
+
+def option(name):
+    return sys.argv[sys.argv.index(name) + 1]
+
+
+if EARLY and "run" in sys.argv:
+    real = bench.run_session
+
+    def run_session(argv, workspace, stream, timeout_s):
+        task = bench.load_task(Path(option("--tasks-dir")), option("--task"))
+        bench.place_hidden_tests(task, workspace)
+        return real(argv, workspace, stream, timeout_s)
+
+    bench.run_session = run_session
+sys.exit(bench.main(sys.argv[1:]))
+"""
+
+
+class Failed(Exception):
+    """A case did not get what the card states."""
+
+
+# A harness with one change: it loads the real one from its path, runs PATCH, then calls main.
+PATCHED = """import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("bench_under_test", {bench})
+bench = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = bench
+spec.loader.exec_module(bench)
+{patch}
+sys.exit(bench.main(sys.argv[1:]))
+"""
+
+
+class Skipped(Exception):
+    """A case that cannot test its rule here."""
+
+
+class Done(NamedTuple):
+    code: Optional[int]          # None: the harness did not end in time
+    out: str
+    err: str
+
+
+def check(condition: object, detail: str) -> None:
+    if not condition:
+        raise Failed(detail)
+
+
+def equal(got: object, want: object, what: str) -> None:
+    check(got == want and type(got) is type(want), f"{what}: got {got!r}, want {want!r}")
+
+
+def clip(text: str, size: int = 220) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= size else flat[:size] + "..."
+
+
+def last_line(text: str) -> str:
+    lines = [line for line in text.splitlines() if line.strip()]
+    return clip(lines[-1]) if lines else ""
+
+
+def git_env() -> Dict[str, str]:
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    return env
+
+
+def git(folder: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.invalid",
+         "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull,
+         "-c", "core.attributesFile=" + os.devnull, *args],
+        cwd=str(folder), env=git_env(), stdin=subprocess.DEVNULL, capture_output=True,
+        timeout=GIT_TIMEOUT_S,
+    )
+    check(done.returncode == 0, f"self-test setup: git {args[0]} failed: "
+          + last_line(done.stderr.decode("utf-8", errors="replace")))
+    return done.stdout.decode("utf-8", errors="replace").strip()
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Case:
+    """The temporary folders of one case, and the one way to call the harness."""
+
+    def __init__(self, bench: Path, root: Path) -> None:
+        self.bench = bench
+        self.root = root
+        self.home = root / "home"
+        self.tmp = root / "tmp"              # TMPDIR of the harness: its run folders go here
+        self.stub = root / "stub"
+        self.results = root / "results"             # does not exist before the run
+        for folder in (self.home, self.tmp, self.stub):
+            folder.mkdir()
+        self._plugin: Optional[Path] = None
+
+    # -- fixtures --------------------------------------------------------------------------
+
+    def plugin(self, version: str = "9.9.9") -> Path:
+        """The temporary plugin repository of card 5.4, built once per case."""
+        if self._plugin is None:
+            repo = self.root / "plugin-repo"
+            write(repo / ".claude-plugin" / "plugin.json",
+                  json.dumps({"name": "sample", "version": version}))
+            write(repo / "skills" / "a.md", "A skill of the plugin.\n")
+            for name in HIDDEN:
+                write(repo / "bench" / "tasks" / "sample" / "hidden" / name,
+                      (SAMPLE / "hidden" / name).read_text(encoding="utf-8"))
+            write(repo / "odd" / "x.md", "An outcome map.\n")
+            write(repo / "evals" / "x.md", "An eval.\n")
+            git(repo, "init", "-q")
+            git(repo, "add", "--all", "--force")
+            git(repo, "commit", "-q", "-m", "plugin")
+            self._plugin = repo
+        return self._plugin
+
+    def arm(self, arm_id: str = "plain", **changes: Any) -> Path:
+        """An arms folder with one arm: the sample arm with `changes`. Returns the folder."""
+        folder = self.root / "arms"
+        data = {"version": 1, "id": arm_id, "args": ["--stub-arg"], "plugin_ref": "HEAD"}
+        data.update(changes)
+        write(folder / (arm_id + ".json"), json.dumps(data))
+        return folder
+
+    def task(self, name: str = TASK_ID, **changes: Any) -> Path:
+        """A copy of the sample task with `changes` to task.json. Returns the tasks folder."""
+        folder = self.root / "tasks"
+        target = folder / name
+        if target.exists():
+            shutil.rmtree(str(target))
+        shutil.copytree(str(SAMPLE), str(target),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        data = json.loads((SAMPLE / "task.json").read_text(encoding="utf-8"))
+        data["id"] = name
+        data.update(changes)
+        write(target / "task.json", json.dumps(data))
+        return folder
+
+    # -- the harness -----------------------------------------------------------------------
+
+    def sandbox(self) -> Path:
+        """A PATH folder that holds git, python3 and a `claude` that runs the stub."""
+        folder = self.root / "path"
+        if not folder.is_dir():
+            folder.mkdir()
+            program = shutil.which("git")
+            check(program, "self-test setup: no git")
+            os.symlink(str(program), str(folder / "git"))
+            os.symlink(sys.executable, str(folder / "python3"))
+            write(folder / "claude", '#!/bin/sh\nexec %s "$@"\n' % STUB_CLI)
+            (folder / "claude").chmod(0o755)
+        return folder
+
+    def safe_cli(self, cli: Optional[str]) -> bool:
+        """True when `cli` cannot name a real CLI: the stub, nothing that splits into a
+        program, a missing name, or a program made by this case. None (no --cli, so the
+        default `claude`) and names are safe only with the sandbox PATH, which `call` sets."""
+        if cli is None or cli == STUB_CLI:
+            return True
+        try:
+            words = shlex.split(cli)
+        except ValueError:
+            return True
+        return (not words or words[0] == MISSING_CLI
+                or Path(words[0]).parent == self.root)
+
+    def bench_command(self, args: List[str], bench: Optional[Path] = None,
+                      cli: Optional[str] = STUB_CLI) -> List[str]:
+        """Every command line of the harness is built here. `run` gets --cli with the stub
+        unless a case overrides it with something that cannot reach a real CLI."""
+        check(self.safe_cli(cli), f"self-test setup: unsafe --cli {cli!r}")
+        command = [sys.executable, "-I", "-B", str(bench or self.bench), *args]
+        if args[0] == "run" and cli is not None:
+            command += ["--cli", cli]
+        return command
+
+    def patched(self, patch: str, bench: Optional[Path] = None) -> Path:
+        script = self.root / "patched.py"
+        write(script, PATCHED.format(bench=repr(str(bench or self.bench)), patch=patch))
+        return script
+
+    def probe(self, code: str, bench: Optional[Path] = None) -> str:
+        """Load the harness (name `bench`) in a new process, run `code`, return its stdout."""
+        script = self.root / "probe.py"
+        write(script, PATCHED.format(bench=repr(str(bench or self.bench)), patch=code)
+              .replace("sys.exit(bench.main(sys.argv[1:]))\n", ""))
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(script)], cwd=str(self.root),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=BENCH_TIMEOUT_S)
+        err = done.stderr.decode("utf-8", errors="replace")
+        check(done.returncode == 0 and not err,
+              f"probe exit {done.returncode}: {last_line(err)}")
+        return done.stdout.decode("utf-8", errors="replace")
+
+    def environment(self, scenario: str, env: Optional[Dict[str, str]]) -> Dict[str, str]:
+        full = {name: value for name, value in os.environ.items()
+                if not name.startswith("GIT_") and name != "XDG_CONFIG_HOME"}
+        full.update({"HOME": str(self.home), "TMPDIR": str(self.tmp),
+                     "BENCH_STUB_DIR": str(self.stub), "BENCH_STUB_SCENARIO": scenario})
+        full.update(env or {})
+        return full
+
+    def call(self, args: List[str], scenario: str = "pass", bench: Optional[Path] = None,
+             env: Optional[Dict[str, str]] = None, stdin: str = "",
+             cli: Optional[str] = STUB_CLI) -> Done:
+        full = self.environment(scenario, env)
+        if cli != STUB_CLI:
+            full["PATH"] = str(self.sandbox())
+        paths = [self.root / name for name in ("stdin.txt", "stdout.txt", "stderr.txt")]
+        paths[0].write_bytes(stdin.encode("utf-8"))
+        # Files, not pipes: a process left behind by a broken harness cannot block the test.
+        with paths[0].open("rb") as source, paths[1].open("wb") as out, \
+                paths[2].open("wb") as err:
+            process = subprocess.Popen(
+                self.bench_command(args, bench, cli), stdin=source, stdout=out, stderr=err,
+                cwd=str(self.root), env=full, start_new_session=True)
+            try:
+                code: Optional[int] = process.wait(timeout=BENCH_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=10)
+                code = None
+        return Done(code, paths[1].read_text(encoding="utf-8", errors="replace"),
+                    paths[2].read_text(encoding="utf-8", errors="replace"))
+
+    def run(self, scenario: str = "pass", *, arm: Optional[str] = ARM_ID,
+            task: Optional[str] = TASK_ID, max_spend: Optional[str] = "1.50",
+            arms_dir: Optional[Path] = None, tasks_dir: Optional[Path] = None,
+            results_dir: Optional[Path] = None, plugin_repo: Optional[Path] = None,
+            extra: Tuple[str, ...] = (), bench: Optional[Path] = None,
+            env: Optional[Dict[str, str]] = None, stdin: str = "",
+            cli: Optional[str] = STUB_CLI) -> Done:
+        args = ["run"]
+        if arm is not None:
+            args += ["--arm", arm]
+        if task is not None:
+            args += ["--task", task]
+        if max_spend is not None:
+            args.append("--max-spend=" + max_spend)
+        args += ["--arms-dir", str(arms_dir or ARMS), "--tasks-dir", str(tasks_dir or TASKS),
+                 "--results-dir", str(results_dir or self.results),
+                 "--plugin-repo", str(plugin_repo or self.plugin()), *extra]
+        return self.call(args, scenario, bench, env, stdin, cli)
+
+    def report(self, out: Optional[Path] = None, results_dir: Optional[Path] = None,
+               bench: Optional[Path] = None) -> Done:
+        return self.call(["report", "--out", str(out or self.root / "report.md"),
+                          "--results-dir", str(results_dir or self.results)], bench=bench)
+
+    # -- what a run left -------------------------------------------------------------------
+
+    def calls(self) -> List[Dict[str, Any]]:
+        path = self.stub / "calls.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def result_files(self) -> List[Path]:
+        return sorted(self.results.iterdir()) if self.results.is_dir() else []
+
+    def one_result(self, done: Done) -> Dict[str, Any]:
+        """The one result file of a run that exited 0."""
+        check(done.code == 0, f"run exit {done.code}, want 0: {last_line(done.err)}")
+        files = self.result_files()
+        check(len(files) == 1, f"{len(files)} files in the results folder, want 1")
+        equal(done.out, f"result: {files[0].name}\n", "stdout")
+        data = json.loads(files[0].read_text(encoding="utf-8"))
+        equal(sorted(data), sorted(RESULT_KEYS), "result keys")
+        equal(files[0].name, str(data["run"]) + ".json", "file name")
+        return data
+
+    def nothing_left(self) -> None:
+        left = sorted(path.name for path in self.tmp.iterdir())
+        check(not left, f"left in the temporary folder: {left[:3]}")
+
+    def rejected(self, done: Done, what: str, exit_code: int = 2) -> str:
+        """One `bench:` line on stderr, nothing on stdout. Returns the line."""
+        check(done.code == exit_code,
+              f"{what}: exit {done.code}, want {exit_code}: {last_line(done.err)}")
+        lines = done.err.splitlines()
+        check(len(lines) == 1 and lines[0].startswith("bench: "),
+              f"{what}: stderr is not one 'bench: ' line: {clip(done.err)}")
+        equal(done.out, "", f"{what}: stdout")
+        return lines[0]
+
+    def refused_run(self, what: str, **options: Any) -> None:
+        """AC-6: exit 2, one line, no call of the stub, no result file, no run folder."""
+        self.rejected(self.run(**options), what)
+        check(not self.calls(), f"{what}: the stub was called")
+        check(not self.result_files(), f"{what}: a file is in the results folder")
+        self.nothing_left()
+
+
+# -- result files made by hand, for `report` ------------------------------------------------
+
+def make_result(run: str, **changes: Any) -> Dict[str, Any]:
+    stamp = datetime.strptime(run[:16], "%Y%m%dT%H%M%SZ")
+    data: Dict[str, Any] = {
+        "version": 1, "run": run, "started_at": stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "arm": ARM_ID, "task": TASK_ID, "end": "finished", "budget_usd": 1.5,
+        "cost_usd": 0.42, "wall_s": 12.3,
+        "models": {name: {"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3,
+                          "cache_creation_tokens": 4, "cost_usd": 0.1}
+                   for name in ("claude-stub-2[1m]", "claude-stub-1")},
+        "plugin_commit": "abcdef0" + "1" * 33, "plugin_version": "9.9.9",
+        "hidden_total": 2, "hidden_passed": 2, "accepted": True,
+        "contamination": "not checked", "deliverable": "not checked",
+    }
+    data.update(changes)
+    return data
+
+
+FIRST_RUN = "20260101T000000Z-0000000a"
+SECOND_RUN = "20260102T030405Z-0000000b"
+
+
+def two_results(case: Case) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    first = make_result(FIRST_RUN)
+    second = make_result(
+        SECOND_RUN, arm="plain", end="budget", budget_usd=2, cost_usd=None, wall_s=4.5,
+        models={}, plugin_commit=None, plugin_version=None, hidden_passed=None,
+        accepted=False)
+    # The later run is written first: the order of the rows is the order of `run`.
+    for data in (second, first):
+        write(case.results / (data["run"] + ".json"), json.dumps(data))
+    return first, second
+
+
+def report_lines(case: Case, runs: int, name: str = "report.md") -> List[str]:
+    out = case.root / name
+    done = case.report(out)
+    check(done.code == 0, f"report exit {done.code}, want 0: {last_line(done.err)}")
+    equal(done.out, f"report: {runs} run(s)\n", "stdout")
+    check(out.is_file(), "no report file")
+    return out.read_text(encoding="utf-8").rstrip("\n").split("\n")
+
+
+# -- the cases of section 2 ------------------------------------------------------------------
+
+def case_run_result(case: Case) -> None:
+    head = git(case.plugin(), "rev-parse", "HEAD")
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    done = case.run()
+    after = datetime.now(timezone.utc)
+    data = case.one_result(done)
+
+    calls = case.calls()
+    equal(len(calls), 1, "calls of the stub")
+    call = calls[0]
+    workspace = Path(call["cwd"])
+    equal(workspace.name, "workspace", "name of the session's folder")
+    prompt = (SAMPLE / "prompt.md").read_text(encoding="utf-8")
+    argv = list(call["argv"])
+    check(len(argv) == 10, f"argv has {len(argv)} items, want 10: {clip(str(argv))}")
+    equal(os.path.realpath(argv[-1]), os.path.realpath(str(workspace.parent / "plugin")),
+          "--plugin-dir value")
+    equal(argv[:-1], ["-p", prompt, "--output-format", "stream-json", "--verbose",
+                      "--max-budget-usd", "1.50", "--stub-arg", "--plugin-dir"], "argv")
+    equal(call["branch"], "main", "branch")
+    equal(call["commits"], "1", "number of commits")
+    equal(call["subject"], "start", "commit message")
+    equal(call["status"], "", "git status")
+    seen = {name: value for name, value in call["files"].items()
+            if name.startswith("workspace/")}
+    equal(seen, {"workspace/median.py": sha(SAMPLE / "start" / "median.py")}, "workspace files")
+    equal(call["config"], {"user.name": "bench", "user.email": "bench@example.invalid",
+                           "commit.gpgsign": "false"}, "repository config")
+
+    equal(data["version"], 1, "version")
+    check(re.fullmatch(RUN_PATTERN, data["run"]), f"run: {data['run']!r}")
+    check(re.fullmatch(STARTED_PATTERN, data["started_at"]),
+          f"started_at: {data['started_at']!r}")
+    started = datetime.strptime(data["started_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=timezone.utc)
+    check(before <= started <= after, "started_at is not the UTC time of the run")
+    equal(data["run"][:16], started.strftime("%Y%m%dT%H%M%SZ"), "time in the run name")
+    equal((data["arm"], data["task"], data["end"]), (ARM_ID, TASK_ID, "finished"),
+          "arm, task, end")
+    equal(data["budget_usd"], 1.5, "budget_usd")
+    equal(data["cost_usd"], 0.42, "cost_usd")
+    wall = data["wall_s"]
+    check(isinstance(wall, (int, float)) and not isinstance(wall, bool) and 0 <= wall < 30
+          and round(wall, 1) == wall, f"wall_s: {wall!r}")
+    equal(data["models"], {
+        "claude-stub-1": {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 3000,
+                          "cache_creation_tokens": 400, "cost_usd": 0.4},
+        "claude-stub-2[1m]": {"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3,
+                              "cache_creation_tokens": 4, "cost_usd": 0.02},
+    }, "models")
+    equal(data["plugin_commit"], head, "plugin_commit")
+    equal(data["plugin_version"], "9.9.9", "plugin_version")
+    equal((data["hidden_total"], data["hidden_passed"], data["accepted"]), (2, 2, True),
+          "hidden_total, hidden_passed, accepted")
+    equal((data["contamination"], data["deliverable"]), ("not checked", "not checked"),
+          "contamination, deliverable")
+    equal(git(case.plugin(), "status", "--porcelain"), "", "plugin repository status")
+    case.nothing_left()
+
+
+def case_report(case: Case) -> None:
+    two_results(case)
+    files = {path.name: path.read_bytes() for path in case.result_files()}
+    today = datetime.now(timezone.utc).date()
+    lines = report_lines(case, 2)
+    built = lines[2] if len(lines) > 2 else ""
+    match = re.fullmatch(r"- Built: (\d{4}-\d{2}-\d{2})(, UTC)?", built)
+    check(match, f"third line: {built!r}")
+    check(match and match.group(1) in (str(today), str(today + timedelta(days=1))),
+          f"built date: {built!r}")
+    want = [
+        "# Benchmark report", "", built, "- Runs: 2 (counted: 0; not checked: 2)", "",
+        "No run counts yet: contamination and the deliverable are not checked.", "",
+        TABLE_HEAD, TABLE_RULE,
+        f"| {FIRST_RUN} | sample-plugin | sample | 2026-01-01T00:00:00Z | finished | 2/2 | yes "
+        "| 0.42 | 1.50 | 12.3 | 9.9.9 (abcdef0) | claude-stub-1, claude-stub-2[1m] "
+        "| no (not checked) |",
+        f"| {SECOND_RUN} | plain | sample | 2026-01-02T03:04:05Z | budget | unknown/2 | no "
+        "| unknown | 2.00 | 4.5 | none | none | no (not checked) |",
+    ]
+    for number, (got, expected) in enumerate(zip(lines, want), start=1):
+        check(got == expected, f"line {number}: got {got!r}, want {expected!r}")
+    equal(len(lines), len(want), "number of lines")
+    equal({path.name: path.read_bytes() for path in case.result_files()}, files,
+          "result files after the report")
+
+
+def case_isolation(case: Case) -> None:
+    done = case.run()
+    check(done.code == 0, f"run exit {done.code}, want 0: {last_line(done.err)}")
+    calls = case.calls()
+    equal(len(calls), 1, "calls of the stub")
+    files = calls[0]["files"]
+    for name in ("workspace/median.py", "plugin/.claude-plugin/plugin.json",
+                 "plugin/skills/a.md"):
+        check(name in files, f"the run folder has no {name}")
+    hashes = {sha(SAMPLE / "hidden" / name) for name in HIDDEN}
+    for name, digest in sorted(files.items()):
+        parts = name.split("/")
+        check(not (parts[0] == "plugin" and len(parts) > 1
+                   and parts[1] in ("bench", "odd", "evals")),
+              f"the plugin copy has {name}")
+        check("hidden_tests" not in parts, f"the session sees {name}")
+        check(parts[-1] not in HIDDEN, f"a file with the name of a hidden test: {name}")
+        check(digest not in hashes, f"a file with the content of a hidden test: {name}")
+
+
+def accept(case: Case, scenario: str, end: str, cost: Optional[float], passed: int,
+           extra: Tuple[str, ...] = ()) -> None:
+    data = case.one_result(case.run(scenario, extra=extra))
+    equal(len(case.calls()), 1, "calls of the stub")
+    equal(data["end"], end, "end")
+    equal(data["cost_usd"], cost, "cost_usd")
+    equal(data["hidden_total"], 2, "hidden_total")
+    equal(data["hidden_passed"], passed, "hidden_passed")
+    equal(data["accepted"], end == "finished" and passed == 2, "accepted")
+    if end in ("no-result", "timeout") and cost is None:
+        equal(data["models"], {}, "models")
+    case.nothing_left()
+
+
+def case_accept_pass(case: Case) -> None:
+    accept(case, "pass", "finished", 0.42, 2)
+
+
+def case_accept_wrong(case: Case) -> None:
+    accept(case, "wrong", "finished", 0.31, 1)
+
+
+def case_accept_error(case: Case) -> None:
+    accept(case, "error", "error", 0.23, 2)
+
+
+def case_accept_budget(case: Case) -> None:
+    accept(case, "budget", "budget", 1.51, 2)
+
+
+def case_accept_no_result(case: Case) -> None:
+    accept(case, "no-result", "no-result", None, 2)
+
+
+def case_accept_timeout(case: Case) -> None:
+    accept(case, "timeout", "timeout", None, 2, ("--timeout-s", "1"))
+
+
+def case_privacy(case: Case) -> None:
+    token = "SECRET_TOKEN_" + secrets.token_hex(12).upper()
+    leaked = str(case.home / "private" / "notes.txt")
+    write(case.stub / "leak.json", json.dumps({"path": leaked, "token": token}))
+    case.plugin(version=leaked + " " + token)
+    done = case.run("leak", env={"BENCH_SECRET": token})
+    data = case.one_result(done)
+    equal(sorted(data["models"]), ["claude-stub-1", "other"], "model names")
+    for name, values in data["models"].items():
+        equal(sorted(values), sorted(MODEL_KEYS), f"keys of model {name}")
+    equal(data["models"]["other"]["input_tokens"], 5, "input tokens of the other models")
+    equal(data["plugin_version"], None, "plugin_version that is not X.Y.Z")
+    lines = report_lines(case, 1)
+    check(any("| unknown (" in line for line in lines), "the report has no unknown plugin row")
+    texts = {"result file": case.result_files()[0].read_text(encoding="utf-8"),
+             "report": "\n".join(lines)}
+    forbidden = {"path": leaked, "token": token, "case folder": str(case.root),
+                 "temporary folder": tempfile.gettempdir(), "home folder": str(case.home),
+                 "real home folder": os.path.expanduser("~"), "host name": platform.node()}
+    # A short host name can be part of any result or report: a run with nothing to leak says so.
+    case.results = case.root / "control"
+    case.one_result(case.run("pass"))
+    control = (case.result_files()[0].read_text(encoding="utf-8")
+               + "\n".join(report_lines(case, 1, "control.md")))
+    if platform.node() in control:
+        del forbidden["host name"]
+    for file_name, text in texts.items():
+        for label, value in forbidden.items():
+            if len(value) >= 3:
+                check(value not in text, f"the {file_name} holds the {label}")
+
+
+def case_report_rejects(case: Case) -> None:
+    two_results(case)
+    report_lines(case, 2)                       # the valid folder is accepted first
+    good = make_result(FIRST_RUN)
+    path = case.results / (FIRST_RUN + ".json")
+    out = case.root / "rejected.md"
+    marker = "LEAKED_VALUE_" + secrets.token_hex(8).upper()
+
+    def refused(what: str, hidden: str = marker) -> None:
+        line = case.rejected(case.report(out), what)
+        check(hidden not in line, f"{what}: the message holds a value of the file")
+        check(str(case.root) not in line, f"{what}: the message holds an absolute path")
+        check(not out.exists(), f"{what}: a report was written")
+
+    def mutated(**changes: Any) -> bytes:
+        data = dict(good)
+        data.update(changes)
+        return json.dumps(data).encode("utf-8")
+
+    def model(**changes: Any) -> Dict[str, Any]:
+        values = dict(good["models"]["claude-stub-1"])
+        values.update(changes)
+        return {"claude-stub-1": values}
+
+    missing = dict(good)
+    del missing["cost_usd"]
+    text = json.dumps(good)
+    variants: List[Tuple[str, bytes]] = [
+        ("extra key", mutated(note=marker)),
+        ("missing key", json.dumps(missing).encode("utf-8")),
+        ("version 2", mutated(version=2)),
+        ("version true", mutated(version=True)),
+        ("run of another file", mutated(run=SECOND_RUN)),
+        ("started_at", mutated(started_at=marker)),
+        ("arm", mutated(arm=marker)),
+        ("task", mutated(task="../" + marker)),
+        ("end", mutated(end=marker)),
+        ("budget 0", mutated(budget_usd=0)),
+        ("budget true", mutated(budget_usd=True)),
+        ("cost negative", mutated(cost_usd=-0.1)),
+        ("cost text", mutated(cost_usd=marker)),
+        ("cost NaN", mutated(cost_usd=float("nan"))),
+        ("cost infinity", mutated(cost_usd=float("inf"))),
+        ("wall text", mutated(wall_s=marker)),
+        ("wall null", mutated(wall_s=None)),
+        ("models list", mutated(models=[])),
+        ("model name", mutated(models={marker: good["models"]["claude-stub-1"]})),
+        ("model key", mutated(models=model(note=marker))),
+        ("model tokens", mutated(models=model(input_tokens=1.5))),
+        ("model cost", mutated(models=model(cost_usd=marker))),
+        ("plugin commit", mutated(plugin_commit="abc")),
+        ("plugin version", mutated(plugin_version=marker)),
+        ("hidden_total 0", mutated(hidden_total=0, hidden_passed=0)),
+        ("hidden_total 51", mutated(hidden_total=51, hidden_passed=51)),
+        ("hidden_passed above total", mutated(hidden_passed=3, accepted=False)),
+        ("accepted against the tests", mutated(hidden_passed=1)),
+        ("accepted against the end", mutated(end="error")),
+        ("not accepted against both", mutated(accepted=False)),
+        ("accepted as a number", mutated(accepted=1)),
+        ("contamination", mutated(contamination="clean")),
+        ("deliverable", mutated(deliverable=marker)),
+        ("a list", b"[1]"),
+        ("not JSON", marker.encode("ascii")),
+        ("not UTF-8", b"\xff" + text.encode("utf-8")),
+        ("too large", (text + " " * RESULT_MAX_BYTES).encode("utf-8")),
+    ]
+    for what, body in variants:
+        path.write_bytes(body)
+        refused(what)
+    path.write_bytes(text.encode("utf-8"))
+    stray = case.results / (marker + ".json")
+    stray.write_bytes(b"{}")
+    refused("a file name that is no run name")
+
+
+def case_reject_max_spend(case: Case) -> None:
+    for value in (None, "", "0", "0.00", "-1", "1.234", "1,5", "1e2", "abc", "123456", " 1",
+                  "1\n", ".5", "nan"):
+        case.refused_run(f"--max-spend {value!r}", max_spend=value)
+    case.refused_run("abbreviated --max-spend", max_spend=None, extra=("--max-spen", "1.50"))
+
+
+def case_reject_task(case: Case) -> None:
+    case.refused_run("unknown task", task="nope")
+    case.refused_run("task that is no id", task="../tasks/sample")
+    case.refused_run("no task", task=None)
+
+
+def case_reject_arm(case: Case) -> None:
+    case.refused_run("unknown arm", arm="nope")
+    case.refused_run("arm that is no id", arm="../arms/sample-plugin")
+    case.refused_run("no arm", arm=None)
+
+
+def case_reject_arm_flag(case: Case) -> None:
+    for flag in HARNESS_FLAGS:
+        for item in (flag, flag + "=x"):
+            folder = case.arm(args=["--ok", item])
+            case.refused_run(f"arm with {item}", arm="plain", arms_dir=folder)
+
+
+def case_reject_ref(case: Case) -> None:
+    for ref in ("no-such-ref", "-x", "", "HEAD:skills/a.md", 7):
+        folder = case.arm(plugin_ref=ref)
+        case.refused_run(f"plugin_ref {ref!r}", arm="plain", arms_dir=folder)
+
+
+# -- further rules of section 5 --------------------------------------------------------------
+
+def case_fixtures(case: Case) -> None:
+    """The sample task itself: the hidden tests decide as the accept cases need."""
+    spec = json.loads((SAMPLE / "task.json").read_text(encoding="utf-8"))
+    equal(sorted(spec["hidden_tests"]), sorted(HIDDEN), "hidden tests")
+    wrong = "def median(values):\n    return sorted(values)[len(values) // 2]\n"
+    for label, code, want in (
+            ("reference", (SAMPLE / "reference" / "median.py").read_text(encoding="utf-8"), 2),
+            ("start", (SAMPLE / "start" / "median.py").read_text(encoding="utf-8"), 0),
+            ("wrong code of the stub", wrong, 1)):
+        folder = case.root / ("score-" + str(want))
+        write(folder / "median.py", code)
+        for name in HIDDEN:
+            write(folder / "hidden_tests" / name,
+                  (SAMPLE / "hidden" / name).read_text(encoding="utf-8"))
+        passed = 0
+        for name in HIDDEN:
+            command = [sys.executable if item == "python3" else
+                       item.replace("{file}", "hidden_tests/" + name)
+                       for item in spec["test_command"]]
+            done = subprocess.run(command, cwd=str(folder), capture_output=True,
+                                  stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_S)
+            passed += done.returncode == 0
+        equal(passed, want, f"hidden tests passed on {label}")
+
+
+def case_reject_options(case: Case) -> None:
+    for value in ("0", "86401", "-1", "1.5", "abc"):
+        case.refused_run(f"--timeout-s {value}", extra=("--timeout-s=" + value,))
+    blocked = case.root / "a-file"
+    write(blocked, "x")
+    case.rejected(case.run(results_dir=blocked), "--results-dir is a file")
+    check(not case.calls(), "--results-dir is a file: the stub was called")
+
+
+def case_reject_task_shape(case: Case) -> None:
+    command = ["python3", "-B", "-m", "unittest"]
+    for what, changes in (
+            ("extra key", {"note": "x"}),
+            ("version 2", {"version": 2}),
+            ("another id", {"id": "other"}),
+            ("no {file}", {"test_command": command}),
+            ("two {file}", {"test_command": command + ["{file}", "{file}"]}),
+            ("empty item", {"test_command": command + ["", "{file}"]}),
+            ("command as text", {"test_command": "python3 {file}"}),
+            ("no hidden test", {"hidden_tests": []}),
+            ("51 hidden tests", {"hidden_tests": ["t%d.py" % n for n in range(51)]}),
+            ("same name twice", {"hidden_tests": [HIDDEN[0], HIDDEN[0]]}),
+            ("name with a folder", {"hidden_tests": ["../task.json"]}),
+            ("name not in hidden/", {"hidden_tests": ["missing.py"]})):
+        case.refused_run(what, tasks_dir=case.task(**changes))
+    for what, body in (("empty prompt", b""), ("long prompt", b"a" * 65537),
+                       ("prompt that starts with -", b"-p x\n"),
+                       ("prompt not UTF-8", b"\xff\n")):
+        folder = case.task()
+        (folder / TASK_ID / "prompt.md").write_bytes(body)
+        case.refused_run(what, tasks_dir=folder)
+    folder = case.task()
+    (folder / TASK_ID / "start" / "median.py").unlink()
+    case.refused_run("empty start/", tasks_dir=folder)
+    folder = case.task()
+    write(folder / TASK_ID / "start" / "hidden_tests" / "x.py", "x = 1\n")
+    case.refused_run("start/ with hidden_tests", tasks_dir=folder)
+    folder = case.task()
+    write(folder / TASK_ID / "task.json", "{")
+    case.refused_run("task.json that is not JSON", tasks_dir=folder)
+
+
+def case_reject_arm_shape(case: Case) -> None:
+    for what, changes in (("extra key", {"note": "x"}), ("version 2", {"version": 2}),
+                          ("another id", {"id": "other"}), ("args as text", {"args": "-x"}),
+                          ("args with a number", {"args": [1]})):
+        folder = case.arm(**changes)
+        if "id" in changes:
+            (folder / "plain.json").write_text(json.dumps(
+                {"version": 1, "id": "other", "args": [], "plugin_ref": None}), encoding="utf-8")
+        case.refused_run(what, arm="plain", arms_dir=folder)
+
+
+def case_reject_tmp_in_repo(case: Case) -> None:
+    repo = case.root / "harness-repo"
+    (repo / "bench").mkdir(parents=True)
+    (repo / "tmp").mkdir()
+    copy = repo / "bench" / "bench.py"
+    shutil.copyfile(str(case.bench), str(copy))
+    git(repo, "init", "-q")
+    done = case.run(bench=copy, env={"TMPDIR": str(repo / "tmp")})
+    case.rejected(done, "temporary folder inside the harness repository")
+    check(not case.calls(), "the stub was called")
+
+
+def case_report_options(case: Case) -> None:
+    out = case.root / "report.md"
+    case.results.mkdir(parents=True)
+    case.rejected(case.report(out), "no result file")
+    two_results(case)
+    write(out, "kept\n")
+    case.rejected(case.report(out), "--out exists")
+    equal(out.read_text(encoding="utf-8"), "kept\n", "the file of --out")
+    case.rejected(case.report(case.root / "no-folder" / "r.md"), "--out without its folder")
+    case.rejected(case.report(case.root / "r2.md", case.root / "no-results"),
+                  "no results folder")
+
+
+def case_no_plugin(case: Case) -> None:
+    folder = case.arm(args=[], plugin_ref=None)
+    data = case.one_result(case.run(arm="plain", arms_dir=folder))
+    call = case.calls()[0]
+    check("--plugin-dir" not in call["argv"], "argv has --plugin-dir")
+    equal(call["argv"][-2:], ["--max-budget-usd", "1.50"], "end of argv")
+    check(not any(name.startswith("plugin/") for name in call["files"]),
+          "the run folder has a plugin copy")
+    equal((data["plugin_commit"], data["plugin_version"]), (None, None), "plugin keys")
+
+
+def case_session_env(case: Case) -> None:
+    done = case.run(env={"GIT_DIR": str(case.root / "no-git-dir"), "GIT_AUTHOR_NAME": "x",
+                         "OLDPWD": str(case.root), "PWD": str(case.root)},
+                    stdin="not for the session")
+    case.one_result(done)
+    call = case.calls()[0]
+    equal(call["git_names"], [], "GIT_ names of the session")
+    equal(call["oldpwd"], False, "OLDPWD in the session")
+    equal(os.path.realpath(str(call["pwd"])), os.path.realpath(call["cwd"]), "PWD")
+    equal(call["stdin"], "", "stdin of the session")
+    equal(call["branch"], "main", "branch")
+
+
+def case_workspace_git(case: Case) -> None:
+    hooks = case.home / "hooks"
+    for name in ("pre-commit", "commit-msg"):
+        write(hooks / name, "#!/bin/sh\nexit 1\n")
+        (hooks / name).chmod(0o755)
+    write(case.home / ".gitconfig",
+          "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = no-such-gpg\n"
+          "[core]\n\thooksPath = " + hooks.as_posix() + "\n")
+    folder = case.task()
+    write(folder / TASK_ID / "start" / ".gitignore", "median.py\n")
+    case.one_result(case.run("commit", tasks_dir=folder))
+    call = case.calls()[0]
+    equal((call["commits"], call["status"]), ("1", ""), "commits and status")
+    equal((case.stub / "commit.exit").read_text(encoding="utf-8"), "0",
+          "exit code of a commit made by the session")
+
+
+def alive(pid: int) -> bool:
+    try:
+        state = Path("/proc/%d/stat" % pid).read_text(encoding="ascii", errors="replace")
+        return state.rpartition(")")[2].split()[0] not in ("Z", "X")
+    except FileNotFoundError:
+        if Path("/proc/self/stat").exists():
+            return False
+    except OSError:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def case_process_group(case: Case) -> None:
+    done = case.run("background")
+    pid_file = case.stub / "child.pid"
+    check(pid_file.is_file(), f"the stub did not start: {last_line(done.err)}")
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 3
+    while alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left = alive(pid)
+    if left:
+        os.kill(pid, signal.SIGKILL)
+    check(not left, "a process of the session is alive after the run")
+    case.one_result(done)
+
+
+def case_timeout_result(case: Case) -> None:
+    accept(case, "timeout-result", "timeout", 0.19, 2, ("--timeout-s", "1"))
+    check((case.stub / "sigterm").is_file(), "the session did not get SIGTERM first")
+
+
+def case_exit_code(case: Case) -> None:
+    accept(case, "exit-code", "error", 0.24, 2)
+
+
+def case_subtype(case: Case) -> None:
+    accept(case, "subtype", "error", 0.25, 2)
+
+
+def case_stream_numbers(case: Case) -> None:
+    data = case.one_result(case.run("numbers"))
+    equal(data["cost_usd"], None, "a negative cost")
+    equal(data["models"], {
+        "claude-stub-1": {"input_tokens": None, "output_tokens": None,
+                          "cache_read_tokens": None, "cache_creation_tokens": None,
+                          "cost_usd": None},
+        "other": {"input_tokens": 11, "output_tokens": 22, "cache_read_tokens": 33,
+                  "cache_creation_tokens": 44, "cost_usd": None},
+    }, "models with invalid numbers")
+
+
+def case_hidden_symlink(case: Case) -> None:
+    write(case.stub / "outside" / "keep.txt", "keep\n")
+    data = case.one_result(case.run("symlink"))
+    equal(data["hidden_passed"], 2, "hidden_passed")
+    equal(sorted(path.name for path in (case.stub / "outside").iterdir()), ["keep.txt"],
+          "the folder that the link of the session points to")
+
+
+def case_hidden_environment(case: Case) -> None:
+    """The hidden tests get a small environment (J-9) and each file runs on its own."""
+    folder = case.task(hidden_tests=["test_environment.py", "test_no_command.py"])
+    write(folder / TASK_ID / "hidden" / "test_environment.py",
+          "import os\nimport unittest\n\n\n"
+          "class EnvironmentTest(unittest.TestCase):\n"
+          "    def test_small_environment(self):\n"
+          "        for name in ('HOME', 'BENCH_SECRET', 'BENCH_STUB_DIR'):\n"
+          "            self.assertNotIn(name, os.environ)\n")
+    write(folder / TASK_ID / "hidden" / "test_no_command.py",
+          "raise SystemExit('this file fails')\n")
+    data = case.one_result(case.run(tasks_dir=folder, env={"BENCH_SECRET": "x"}))
+    equal((data["hidden_total"], data["hidden_passed"], data["accepted"]), (2, 1, False),
+          "hidden_total, hidden_passed, accepted")
+    case.results = case.root / "again"
+    folder = case.task(test_command=["no-such-test-command", "{file}"])
+    data = case.one_result(case.run(tasks_dir=folder))
+    equal((data["end"], data["hidden_passed"], data["accepted"]), ("finished", 0, False),
+          "a test command that does not start")
+
+
+def case_hidden_not_copied(case: Case) -> None:
+    tasks = case.task()
+    write(case.stub / "hidden_dir.txt", str(tasks / TASK_ID / "hidden"))
+    data = case.one_result(case.run("drop-hidden", tasks_dir=tasks))
+    equal((data["hidden_passed"], data["accepted"]), (None, False), "hidden_passed, accepted")
+    case.nothing_left()
+
+
+def case_result_not_written(case: Case) -> None:
+    done = case.run("many-models")               # a result over the size limit
+    case.rejected(done, "result over the size limit", exit_code=1)
+    equal(len(case.calls()), 1, "calls of the stub")
+    equal(case.result_files(), [], "result files")
+    case.nothing_left()
+
+
+# -- rules found untested by review -----------------------------------------------------------
+
+def case_write_twice(case: Case) -> None:
+    case.results.mkdir()
+    out = case.probe(
+        "import json\nfrom pathlib import Path\n"
+        f"folder = Path({str(case.results)!r})\n"
+        f"data = json.loads({json.dumps(make_result(FIRST_RUN))!r})\n"
+        "path = bench.write_result(folder, data)\n"
+        "first = path.read_bytes()\n"
+        "try:\n"
+        "    bench.write_result(folder, dict(data, cost_usd=9.0))\n"
+        "except OSError:\n"
+        "    print('OSError')\n"
+        "print(path.read_bytes() == first)\n")
+    equal(out.split(), ["OSError", "True"], "second write: error, first file unchanged")
+    equal([path.name for path in case.result_files()], [FIRST_RUN + ".json"], "files")
+
+
+def case_temporary_name(case: Case) -> None:
+    case.results.mkdir()
+    out = case.probe(
+        "import json, os\nfrom pathlib import Path\n"
+        "real = os.rename\n"
+        "def rename(source, target):\n"
+        "    print(Path(source).name)\n"
+        "    real(source, target)\n"
+        "os.rename = rename\n"
+        f"bench.write_result(Path({str(case.results)!r}), "
+        f"json.loads({json.dumps(make_result(FIRST_RUN))!r}))\n")
+    names = out.split()
+    equal(len(names), 1, "calls of os.rename")
+    check(not names[0].endswith(".json"), f"temporary name: {names[0]}")
+
+
+def case_reject_cli(case: Case) -> None:
+    for cli in ("", "'", MISSING_CLI):
+        case.refused_run(f"--cli {cli!r}", cli=cli)
+
+
+def case_cli_not_startable(case: Case) -> None:
+    program = case.root / "broken-cli"
+    program.write_bytes(b"\x00\x01 this is no program\n")
+    program.chmod(0o755)
+    case.rejected(case.run(cli=shlex.quote(str(program))), "CLI with invalid content")
+    check(not case.calls(), "the stub was called")
+    equal(case.result_files(), [], "result files")
+    case.nothing_left()
+
+
+def case_prepare_git_fails(case: Case) -> None:
+    tasks = case.task()
+    write(tasks / TASK_ID / "start" / ".git", "this is no git folder\n")
+    case.refused_run("start/.git that is a text file", tasks_dir=tasks)
+
+
+def gone(case: Case) -> List[int]:
+    """The processes the stub noted that are still alive; they are killed."""
+    pids = [int(word) for word in
+            (case.stub / "session.pids").read_text(encoding="utf-8").split()]
+    deadline = time.monotonic() + 3
+    while any(alive(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left = [pid for pid in pids if alive(pid)]
+    for pid in left:
+        os.kill(pid, signal.SIGKILL)
+    return left
+
+
+def case_kill_after_grace(case: Case) -> None:
+    started = time.monotonic()
+    done = case.run("stubborn", bench=case.patched("bench.KILL_GRACE_S = 1"),
+                    extra=("--timeout-s", "1"))
+    took = time.monotonic() - started
+    check((case.stub / "session.pids").is_file(), f"the stub did not start: {done.err}")
+    equal(gone(case), [], "processes that ignore SIGTERM, still alive")
+    equal(case.one_result(done)["end"], "timeout", "end")
+    check(took < 10, f"the run took {took:.1f} s")
+
+
+def default_signals() -> None:
+    """Undo an ignored signal inherited from the caller (nohup, a background job)."""
+    for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(number, signal.SIG_DFL)
+
+
+def interrupted(case: Case, number: int) -> None:
+    command = case.bench_command(
+        ["run", "--arm", ARM_ID, "--task", TASK_ID, "--max-spend=1.50",
+         "--arms-dir", str(ARMS), "--tasks-dir", str(TASKS),
+         "--results-dir", str(case.results), "--plugin-repo", str(case.plugin())])
+    process = subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, cwd=str(case.root), env=case.environment("hang", None),
+        start_new_session=True, preexec_fn=default_signals)
+    try:
+        ready = case.stub / "ready"
+        deadline = time.monotonic() + 10
+        while not ready.exists() and time.monotonic() < deadline and process.poll() is None:
+            time.sleep(0.02)
+        check(ready.exists(), "the session did not start")
+        process.send_signal(number)
+        code = process.wait(timeout=10)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        left = gone(case) if (case.stub / "session.pids").exists() else []
+    name = signal.Signals(number).name
+    # Python ends an interrupt by the signal itself, which a shell reports as 128 + n too.
+    wanted = (128 + number, -number) if number == signal.SIGINT else (128 + number,)
+    check(code in wanted, f"{name}: exit {code}, want {wanted[0]}")
+    equal(left, [], f"{name}: processes still alive")
+    equal(case.result_files(), [], f"{name}: result files")
+    case.nothing_left()
+    ready.unlink()
+
+
+def case_signal_term(case: Case) -> None:
+    interrupted(case, signal.SIGTERM)
+
+
+def case_signal_hup(case: Case) -> None:
+    interrupted(case, signal.SIGHUP)
+
+
+def case_signal_int(case: Case) -> None:
+    interrupted(case, signal.SIGINT)
+
+
+def case_background_poll(case: Case) -> None:
+    data = case.one_result(case.run("poll"))
+    check((case.stub / "polling").exists(), "the watching process did not start")
+    equal(gone(case), [], "the watching process, still alive")
+    check(not (case.stub / "seen").exists(), "a process of the session saw the hidden tests")
+    equal(data["hidden_passed"], 2, "hidden_passed")
+
+
+def case_hidden_replaced(case: Case) -> None:
+    for scenario in ("readonly-hidden", "file-hidden"):
+        case.results = case.root / scenario
+        data = case.one_result(case.run(scenario))
+        equal((data["hidden_passed"], data["accepted"]), (2, True), scenario)
+        case.nothing_left()
+
+
+def case_hidden_timeout(case: Case) -> None:
+    tasks = case.task(hidden_tests=[HIDDEN[0], "test_slow.py"])
+    write(tasks / TASK_ID / "hidden" / "test_slow.py",
+          "import time\nimport unittest\n\n\n"
+          "class SlowTest(unittest.TestCase):\n"
+          "    def test_slow(self):\n"
+          "        time.sleep(8)\n")
+    data = case.one_result(case.run(tasks_dir=tasks,
+                                    bench=case.patched("bench.TEST_TIMEOUT_S = 1")))
+    equal((data["hidden_passed"], data["accepted"]), (1, False), "hidden_passed, accepted")
+
+
+def case_hidden_env_exact(case: Case) -> None:
+    # The interpreter itself, not `python3`: a version manager's shim adds names of its own.
+    tasks = case.task(test_command=[sys.executable, "-B", "-m", "unittest", "{file}"],
+                      hidden_tests=["test_names.py"])
+    write(tasks / TASK_ID / "hidden" / "test_names.py",
+          "import os\nimport unittest\n\n\n"
+          "class NamesTest(unittest.TestCase):\n"
+          "    def test_names(self):\n"
+          "        self.assertEqual(sorted(set(os.environ) - {'LC_CTYPE'}),\n"
+          "                         ['LANG', 'LC_ALL', 'PATH', 'TMPDIR'])\n")
+    data = case.one_result(case.run(tasks_dir=tasks, env={
+        "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "BENCH_SECRET": "x"}))
+    equal(data["hidden_passed"], 1, "hidden tests get PATH, LANG, LC_ALL and TMPDIR only")
+
+
+def case_budget_text(case: Case) -> None:
+    data = case.one_result(case.run(max_spend="1.5"))
+    argv = case.calls()[0]["argv"]
+    equal(argv[argv.index("--max-budget-usd") + 1], "1.5", "--max-budget-usd")
+    equal(data["budget_usd"], 1.5, "budget_usd")
+
+
+def case_defaults(case: Case) -> None:
+    """Without the optional flags of 5.1: `claude` and the folders next to bench.py."""
+    repo = case.root / "harness-repo"
+    write(repo / "bench" / "bench.py", case.bench.read_text(encoding="utf-8"))
+    shutil.copyfile(str(HERE / ".gitignore"), str(repo / "bench" / ".gitignore"))
+    write(repo / ".claude-plugin" / "plugin.json", '{"version": "1.2.3"}')
+    write(repo / "bench" / "arms" / (ARM_ID + ".json"),
+          (ARMS / (ARM_ID + ".json")).read_text(encoding="utf-8"))
+    shutil.copytree(str(SAMPLE), str(repo / "bench" / "tasks" / TASK_ID))
+    git(repo, "init", "-q")
+    git(repo, "add", "--all", "--force")
+    git(repo, "commit", "-q", "-m", "harness")
+    before = git(repo, "status", "--porcelain", "--untracked-files=all")
+    seen = case.root / "timeout.txt"
+    script = case.patched(
+        "real = bench.run_session\n"
+        "def run_session(argv, workspace, stream, timeout_s):\n"
+        f"    open({str(seen)!r}, 'w').write(str(timeout_s))\n"
+        "    return real(argv, workspace, stream, timeout_s)\n"
+        "bench.run_session = run_session", repo / "bench" / "bench.py")
+    case.results = repo / "bench" / "results"
+    done = case.call(["run", "--arm", ARM_ID, "--task", TASK_ID, "--max-spend=1.50"],
+                     bench=script, cli=None)
+    data = case.one_result(done)
+    equal(len(case.calls()), 1, "calls of the fake claude")
+    equal(seen.read_text(encoding="utf-8"), "7200", "default --timeout-s")
+    equal((data["plugin_version"], data["plugin_commit"]),
+          ("1.2.3", git(repo, "rev-parse", "HEAD")), "default --plugin-repo")
+    out = case.root / "defaults.md"
+    done = case.call(["report", "--out", str(out)], bench=repo / "bench" / "bench.py")
+    check(done.code == 0 and out.is_file(),
+          f"report with the default folder: exit {done.code}: {last_line(done.err)}")
+    equal(git(repo, "status", "--porcelain", "--untracked-files=all"), before,
+          "git status of the harness repository")
+
+
+def case_no_is_error(case: Case) -> None:
+    accept(case, "no-is-error", "error", 0.26, 2)
+
+
+def case_harness_git_config(case: Case) -> None:
+    template = case.home / "template"
+    write(template / "bench-marker", "from the person's template\n")
+    write(case.home / ".gitconfig",
+          "[init]\n\ttemplateDir = " + template.as_posix() + "\n")
+    write(case.home / ".config" / "git" / "attributes",
+          "*.md text eol=crlf\nplugin.json export-ignore\n")
+    repo = case.plugin()
+    # The attributes do change an archive when git reads them, so the check below can fail.
+    env = dict(git_env(), HOME=str(case.home))
+    env.pop("XDG_CONFIG_HOME", None)
+    archive = subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=str(repo),
+                             env=env, capture_output=True, timeout=GIT_TIMEOUT_S).stdout
+    check(b"A skill of the plugin.\r\n" in archive, "self-test setup: attributes not read")
+    data = case.one_result(case.run())
+    call = case.calls()[0]
+    equal(call["template_marker"], False, "the person's init.templateDir was used")
+    equal(call["files"].get("plugin/skills/a.md"), sha(repo / "skills" / "a.md"),
+          "content of plugin/skills/a.md")
+    equal(data["plugin_version"], "9.9.9", "plugin.json of the copy")
+
+
+def case_reject_names(case: Case) -> None:
+    long_id = "a" * 41
+    case.refused_run("arm id of 41 characters", arm=long_id, arms_dir=case.arm(long_id))
+    case.refused_run("task id of 41 characters", task=long_id, tasks_dir=case.task(long_id))
+    for name in (".x.py", "-x.py", "a b.py"):
+        tasks = case.task(hidden_tests=[name])
+        write(tasks / TASK_ID / "hidden" / name, "x = 1\n")
+        case.refused_run(f"hidden test name {name!r}", tasks_dir=tasks)
+
+
+def case_reject_nested_hidden(case: Case) -> None:
+    for what, path in (("folder", "sub/hidden_tests/x.py"), ("file", "sub/hidden_tests")):
+        tasks = case.task()
+        write(tasks / TASK_ID / "start" / path, "x = 1\n")
+        case.refused_run(f"start/ with a nested hidden_tests {what}", tasks_dir=tasks)
+
+
+def case_reject_missing_key(case: Case) -> None:
+    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None}
+    folder = case.arm()
+    for key in arm:
+        write(folder / "plain.json",
+              json.dumps({name: value for name, value in arm.items() if name != key}))
+        case.refused_run(f"arm without {key}", arm="plain", arms_dir=folder)
+    write(folder / "plain.json", "{")
+    case.refused_run("arm file that is not JSON", arm="plain", arms_dir=folder)
+    spec = json.loads((SAMPLE / "task.json").read_text(encoding="utf-8"))
+    tasks = case.task()
+    for key in spec:
+        write(tasks / TASK_ID / "task.json",
+              json.dumps({name: value for name, value in spec.items() if name != key}))
+        case.refused_run(f"task.json without {key}", tasks_dir=tasks)
+
+
+def case_parse_result(case: Case) -> None:
+    good = make_result(FIRST_RUN)
+    model = good["models"]["claude-stub-1"]
+
+    def changed(**changes: Any) -> Dict[str, Any]:
+        return dict(good, **changes)
+
+    def with_model(values: Dict[str, Any]) -> Dict[str, Any]:
+        return changed(models={"claude-stub-1": values})
+
+    variants = {
+        "wall_s 1.25": changed(wall_s=1.25),
+        "wall_s true": changed(wall_s=True),
+        "wall_s negative": changed(wall_s=-1.0),
+        "cost_usd true": changed(cost_usd=True),
+        "hidden_total true": changed(hidden_total=True, hidden_passed=1),
+        "hidden_passed true": changed(hidden_passed=True, accepted=False),
+        "hidden_passed negative": changed(hidden_passed=-1, accepted=False),
+        "tokens true": with_model(dict(model, input_tokens=True)),
+        "tokens negative": with_model(dict(model, output_tokens=-1)),
+        "model without a key": with_model(
+            {key: value for key, value in model.items() if key != "cost_usd"}),
+        "started_at 2026-02-30": changed(started_at="2026-02-30T00:00:00Z"),
+        "uppercase commit": changed(plugin_commit="A" * 40),
+    }
+    out = case.probe(
+        "import json\n"
+        f"variants = json.loads({json.dumps(dict(variants, valid=good))!r})\n"
+        "for name, data in variants.items():\n"
+        "    try:\n"
+        f"        bench.parse_result(json.dumps(data).encode(), {FIRST_RUN!r})\n"
+        "    except bench.BenchError:\n"
+        "        continue\n"
+        "    print(name)\n")
+    equal(out.splitlines(), ["valid"], "results that parse_result accepts")
+
+
+def case_import_quiet(case: Case) -> None:
+    before = sorted(path.name for path in case.root.iterdir())
+    equal(case.probe(""), "", "output of importing bench.py")
+    equal(sorted(path.name for path in case.root.iterdir()),
+          sorted(before + ["probe.py"]), "files after importing bench.py")
+
+
+def case_selftest_options(case: Case) -> None:
+    for option in (("--bench", str(case.root / "no-file")), ("--only", "no-such-case")):
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(Path(__file__).resolve()), *option],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=BENCH_TIMEOUT_S)
+        equal(done.returncode, 2, f"exit of the self-test with {option[0]}")
+
+
+def case_lint_files(case: Case) -> None:
+    """Check 24 on a tree with an unparsable harness and no self-test (so none is run)."""
+    root = case.root / "tree"
+    write(root / "bench" / "bench.py", "def broken(:\n")
+    out = case.probe(
+        "from pathlib import Path\n"
+        f"spec = importlib.util.spec_from_file_location('lint', {str(LINT)!r})\n"
+        "lint = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = lint\n"
+        "spec.loader.exec_module(lint)\n"
+        f"lint.check_bench_contract(Path({str(root)!r}))\n"
+        "print('\\n'.join(lint.problems))\n")
+    equal(out.splitlines(), [
+        "bench/bench.py:1: bench contract: does not parse as Python 3.8",
+        "bench/selftest.py:1: bench contract: missing or unreadable",
+    ], "lines of check 24")
+
+
+def case_unreadable_folders(case: Case) -> None:
+    if os.geteuid() == 0:
+        raise Skipped("root can read any folder")
+    folder = case.arm()
+    folder.chmod(0)
+    case.refused_run("unreadable --arms-dir", arm="plain", arms_dir=folder)
+    two_results(case)
+    locked = case.root / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    case.rejected(case.report(locked / "r.md"), "unreadable --out folder")
+    case.rejected(case.report(locked / "sub" / "r.md"), "--out below an unreadable folder")
+
+
+def case_report_write_fails(case: Case) -> None:
+    two_results(case)
+    out = case.root / "report.md"
+    # A file size limit: the report is longer than it, the error line is shorter.
+    script = case.patched(
+        "import resource, signal\n"
+        "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (200, 200))")
+    case.rejected(case.report(out, bench=script), "a report that cannot be written")
+    check(not out.exists(), "a partial report is left")
+
+
+CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
+    ("run-result", case_run_result),
+    ("report", case_report),
+    ("isolation", case_isolation),
+    ("accept-pass", case_accept_pass),
+    ("accept-wrong", case_accept_wrong),
+    ("accept-error", case_accept_error),
+    ("accept-budget", case_accept_budget),
+    ("accept-no-result", case_accept_no_result),
+    ("accept-timeout", case_accept_timeout),
+    ("privacy", case_privacy),
+    ("report-rejects", case_report_rejects),
+    ("reject-max-spend", case_reject_max_spend),
+    ("reject-task", case_reject_task),
+    ("reject-arm", case_reject_arm),
+    ("reject-arm-flag", case_reject_arm_flag),
+    ("reject-ref", case_reject_ref),
+    ("fixtures", case_fixtures),
+    ("reject-options", case_reject_options),
+    ("reject-task-shape", case_reject_task_shape),
+    ("reject-arm-shape", case_reject_arm_shape),
+    ("reject-tmp-in-repo", case_reject_tmp_in_repo),
+    ("report-options", case_report_options),
+    ("no-plugin", case_no_plugin),
+    ("session-env", case_session_env),
+    ("workspace-git", case_workspace_git),
+    ("process-group", case_process_group),
+    ("timeout-result", case_timeout_result),
+    ("exit-code", case_exit_code),
+    ("subtype", case_subtype),
+    ("stream-numbers", case_stream_numbers),
+    ("hidden-symlink", case_hidden_symlink),
+    ("hidden-environment", case_hidden_environment),
+    ("hidden-not-copied", case_hidden_not_copied),
+    ("result-not-written", case_result_not_written),
+    ("write-twice", case_write_twice),
+    ("temporary-name", case_temporary_name),
+    ("reject-cli", case_reject_cli),
+    ("cli-not-startable", case_cli_not_startable),
+    ("prepare-git-fails", case_prepare_git_fails),
+    ("kill-after-grace", case_kill_after_grace),
+    ("signal-term", case_signal_term),
+    ("signal-hup", case_signal_hup),
+    ("signal-int", case_signal_int),
+    ("background-poll", case_background_poll),
+    ("hidden-replaced", case_hidden_replaced),
+    ("hidden-timeout", case_hidden_timeout),
+    ("hidden-env-exact", case_hidden_env_exact),
+    ("budget-text", case_budget_text),
+    ("defaults", case_defaults),
+    ("no-is-error", case_no_is_error),
+    ("harness-git-config", case_harness_git_config),
+    ("reject-names", case_reject_names),
+    ("reject-nested-hidden", case_reject_nested_hidden),
+    ("reject-missing-key", case_reject_missing_key),
+    ("parse-result", case_parse_result),
+    ("import-quiet", case_import_quiet),
+    ("selftest-options", case_selftest_options),
+    ("lint-files", case_lint_files),
+    ("unreadable-folders", case_unreadable_folders),
+    ("report-write-fails", case_report_write_fails),
+)
+
+
+def unlock(folder: str) -> None:
+    """Give back the write permission that a case or its session took, for the removal."""
+    for current, folders, _ in os.walk(folder):
+        for name in folders:
+            path = os.path.join(current, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+
+
+def run_case(name: str, function: Callable[[Case], None], bench: Path) -> bool:
+    """Run one case in its own temporary folder and print its line."""
+    detail = None
+    folder = tempfile.mkdtemp(prefix="bench-selftest-")
+    try:
+        function(Case(bench, Path(folder).resolve()))
+    except Skipped as reason:
+        print(f"{name}: skipped ({reason})", flush=True)
+        return True
+    except Failed as error:
+        detail = clip(str(error), 400)
+    except Exception as error:                  # an exception in a case is a failed case
+        detail = clip(f"{type(error).__name__}: {error}", 400)
+    finally:
+        unlock(folder)
+        shutil.rmtree(folder, ignore_errors=True)
+    print(f"{name}: ok" if detail is None else f"{name}: FAILED {detail}", flush=True)
+    return detail is None
+
+
+def mutant(bench: Path) -> bool:
+    """A harness that copies the hidden tests before the session must fail `isolation`, and
+    the same wrapper without the early copy must pass it."""
+    detail = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="bench-mutant-") as folder:
+            outcomes = []
+            for early in (False, True):
+                script = Path(folder) / ("early.py" if early else "control.py")
+                write(script, WRAPPER.format(early=early, bench=repr(str(bench))))
+                done = subprocess.run(
+                    [sys.executable, "-I", "-B", str(Path(__file__).resolve()),
+                     "--bench", str(script), "--only", "isolation"],
+                    stdin=subprocess.DEVNULL, capture_output=True, timeout=MUTANT_TIMEOUT_S)
+                outcomes.append((done.returncode,
+                                 done.stdout.decode("utf-8", errors="replace")))
+            (control_code, control_out), (code, out) = outcomes
+            if control_code != 0:
+                detail = "control run without the early copy did not pass: " + clip(control_out)
+            elif code != 1 or not any(line.startswith("isolation: FAILED")
+                                      for line in out.splitlines()):
+                detail = f"the early copy was not detected (exit {code}): {clip(out)}"
+    except Exception as error:
+        detail = clip(f"{type(error).__name__}: {error}")
+    print(f"{MUTANT}: ok" if detail is None else f"{MUTANT}: FAILED {detail}", flush=True)
+    return detail is None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Offline self-test of bench/bench.py.",
+                                     allow_abbrev=False)
+    parser.add_argument("--bench", default=str(HERE / "bench.py"))
+    parser.add_argument("--only", choices=[name for name, _ in CASES])
+    options = parser.parse_args()
+    bench = Path(options.bench).resolve()
+    if not bench.is_file():
+        parser.error("--bench is not a file")
+    results = [run_case(name, function, bench) for name, function in CASES
+               if options.only in (None, name)]
+    if options.only is None:
+        results.append(mutant(bench))
+    failed = results.count(False)
+    print(f"cases: {len(results)}; failed: {failed}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

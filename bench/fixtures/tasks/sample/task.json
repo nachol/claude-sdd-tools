@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "sample",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["test_median_basic.py", "test_median_edges.py"]
+}
