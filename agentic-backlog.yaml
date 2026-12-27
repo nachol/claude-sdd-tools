@@ -29,6 +29,7 @@ commands:
       - "hooks/"
       - "specs/"
       - "odd/"
+      - "bench/"
       - "README.md"
       - "CLAUDE.md"
       - "backlog.md"
