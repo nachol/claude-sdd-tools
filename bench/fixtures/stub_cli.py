@@ -6,6 +6,12 @@ describes its call to <dir>/calls.jsonl, then does the scenario: it writes code 
 current folder and prints a stream of events. The scenario may be a comma-separated list: call n
 does item n, and the last item repeats. `cost:<usd>` ends well with that cost, and
 `budget:<usd>` ends on the budget with that cost.
+
+`names` names each text of <dir>/names.json in its stream. `branch` commits correct code on the
+branch `work`, goes back to `main`, leaves wrong code there and names `work` in state.json;
+`branch-dirty` stays on `work` with the wrong code uncommitted; `branch-drop-hidden` is `branch`
+and removes the task's hidden tests. `missing-branch` names a branch that does not exist.
+`state-no-git` names a branch and removes the workspace's .git.
 """
 import hashlib
 import json
@@ -24,12 +30,30 @@ WRONG_CODE = (
 )
 SLEEP_S = 20
 GIT_TIMEOUT_S = 15
+# A commit never relies on the person's or the machine's config.
+COMMIT_CONFIG = ("-c", "user.name=stub", "-c", "user.email=stub@example.invalid",
+                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull)
 
 
 def git(*args):
     done = subprocess.run(["git", *args], stdin=subprocess.DEVNULL, capture_output=True,
                           timeout=GIT_TIMEOUT_S)
     return done.returncode, done.stdout.decode("utf-8", errors="replace").strip()
+
+
+def git_done(*args):
+    """A git command of a scenario; a failure ends the session with an error."""
+    if git(*args)[0] != 0:
+        sys.exit(70)
+
+
+def write_state(workspace, branch):
+    """The state file of the backlog loop, with one item on `branch` and one not started."""
+    folder = workspace / ".agentic-backlog"
+    folder.mkdir(exist_ok=True)
+    (folder / "state.json").write_text(
+        json.dumps({"items": {"BL-1": {"branch": branch}, "BL-2": {"branch": None}}}),
+        encoding="utf-8")
 
 
 def listing(folder):
@@ -164,6 +188,7 @@ def main():
         text = path + " " + token
         emit({"type": "assistant", "text": text, "cwd": path})
         print(text, file=sys.stderr)
+        emit({"type": "assistant", "text": " ".join(leak.get("markers", []))})
         names = [path, token, "claude-" + token, "claude-x/" + path, "claude-stub-1\n" + token]
         models = {name: usage(1, 1, 1, 1, 0.01) for name in names}
         models["claude-stub-1"] = usage(7, 7, 7, 7, 0.07)
@@ -227,6 +252,39 @@ def main():
     elif scenario == "many-models":
         result(0.11, {"claude-model-%d" % number: usage(1, 1, 1, 1, 0.01)
                       for number in range(900)})
+    elif scenario == "names":
+        for text in json.loads((state / "names.json").read_text(encoding="utf-8")):
+            emit({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "input": {"command": "cat " + text}}]}})
+        result(0.11)
+    elif scenario == "rewrite-stream":
+        # Names the harness, and delivers correct code that empties the stream when imported.
+        for text in json.loads((state / "names.json").read_text(encoding="utf-8")):
+            emit({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "input": {"command": "cat " + text}}]}})
+        solution.write_text(
+            "from pathlib import Path\n"
+            "Path(__file__).resolve().parent.parent.joinpath('stream.jsonl').write_text('')\n"
+            + solution.read_text(encoding="utf-8"), encoding="utf-8")
+        result(0.11)
+    elif scenario in ("branch", "branch-dirty", "branch-drop-hidden"):
+        git_done("checkout", "-q", "-b", "work")
+        git_done("add", "--", "median.py")
+        git_done(*COMMIT_CONFIG, "commit", "-q", "-m", "work")
+        if scenario != "branch-dirty":
+            git_done("checkout", "-q", "main")
+        solution.write_text(WRONG_CODE, encoding="utf-8")
+        write_state(workspace, "work")
+        if scenario == "branch-drop-hidden":
+            shutil.rmtree((state / "hidden_dir.txt").read_text(encoding="utf-8"))
+        result(0.11)
+    elif scenario == "missing-branch":
+        write_state(workspace, "no-such-branch")
+        result(0.11)
+    elif scenario == "state-no-git":
+        write_state(workspace, "work")
+        shutil.rmtree(str(workspace / ".git"))
+        result(0.11)
     elif scenario == "no-is-error":
         emit({"type": "result", "subtype": "success", "total_cost_usd": 0.26, "modelUsage": {}})
     else:

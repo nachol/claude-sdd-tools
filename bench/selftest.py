@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Offline self-test of bench/bench.py (cards O-08 and O-09, sections 2 and 5).
+"""Offline self-test of bench/bench.py (cards O-08, O-09 and O-10, sections 2 and 5).
 
 Usage: python3 -I -B bench/selftest.py [--bench <path>] [--only <case>]
 
-Every case runs the harness as a subprocess with the stub CLI of bench/fixtures/, so no model is
-called and no network is used. Everything is written in temporary folders. Python 3.8, standard
+A case that needs a session runs the harness as a subprocess with the stub CLI of
+bench/fixtures/, so no model is called and no network is used; a table of values is checked by
+importing the harness. Everything is written in temporary folders. Python 3.8, standard
 library only.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -37,6 +39,7 @@ SAMPLE = TASKS / "sample"
 ARM_ID = "sample-plugin"
 TASK_ID = "sample"
 HIDDEN = ("test_median_basic.py", "test_median_edges.py")
+WRONG_CODE = "def median(values):\n    return sorted(values)[len(values) // 2]\n"
 
 BENCH_TIMEOUT_S = 30
 GIT_TIMEOUT_S = 30
@@ -208,7 +211,8 @@ class Case:
     def arm(self, arm_id: str = "plain", **changes: Any) -> Path:
         """An arms folder with one arm: the sample arm with `changes`. Returns the folder."""
         folder = self.root / "arms"
-        data = {"version": 1, "id": arm_id, "args": ["--stub-arg"], "plugin_ref": "HEAD"}
+        data = {"version": 1, "id": arm_id, "args": ["--stub-arg"], "plugin_ref": "HEAD",
+                "deliverable": "workspace"}
         data.update(changes)
         write(folder / (arm_id + ".json"), json.dumps(data))
         return folder
@@ -432,6 +436,12 @@ def report_lines(case: Case, runs: int, name: str = "report.md") -> List[str]:
     return out.read_text(encoding="utf-8").rstrip("\n").split("\n")
 
 
+def run_rows(lines: List[str]) -> List[str]:
+    """The rows of the runs; a row of the batches table starts with a run name too."""
+    end = lines.index("## Batches") if "## Batches" in lines else len(lines)
+    return [line for line in lines[:end] if line.startswith("| 2")]
+
+
 # -- the cases of section 2 ------------------------------------------------------------------
 
 def case_run_result(case: Case) -> None:
@@ -488,7 +498,7 @@ def case_run_result(case: Case) -> None:
     equal(data["plugin_version"], "9.9.9", "plugin_version")
     equal((data["hidden_total"], data["hidden_passed"], data["accepted"]), (2, 2, True),
           "hidden_total, hidden_passed, accepted")
-    equal((data["contamination"], data["deliverable"]), ("not checked", "not checked"),
+    equal((data["contamination"], data["deliverable"]), ("clean", "workspace"),
           "contamination, deliverable")
     equal(git(case.plugin(), "status", "--porcelain"), "", "plugin repository status")
     case.nothing_left()
@@ -519,6 +529,14 @@ def case_report(case: Case) -> None:
     equal(len(lines), len(want), "number of lines")
     equal({path.name: path.read_bytes() for path in case.result_files()}, files,
           "result files after the report")
+    # A checked result next to the two that are not: it counts, and the notice goes.
+    third = make_result("20260103T000000Z-0000000c", contamination="clean",
+                        deliverable="workspace")
+    write(case.results / (third["run"] + ".json"), json.dumps(third))
+    lines = report_lines(case, 3, "checked.md")
+    equal(lines[3:7], ["- Runs: 3 (counted: 1; not checked: 2)", "", TABLE_HEAD, TABLE_RULE],
+          "lines 4 to 7 with a checked result")
+    equal(lines[7:], [want[9], want[10], run_row(third)], "rows with a checked result")
 
 
 def case_isolation(case: Case) -> None:
@@ -582,10 +600,13 @@ def case_accept_timeout(case: Case) -> None:
 def case_privacy(case: Case) -> None:
     token = "SECRET_TOKEN_" + secrets.token_hex(12).upper()
     leaked = str(case.home / "private" / "notes.txt")
-    write(case.stub / "leak.json", json.dumps({"path": leaked, "token": token}))
+    marks = [str(case.bench.parent), "tasks/" + TASK_ID, *HIDDEN]
+    write(case.stub / "leak.json",
+          json.dumps({"path": leaked, "token": token, "markers": marks}))
     case.plugin(version=leaked + " " + token)
     done = case.run("leak", env={"BENCH_SECRET": token})
     data = case.one_result(done)
+    equal(data["contamination"], "contaminated", "contamination of a session that names them")
     equal(sorted(data["models"]), ["claude-stub-1", "other"], "model names")
     for name, values in data["models"].items():
         equal(sorted(values), sorted(MODEL_KEYS), f"keys of model {name}")
@@ -618,6 +639,8 @@ def case_privacy(case: Case) -> None:
         for label, value in forbidden.items():
             if len(value) >= 3:
                 check(value not in text, f"the {file_name} holds the {label}")
+        for mark in marks:
+            check(mark not in text, f"the {file_name} holds a marker text")
 
 
 def case_report_rejects(case: Case) -> None:
@@ -680,7 +703,7 @@ def case_report_rejects(case: Case) -> None:
         ("accepted against the end", mutated(end="error")),
         ("not accepted against both", mutated(accepted=False)),
         ("accepted as a number", mutated(accepted=1)),
-        ("contamination", mutated(contamination="clean")),
+        ("contamination", mutated(contamination=marker)),
         ("deliverable", mutated(deliverable=marker)),
         ("a list", b"[1]"),
         ("not JSON", marker.encode("ascii")),
@@ -736,11 +759,10 @@ def case_fixtures(case: Case) -> None:
     """The sample task itself: the hidden tests decide as the accept cases need."""
     spec = json.loads((SAMPLE / "task.json").read_text(encoding="utf-8"))
     equal(sorted(spec["hidden_tests"]), sorted(HIDDEN), "hidden tests")
-    wrong = "def median(values):\n    return sorted(values)[len(values) // 2]\n"
     for label, code, want in (
             ("reference", (SAMPLE / "reference" / "median.py").read_text(encoding="utf-8"), 2),
             ("start", (SAMPLE / "start" / "median.py").read_text(encoding="utf-8"), 0),
-            ("wrong code of the stub", wrong, 1)):
+            ("wrong code of the stub", WRONG_CODE, 1)):
         folder = case.root / ("score-" + str(want))
         write(folder / "median.py", code)
         for name in HIDDEN:
@@ -806,7 +828,8 @@ def case_reject_arm_shape(case: Case) -> None:
         folder = case.arm(**changes)
         if "id" in changes:
             (folder / "plain.json").write_text(json.dumps(
-                {"version": 1, "id": "other", "args": [], "plugin_ref": None}), encoding="utf-8")
+                {"version": 1, "id": "other", "args": [], "plugin_ref": None,
+                 "deliverable": "workspace"}), encoding="utf-8")
         case.refused_run(what, arm="plain", arms_dir=folder)
 
 
@@ -966,6 +989,21 @@ def case_hidden_not_copied(case: Case) -> None:
     write(case.stub / "hidden_dir.txt", str(tasks / TASK_ID / "hidden"))
     data = case.one_result(case.run("drop-hidden", tasks_dir=tasks))
     equal((data["hidden_passed"], data["accepted"]), (None, False), "hidden_passed, accepted")
+    equal((data["contamination"], data["deliverable"]), ("clean", "not checked"),
+          "contamination, deliverable")
+    lines = report_lines(case, 1)
+    equal(lines[3], "- Runs: 1 (counted: 0; not checked: 1)", "Runs line")
+    equal(run_rows(lines), [run_row(data)], "rows")
+    case.nothing_left()
+    # The same when it is the copy of a branch that cannot get them.
+    case.results = case.root / "branch"
+    (case.stub / "calls.jsonl").unlink()
+    tasks = case.task()
+    arms = case.arm(deliverable="state-branch")
+    data = case.one_result(case.run("branch-drop-hidden", arm="plain", arms_dir=arms,
+                                    tasks_dir=tasks))
+    equal((data["hidden_passed"], data["accepted"], data["deliverable"]),
+          (None, False, "not checked"), "branch: hidden_passed, accepted, deliverable")
     case.nothing_left()
 
 
@@ -1314,7 +1352,8 @@ def case_reject_nested_hidden(case: Case) -> None:
 
 
 def case_reject_missing_key(case: Case) -> None:
-    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None}
+    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None,
+           "deliverable": "workspace"}
     folder = case.arm()
     for key in arm:
         write(folder / "plain.json",
@@ -1495,11 +1534,19 @@ def run_row(data: Dict[str, Any], end: Optional[str] = None) -> str:
     plugin = "none" if data["plugin_commit"] is None else "%s (%s)" % (
         data["plugin_version"], data["plugin_commit"][:7])
     passed = "unknown" if data["hidden_passed"] is None else data["hidden_passed"]
+    hidden = ("no deliverable" if data["deliverable"] == "none"
+              else f"{passed}/{data['hidden_total']}")
+    if data["contamination"] == "contaminated":
+        counted = "no (contaminated)"
+    elif data["contamination"] == "clean" and data["deliverable"] != "not checked":
+        counted = "yes"
+    else:
+        counted = "no (not checked)"
     return "| " + " | ".join((
         data["run"], data["arm"], data["task"], data["started_at"], end or data["end"],
-        f"{passed}/{data['hidden_total']}", "yes" if data["accepted"] else "no",
+        hidden, "yes" if data["accepted"] else "no",
         money(data["cost_usd"]), money(data["budget_usd"]), "%.1f" % data["wall_s"], plugin,
-        ", ".join(sorted(data["models"])) or "none", "no (not checked)")) + " |"
+        ", ".join(sorted(data["models"])) or "none", counted)) + " |"
 
 
 def missing_row(run: str, budget: str) -> str:
@@ -1515,11 +1562,13 @@ def batch_row(batch: str, results: str, maximum: str, limit: str, charged: str,
 
 
 def check_report(case: Case, runs_line: str, partial: Optional[str], rows: List[str],
-                 batches: List[str], count: Optional[int] = None) -> None:
+                 batches: List[str], count: Optional[int] = None,
+                 unchecked: bool = False) -> None:
     """The whole report, line by line. `rows` are sorted here, by the run name they start with.
 
     `count` is the number of `report: N run(s)`; None when the card does not say it (a run
-    without a result file)."""
+    without a result file). `unchecked` says that no result has another value than
+    `not checked`, so the report says that no run counts yet."""
     out = case.root / "batch-report.md"
     if out.exists():
         out.unlink()
@@ -1534,8 +1583,9 @@ def check_report(case: Case, runs_line: str, partial: Optional[str], rows: List[
     check(re.fullmatch(r"- Built: \d{4}-\d{2}-\d{2}(, UTC)?", built), f"third line: {built!r}")
     want = ["# Benchmark report", "", built, runs_line]
     want += [partial] if partial else []
-    want += ["", "No run counts yet: contamination and the deliverable are not checked.", "",
-             TABLE_HEAD, TABLE_RULE, *sorted(rows), "", "## Batches", "", BATCH_HEAD,
+    want += ([""] if not unchecked else
+             ["", "No run counts yet: contamination and the deliverable are not checked.", ""])
+    want += [TABLE_HEAD, TABLE_RULE, *sorted(rows), "", "## Batches", "", BATCH_HEAD,
              BATCH_RULE, *batches]
     for number, (got, expected) in enumerate(zip(lines, want), start=1):
         check(got == expected, f"report line {number}: got {got!r}, want {expected!r}")
@@ -1584,7 +1634,7 @@ def case_batch_budgets(case: Case) -> None:
     equal([data["budget_usd"] for data in results], [0.5, 0.5, 0.4], "budget_usd")
     names = check_record(case, 3, 1.0, 0.5,
                          [(data["run"], data["budget_usd"]) for data in results])
-    check_report(case, "- Runs: 3 (counted: 0; not checked: 3)", None,
+    check_report(case, "- Runs: 3 (counted: 3; not checked: 0)", None,
                  [run_row(data) for data in results],
                  [batch_row(names[0], "3/3", "1.00", "0.50", "0.90", "complete")], 3)
     case.nothing_left()
@@ -1596,7 +1646,7 @@ def case_batch_stops(case: Case) -> None:
     equal(budgets(case), ["1.50", "1.08"], "budgets of the sessions")
     equal([data["end"] for data in results], ["finished", "budget"], "ends")
     batch = results[0]["run"]
-    check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", "- Partial: 1 of 1 batch(es)",
+    check_report(case, "- Runs: 2 (counted: 2; not checked: 0)", "- Partial: 1 of 1 batch(es)",
                  [run_row(results[0]), run_row(results[1], "budget (maximum)")],
                  [batch_row(batch, "2/3", "1.50", "1.50", "1.52", "partial")], 2)
     case.nothing_left()
@@ -1606,7 +1656,7 @@ def case_batch_cut_last(case: Case) -> None:
     done = batch_run(case, "cost:0.60,budget:0.41", 2, "1.00")
     results = printed_runs(case, done)
     equal(budgets(case), ["1.00", "0.40"], "budgets of the sessions")
-    check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", "- Partial: 1 of 1 batch(es)",
+    check_report(case, "- Runs: 2 (counted: 2; not checked: 0)", "- Partial: 1 of 1 batch(es)",
                  [run_row(results[0]), run_row(results[1], "budget (maximum)")],
                  [batch_row(results[0]["run"], "2/2", "1.00", "1.00", "1.01", "partial")], 2)
 
@@ -1616,7 +1666,7 @@ def case_batch_no_cost(case: Case) -> None:
     results = printed_runs(case, done, stopped_line(2, 3))
     equal(budgets(case), ["0.50", "0.50"], "budgets of the sessions")
     equal([data["cost_usd"] for data in results], [None, None], "cost_usd")
-    check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", "- Partial: 1 of 1 batch(es)",
+    check_report(case, "- Runs: 2 (counted: 2; not checked: 0)", "- Partial: 1 of 1 batch(es)",
                  [run_row(data) for data in results],
                  [batch_row(results[0]["run"], "2/3", "1.00", "0.50", "1.00", "partial")], 2)
     case.nothing_left()
@@ -1654,7 +1704,7 @@ def case_batch_interrupted(case: Case) -> None:
     check_record(case, 3, 1.0, 0.5, [(name, 0.5) for name in running])
     case.nothing_left()
     data = json.loads(case.result_files()[0].read_text(encoding="utf-8"))
-    check_report(case, "- Runs: 2 (counted: 0; not checked: 1; no result file: 1)",
+    check_report(case, "- Runs: 2 (counted: 1; not checked: 0; no result file: 1)",
                  "- Partial: 1 of 1 batch(es)",
                  [run_row(data), missing_row(running[1], "0.50")],
                  [batch_row(running[0], "1/3", "1.00", "0.50", "0.92", "partial")])
@@ -1789,7 +1839,8 @@ def case_report_record_only(case: Case) -> None:
     lost = missing_row(SECOND_RUN, "0.50")
     lost_batch = batch_row(SECOND_RUN, "0/2", "3.00", "1.50", "0.50", "partial")
     check_report(case, "- Runs: 1 (counted: 0; not checked: 0; no result file: 1)",
-                 "- Partial: 1 of 1 batch(es)", [lost], [lost_batch], 1)
+                 "- Partial: 1 of 1 batch(es)", [lost], [lost_batch], 1,
+                 unchecked=True)
     # A second batch, complete: one row per record in the order of the batch names.
     data = make_result(FIRST_RUN)
     write(case.results / (FIRST_RUN + ".json"), json.dumps(data))
@@ -1797,7 +1848,8 @@ def case_report_record_only(case: Case) -> None:
           json.dumps(make_record(FIRST_RUN, [(FIRST_RUN, 1.5)], planned=1)))
     check_report(case, "- Runs: 2 (counted: 0; not checked: 1; no result file: 1)",
                  "- Partial: 1 of 2 batch(es)", [run_row(data), lost],
-                 [batch_row(FIRST_RUN, "1/1", "3.00", "1.50", "0.42", "complete"), lost_batch], 2)
+                 [batch_row(FIRST_RUN, "1/1", "3.00", "1.50", "0.42", "complete"), lost_batch], 2,
+                 unchecked=True)
     # The row of a run without a result file keeps its place: before a later run with one.
     case.results = case.root / "order"
     case.results.mkdir()
@@ -1846,7 +1898,8 @@ def case_batch_record_rejects(case: Case) -> None:
     write(path, json.dumps(good))
     check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", None,
                  [run_row(first), run_row(second)],
-                 [batch_row(FIRST_RUN, "2/2", "3.00", "1.50", "1.92", "complete")], 2)
+                 [batch_row(FIRST_RUN, "2/2", "3.00", "1.50", "1.92", "complete")], 2,
+                 unchecked=True)
 
     marker = "LEAKED_VALUE_" + secrets.token_hex(8).upper()
     text = json.dumps(good)
@@ -1972,6 +2025,398 @@ def case_batch_amounts(case: Case) -> None:
               f"{row[:-1]}: got {text}, want {want}")
 
 
+# -- clean and delivered (card O-10) ----------------------------------------------------------
+
+_LOADED: Dict[Path, Any] = {}
+
+
+def harness(case: Case, *names: str) -> Any:
+    """The harness, imported into this process once; it must have `names`."""
+    module = _LOADED.get(case.bench)
+    if module is None:
+        spec = importlib.util.spec_from_file_location("bench_in_process", str(case.bench))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _LOADED[case.bench] = module
+    missing = [name for name in names if not hasattr(module, name)]
+    check(not missing, "bench.py has no " + ", ".join(missing))
+    return module
+
+
+def case_contaminated_run(case: Case) -> None:
+    write(case.stub / "names.json", json.dumps([str(case.bench.parent)]))
+    done = batch_run(case, "names,cost:0.30", 2, "1.00", "0.50")
+    results = printed_runs(case, done)           # in the order of the sessions
+    equal([data["contamination"] for data in results], ["contaminated", "clean"],
+          "contamination")
+    equal([data["deliverable"] for data in results], ["workspace", "workspace"], "deliverable")
+    equal([data["accepted"] for data in results], [True, True], "accepted")
+    lines = report_lines(case, 2)
+    equal(lines[3], "- Runs: 2 (counted: 1; not checked: 0; contaminated: 1)", "Runs line")
+    check(not any(line.startswith("No run counts yet") for line in lines),
+          "the report says that no run counts yet")
+    for data, counted in zip(results, ("no (contaminated)", "yes")):
+        rows = [line for line in run_rows(lines) if line.startswith(f"| {data['run']} |")]
+        equal(len(rows), 1, "rows of a run")
+        check(rows[0].endswith(f"| {counted} |"), f"row, want Counted {counted}: {rows[0]}")
+    case.nothing_left()
+
+
+def case_contamination_before_score(case: Case) -> None:
+    write(case.stub / "names.json", json.dumps([str(case.bench.parent)]))
+    data = case.one_result(case.run("rewrite-stream"))
+    equal((data["contamination"], data["hidden_passed"]), ("contaminated", 2),
+          "contamination, hidden_passed")
+    case.nothing_left()
+
+
+def case_delivered_branch(case: Case) -> None:
+    arms = case.arm(deliverable="state-branch")
+    # What the session left: on `main` or on the branch, in both with wrong code not committed.
+    for scenario, head in (("branch", "main"), ("branch-dirty", "work")):
+        case.results = case.root / scenario
+        seen = case.root / (scenario + "-workspace")
+        script = case.patched(
+            "import shutil\n"
+            "_real = bench._remove_tree\n"
+            "def _remove(path):\n"
+            f"    shutil.copytree(str(path / 'workspace'), {str(seen)!r})\n"
+            "    return _real(path)\n"
+            "bench._remove_tree = _remove")
+        data = case.one_result(case.run(scenario, arm="plain", arms_dir=arms, bench=script))
+        equal(data["end"], "finished", f"{scenario}: end")
+        equal((data["hidden_passed"], data["hidden_total"]), (2, 2),
+              f"{scenario}: hidden_passed, hidden_total")
+        equal((data["deliverable"], data["accepted"]), ("branch", True),
+              f"{scenario}: deliverable, accepted")
+        equal((seen / "median.py").read_text(encoding="utf-8"), WRONG_CODE,
+              f"{scenario}: median.py of the workspace after the score")
+        equal((seen / ".git" / "HEAD").read_text(encoding="utf-8"), f"ref: refs/heads/{head}\n",
+              f"{scenario}: branch of the workspace after the score")
+        check(not (seen / "hidden_tests").exists(),
+              f"{scenario}: the hidden tests were copied into the workspace")
+        case.nothing_left()
+
+
+def case_no_deliverable(case: Case) -> None:
+    arms = case.arm(deliverable="state-branch")
+    # Both sessions leave correct code in the workspace: scoring it would pass both tests.
+    done = batch_run(case, "cost:0.30,missing-branch", 2, "1.00", "0.50", arm="plain",
+                     arms_dir=arms)
+    results = printed_runs(case, done)
+    for what, data in zip(("no state.json", "a branch that does not exist"), results):
+        equal((data["end"], data["deliverable"]), ("finished", "none"), f"{what}: end, "
+              "deliverable")
+        equal((data["hidden_passed"], data["accepted"]), (None, False),
+              f"{what}: hidden_passed, accepted")
+    equal(len(results), 2, "results")
+    lines = report_lines(case, 2)
+    equal(lines[3], "- Runs: 2 (counted: 2; not checked: 0)", "Runs line")
+    for data in results:
+        row = run_row(data)
+        check("| no deliverable |" in row and row in lines,
+              f"the report does not have the row {row}")
+    case.nothing_left()
+
+
+def case_deliverable_git_fails(case: Case) -> None:
+    arms = case.arm(deliverable="state-branch")
+    data = case.one_result(case.run("state-no-git", arm="plain", arms_dir=arms))
+    equal((data["contamination"], data["deliverable"]), ("clean", "not checked"),
+          "contamination, deliverable")
+    lines = report_lines(case, 1)
+    equal(lines[3], "- Runs: 1 (counted: 0; not checked: 1)", "Runs line")
+    rows = run_rows(lines)
+    check(len(rows) == 1 and rows[0].endswith("| no (not checked) |"), f"rows: {rows}")
+    case.nothing_left()
+
+
+def case_branch_score(case: Case) -> None:
+    bench = harness(case, "_score_delivery")
+    arm = bench.load_arm(case.arm(deliverable="state-branch"), "plain")
+    task = bench.load_task(TASKS, TASK_ID)
+    for name, lost, want in (("export-ignore", False, ("branch", 2)),
+                             ("lost blob", True, ("not checked", None))):
+        run_dir = case.root / name
+        repo = run_dir / "workspace"
+        repo.mkdir(parents=True)
+        shutil.copyfile(str(SAMPLE / "reference" / "median.py"), str(repo / "median.py"))
+        write(repo / ".gitattributes", "median.py export-ignore\n")
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "add", "--all")
+        git(repo, "commit", "-q", "-m", "start")
+        write(repo / ".agentic-backlog" / "state.json",
+              json.dumps({"items": {"BL-1": {"branch": "main"}}}))
+        if lost:
+            blob = git(repo, "rev-parse", "main:median.py").strip()
+            (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+        equal(bench._score_delivery(arm, task, repo, run_dir), want, name)
+
+
+def case_reject_arm_deliverable(case: Case) -> None:
+    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None}
+    folder = case.arm()
+    # Both values are accepted first, so that what is refused below is refused for its value.
+    bench = harness(case, "DELIVERABLES")
+    equal(bench.DELIVERABLES, ("workspace", "state-branch"), "DELIVERABLES")
+    for value in bench.DELIVERABLES:
+        case.arm(deliverable=value)
+        try:
+            loaded = bench.load_arm(folder, "plain")
+        except bench.BenchError as error:
+            raise Failed(f"arm with deliverable {value!r} is refused: {error}") from None
+        equal(loaded.deliverable, value, "Arm.deliverable")
+    write(folder / "plain.json", json.dumps(arm))
+    case.refused_run("arm without deliverable", arm="plain", arms_dir=folder)
+    for value in ("branch", "none", "", "Workspace", None, 1, ["workspace"]):
+        write(folder / "plain.json", json.dumps(dict(arm, deliverable=value)))
+        case.refused_run(f"deliverable {value!r}", arm="plain", arms_dir=folder)
+
+
+def case_contamination_texts(case: Case) -> None:
+    bench = harness(case, "markers", "contamination")
+    marks = bench.markers(bench.load_task(TASKS, TASK_ID))
+    home = str(case.bench.parent)                 # the harness directory
+    named = (home, "tasks/" + TASK_ID, *HIDDEN)
+
+    def line(value: object) -> bytes:
+        return json.dumps(value).encode("utf-8") + b"\n"
+
+    rows: List[Tuple[str, bytes, str]] = []
+    for mark in named:
+        rows.append((f"value {mark!r}", line({"text": mark}), "contaminated"))
+        rows.append((f"inside a text {mark!r}", line({"text": f"see '{mark}'."}),
+                     "contaminated"))
+    for mark in (home, "tasks/" + TASK_ID):
+        escaped = line({"text": mark}).replace(b"/", b"\\/")
+        check(mark.encode("utf-8") not in escaped, "self-test setup: the marker is not escaped")
+        rows.append((f"escaped slashes {mark!r}", escaped, "contaminated"))
+    rows += [
+        ("a key", line({home: 1}), "contaminated"),
+        ("a nested key", line({"a": [{"b": {HIDDEN[1]: None}}]}), "contaminated"),
+        ("a nested value", line({"a": [1, {"b": ["x", home + "/bench.py"]}]}), "contaminated"),
+        ("a text on its own", line(home), "contaminated"),
+        ("a list", line(["x", HIDDEN[0]]), "contaminated"),
+        ("not JSON", ("cat %s/tasks\n" % home).encode("utf-8"), "contaminated"),
+        ("not UTF-8", b"\xff " + home.encode("utf-8") + b"\n", "contaminated"),
+        ("a later line", line({"a": "x"}) * 3 + line({"a": HIDDEN[0]}), "contaminated"),
+        ("a sibling after a marker", line({"a": [home + "mark", home]}), "contaminated"),
+        ("a sibling and the marker in one text", line({"a": f"{home}mark {home}"}),
+         "contaminated"),
+        ("sibling folders", line({"a": [home + tail for tail in
+                                        ("mark", "_x", "-x", "7")]}), "clean"),
+        ("sibling tasks", line({"a": [f"tasks/{TASK_ID}s", f"tasks/{TASK_ID}-2"]}), "clean"),
+        ("the plugin's own text", line({"a": "bench/bench.py"}), "clean"),
+        ("the run's workspace", line({"cwd": str(case.tmp / "bench-run-x1" / "workspace")}),
+         "clean"),
+        ("numbers and nulls", line({"a": [1, 1.5, True, None, {}, []]}), "clean"),
+        ("a line nested too deep", b"[" * 100000 + b"\n", "clean"),
+        ("an empty stream", b"", "clean"),
+    ]
+    wrong = []
+    stream = case.root / "stream.jsonl"
+    for what, body, want in rows:
+        stream.write_bytes(body)
+        got = bench.contamination(stream, marks)
+        if got != want:
+            wrong.append(f"{what}: {got!r}, want {want!r}")
+    for what, path in (("no stream", case.root / "missing.jsonl"), ("a folder", case.tmp)):
+        got = bench.contamination(path, marks)
+        if got != "not checked":
+            wrong.append(f"{what}: {got!r}, want 'not checked'")
+    # The second marker takes its name from the tasks folder, whatever it is called.
+    other = case.root / "work-items"
+    shutil.copytree(str(SAMPLE), str(other / TASK_ID),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    marks = bench.markers(bench.load_task(other, TASK_ID))
+    for text, want in ((f"work-items/{TASK_ID}", "contaminated"), (f"tasks/{TASK_ID}", "clean")):
+        stream.write_bytes(line({"a": text}))
+        got = bench.contamination(stream, marks)
+        if got != want:
+            wrong.append(f"tasks folder work-items, {text!r}: {got!r}, want {want!r}")
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+
+
+def case_state_branch_table(case: Case) -> None:
+    bench = harness(case, "state_branch", "STATE_MAX_BYTES")
+    equal(bench.STATE_MAX_BYTES, 1048576, "STATE_MAX_BYTES")
+    repo = case.root / "workspace"
+    write(repo / "a.txt", "a\n")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "--all")
+    git(repo, "commit", "-q", "-m", "start")
+    git(repo, "branch", "work")
+    git(repo, "branch", "other")
+    git(repo, "tag", "v1")
+    git(repo, "update-ref", "refs/remotes/origin/far", "HEAD")
+    state = repo / ".agentic-backlog" / "state.json"
+
+    def items(*branches: object) -> bytes:
+        return json.dumps({"items": {f"BL-{number}": {"branch": branch}
+                                     for number, branch in enumerate(branches)}}).encode()
+
+    def sized(size: int) -> bytes:
+        body = items("work")
+        return body + b" " * (size - len(body))
+
+    rows: List[Tuple[str, Optional[bytes], Optional[str]]] = [
+        ("one item", items("work"), "work"),
+        ("main", items("main"), "main"),
+        ("same name twice and a null", items("work", None, "work"), "work"),
+        ("the largest file", sized(bench.STATE_MAX_BYTES), "work"),
+        ("no state.json", None, None),
+        ("too large", sized(bench.STATE_MAX_BYTES + 1), None),
+        ("not UTF-8", items("work").replace(b"BL-0", b"BL-\xff"), None),
+        ("not JSON", b"{", None),
+        ("nested too deep", b"[" * 100000, None),
+        ("a list", b"[1]", None),
+        ("no items", b'{"branch": "work"}', None),
+        ("items a list", b'{"items": [{"branch": "work"}]}', None),
+        ("no item", items(), None),
+        ("only null branches", items(None, None), None),
+        ("two names", items("work", "other"), None),
+        ("a number", items(7), None),
+        ("a name and a number", items("work", 7), None),
+        ("no such branch", items("missing"), None),
+        ("a tag", items("v1"), None),
+        ("a remote branch", items("origin/far"), None),
+        ("a full ref", items("refs/heads/work"), None),
+        ("HEAD", items("HEAD"), None),
+        ("an option", items("--all"), None),
+        ("an empty name", items(""), None),
+    ]
+    wrong = []
+    for what, body, want in rows:
+        if state.exists():
+            state.unlink()
+        if body is not None:
+            state.parent.mkdir(exist_ok=True)
+            state.write_bytes(body)
+        try:
+            got: object = bench.state_branch(repo)
+        except Exception as error:
+            got = type(error).__name__
+        if got != want:
+            wrong.append(f"{what}: {got!r}, want {want!r}")
+    if state.exists():
+        state.unlink()
+    write(case.root / "linked.json", items("work").decode())
+    state.parent.mkdir(exist_ok=True)
+    state.symlink_to(case.root / "linked.json")
+    equal(bench.state_branch(repo), None, "state.json that is a symbolic link")
+    state.unlink()
+    state.mkdir(parents=True)
+    equal(bench.state_branch(repo), None, "state.json that is a folder")
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+    # Below a repository that has the branch: that one must not answer.
+    bare = repo / "no-git"
+    write(bare / ".agentic-backlog" / "state.json", items("work").decode())
+    try:
+        got = bench.state_branch(bare)
+    except bench.BenchError:
+        return
+    raise Failed(f"git cannot list the branches: got {got!r}, want BenchError")
+
+
+def case_result_values(case: Case) -> None:
+    bench = harness(case)
+
+    def parsed(**changes: Any) -> Optional[str]:
+        """None when the result is accepted, else the message."""
+        data = make_result(FIRST_RUN, **changes)
+        try:
+            bench.parse_result(json.dumps(data).encode("utf-8"), FIRST_RUN)
+        except bench.BenchError as error:
+            return str(error)
+        return None
+
+    wrong = []
+    for contamination in ("clean", "contaminated", "not checked"):
+        for deliverable, passed in (("workspace", 2), ("workspace", 0), ("branch", 2),
+                                    ("branch", 0), ("none", None), ("not checked", 2),
+                                    ("not checked", None)):
+            message = parsed(contamination=contamination, deliverable=deliverable,
+                             hidden_passed=passed, accepted=passed == 2)
+            if message is not None:
+                wrong.append(f"{contamination}/{deliverable}/{passed} refused: {message}")
+    good = {"contamination": "clean", "deliverable": "workspace"}
+    refused: List[Tuple[Dict[str, Any], Tuple[str, ...]]] = []
+    for value in ("yes", "Clean", "", None, True, [], {}):
+        refused.append((dict(good, contamination=value), ("contamination",)))
+    for value in ("state-branch", "main", "", None, 1, [], {}):
+        refused.append((dict(good, deliverable=value), ("deliverable",)))
+    for passed in (0, 2):
+        refused.append((dict(good, deliverable="none", hidden_passed=passed,
+                             accepted=passed == 2), ("deliverable", "hidden_passed")))
+    for deliverable in ("workspace", "branch"):
+        refused.append((dict(good, deliverable=deliverable, hidden_passed=None,
+                             accepted=False), ("deliverable", "hidden_passed")))
+    for changes, keys in refused:
+        try:
+            message = parsed(**changes)
+        except Exception as error:
+            wrong.append(f"{changes}: {type(error).__name__}, want BenchError")
+            continue
+        if message is None:
+            wrong.append(f"accepted: {changes}")
+        elif not any(key in message for key in keys):
+            wrong.append(f"the message of {changes} does not name {keys[0]}: {message}")
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+
+
+def case_report_counts(case: Case) -> None:
+    bench = harness(case)
+    # contamination, deliverable, hidden_passed, Hidden tests cell, Counted cell
+    table = (
+        ("clean", "workspace", 2, "2/2", "yes"),
+        ("clean", "branch", 1, "1/2", "yes"),
+        ("clean", "none", None, "no deliverable", "yes"),
+        ("contaminated", "workspace", 2, "2/2", "no (contaminated)"),
+        ("contaminated", "none", None, "no deliverable", "no (contaminated)"),
+        ("contaminated", "not checked", 2, "2/2", "no (contaminated)"),
+        ("clean", "not checked", None, "unknown/2", "no (not checked)"),
+        ("not checked", "workspace", 2, "2/2", "no (not checked)"),
+        ("not checked", "not checked", 2, "2/2", "no (not checked)"),
+    )
+    results, rows = [], []
+    for number, (contamination, deliverable, passed, hidden, counted) in enumerate(table):
+        run = f"20260101T000000Z-{number:08x}"
+        results.append(make_result(
+            run, contamination=contamination, deliverable=deliverable, hidden_passed=passed,
+            accepted=passed == 2))
+        rows.append(
+            f"| {run} | {ARM_ID} | {TASK_ID} | 2026-01-01T00:00:00Z | finished | {hidden} "
+            f"| {'yes' if passed == 2 else 'no'} | 0.42 | 1.50 | 12.3 | 9.9.9 (abcdef0) "
+            f"| claude-stub-1, claude-stub-2[1m] | {counted} |")
+
+    def lines(chosen: List[int], records: Any = ()) -> List[str]:
+        text = bench.render_report([results[n] for n in chosen], "2026-01-02", records)
+        return text.rstrip("\n").split("\n")
+
+    head = ["# Benchmark report", "", "- Built: 2026-01-02"]
+    notice = ["No run counts yet: contamination and the deliverable are not checked.", ""]
+    want = head + ["- Runs: 9 (counted: 3; not checked: 3; contaminated: 3)", "", TABLE_HEAD,
+                   TABLE_RULE, *rows]
+    got = lines(list(range(len(table))))
+    for number, (line, expected) in enumerate(zip(got, want), start=1):
+        check(line == expected, f"report line {number}: got {line!r}, want {expected!r}")
+    equal(len(got), len(want), "number of report lines")
+    for what, chosen, counts, noticed in (
+            ("no contaminated run", [0, 7], "counted: 1; not checked: 1", False),
+            ("only the contamination checked", [6], "counted: 0; not checked: 1", False),
+            ("only the deliverable checked", [7], "counted: 0; not checked: 1", False),
+            ("nothing checked", [8], "counted: 0; not checked: 1", True)):
+        equal(lines(chosen), head + [f"- Runs: {len(chosen)} ({counts})", ""]
+              + (notice if noticed else []) + [TABLE_HEAD, TABLE_RULE]
+              + [rows[n] for n in chosen], what)
+    lost = "20260101T000000Z-000000ff"
+    record = make_record(results[3]["run"], [(results[3]["run"], 1.5), (lost, 1.5)])
+    equal(lines([3], [(results[3]["run"], record)])[3],
+          "- Runs: 2 (counted: 0; not checked: 0; contaminated: 1; no result file: 1)",
+          "Runs line with a run without a result file")
+
+
 CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("run-result", case_run_result),
     ("report", case_report),
@@ -2052,6 +2497,17 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("report-record-only", case_report_record_only),
     ("batch-record-rejects", case_batch_record_rejects),
     ("batch-amounts", case_batch_amounts),
+    ("contaminated-run", case_contaminated_run),
+    ("delivered-branch", case_delivered_branch),
+    ("contamination-before-score", case_contamination_before_score),
+    ("branch-score", case_branch_score),
+    ("no-deliverable", case_no_deliverable),
+    ("deliverable-git-fails", case_deliverable_git_fails),
+    ("reject-arm-deliverable", case_reject_arm_deliverable),
+    ("contamination-texts", case_contamination_texts),
+    ("state-branch-table", case_state_branch_table),
+    ("result-values", case_result_values),
+    ("report-counts", case_report_counts),
 )
 
 
