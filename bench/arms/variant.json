@@ -1,0 +1,1 @@
+{"version": 1, "id": "variant", "args": ["--model", "claude-sonnet-5-6", "--permission-mode", "dontAsk", "--allowedTools", "Agent,Bash,Edit,Glob,Grep,Read,Skill,Write", "--setting-sources", "project", "--strict-mcp-config"], "plugin_ref": "--plugin-ref", "entry": "/claude-sdd-tools:agentic-backlog", "deliverable": "state-branch"}

@@ -1538,16 +1538,29 @@ The repository runs its own backlog loop: [`agentic-backlog.yaml`](agentic-backl
 
 ### Benchmark
 
-[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments, an optional plugin ref and where the arm leaves its code), one or more times within a maximum spend, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
+[`bench/`](bench/bench.py) is a hand-run harness that delivers one task with one arm (CLI arguments, an optional plugin ref, an optional entry prompt and where the arm leaves its code), one or more times within a maximum spend, and reports the results. It needs `git` and POSIX process groups. A run is never part of the gate; lint only runs the offline self-test, which uses a stub CLI.
 
 ```bash
-python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd> [--runs <n>] [--run-limit <usd>]   # one result file per run in bench/results/
+python3 -I bench/bench.py run --arm <id> --task <id> --max-spend <usd> [--runs <n>] [--run-limit <usd>] [--plugin-ref <ref>]   # one result file per run in bench/results/
 python3 -I bench/bench.py report --out <file>   # report from the result files
 python3 -I -B bench/selftest.py   # offline self-test
 ```
 
-- **Not usable for real runs yet:** no real arm or task is shipped (`bench/arms/` and `bench/tasks/` do not exist), so the default command exits 2 before anything is spent.
+- **Not usable for real runs yet:** three arms are shipped in `bench/arms/`, but no task is (`bench/tasks/` does not exist), so a `run` with the default folders exits 2 before anything is spent.
+- **Unattended Bash, no sandbox:** every shipped arm runs with `--permission-mode dontAsk` and an allow list (`Agent,Bash,Edit,Glob,Grep,Read,Skill,Write`) that includes `Bash` as a whole, so the session can run any shell command without asking and without a sandbox.
+- **Shipped arms:** all three use the model `claude-sonnet-5-6`, the permissions above, `--setting-sources project` and `--strict-mcp-config`.
+
+  | Arm | `entry` | `plugin_ref` | `deliverable` |
+  |-----|---------|------------|---------------|
+  | `plain` | `null` | `null` | `workspace` |
+  | `current` | `/claude-sdd-tools:agentic-backlog` | `main` | `state-branch` |
+  | `variant` | `/claude-sdd-tools:agentic-backlog` | `--plugin-ref` | `state-branch` |
+
+- **`--plugin-ref <ref>`:** required for `variant`, refused for `plain` and `current`. The ref must exist in the plugin repository and cannot start with `-`.
+- **Your settings are left out:** because of `--setting-sources project`, user settings do not apply. A login or endpoint configured there has to come from the environment.
+- **Arm key `entry` (required):** with `null`, the session gets the task's `prompt.md`. With a text (it cannot start with `-`), the session gets that text, and the prompt becomes the one item (`BENCH-1`) of a `backlog.md` committed in the workspace, so the task's `start/` must not have one. For every arm, no line of `prompt.md` may start with `## `, `id:` or `status:`, or be a `depends_on:` or `depends-on:` key.
 - **Arm key `deliverable` (required):** `workspace` scores the files the session left. `state-branch` scores the committed files of the local branch named in the workspace's `.agentic-backlog/state.json`: every item with a non-null `branch` must name the same one.
+- **Route and end state:** for an arm with `entry`, `route` (`SDD`, `ODD` or `unknown`) and `unit_status` (`ready`, `triaged`, `in-progress`, `in-review`, `done`, `blocked`, `needs-input`, `split` or `unknown`) are the `method` and `status` of `BENCH-1` in `state.json`; both are `null` otherwise. Neither changes `accepted`, and the report does not show them. A result file without these keys is refused by `report`.
 - **Result values:** `contamination` is `clean`, `contaminated` or `not checked` (the stream could not be read). `deliverable` is `workspace` or `branch` (what the hidden tests ran on), `none` (no branch to test, so they did not run) or `not checked` (the harness or git failed after the session, or the hidden tests could not be copied).
 - **Which runs count:** those with `contamination` `clean` and `deliverable` other than `not checked`. A `none` run counts, as not accepted. `accepted` does not look at contamination, so a contaminated run can show as accepted.
 - **Contamination:** a run is contaminated when its session stream names the absolute path of the harness directory, `<tasks folder name>/<task id>` or the file name of a hidden test of the task.
@@ -1557,7 +1570,8 @@ python3 -I -B bench/selftest.py   # offline self-test
 - **Charging:** a run that left no cost or no result file is charged its whole budget; one that ended `timeout` or `error` is charged the larger of its budget and its cost.
 - **Batch record:** `<first run>.batch`, next to the result files, is written before each session, so `report` also lists and charges an interrupted run.
 - **Partial batches:** the report marks a batch `partial` when it has fewer result files than `--runs`, or when a run ended `budget` with a budget below the run limit (shown as `budget (maximum)`).
-- **No sandbox:** a session runs with your environment, could read files outside its workspace and could leave its process group, which is then not killed. Unattended Bash in an arm carries that risk.
+- **What a session can reach:** it runs with your environment, could read and change files outside its workspace and could leave its process group, which is then not killed.
+- **Only a first real run (the pilot) can verify:** that the arm flags work together, that the slash entry runs, that a tick finishes under this allow list, what `--setting-sources project` does to the skills, agents and hooks of the plugin copy and to a plugin you have installed, and whether your login still works.
 - **Signals:** SIGKILL cannot be handled, so a run stopped that way does not clean up.
 
 ## Plugin Structure

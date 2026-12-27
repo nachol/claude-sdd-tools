@@ -1,1 +1,1 @@
-{"version": 1, "id": "sample-plugin", "args": ["--stub-arg"], "plugin_ref": "HEAD", "deliverable": "workspace"}
+{"version": 1, "id": "sample-plugin", "args": ["--stub-arg"], "plugin_ref": "HEAD", "entry": null, "deliverable": "workspace"}

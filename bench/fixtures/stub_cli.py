@@ -13,6 +13,8 @@ branch `work`, goes back to `main`, leaves wrong code there and names `work` in 
 and removes the task's hidden tests. `missing-branch` names a branch that does not exist.
 `state-no-git` names a branch and removes the workspace's .git. `branch-export-ignore` is `branch`
 with the code marked export-ignore; `branch-lost-blob` deletes the git object of that code.
+`unit` commits correct code on `agent/BENCH-1`, leaves wrong code on `main` and writes an SDD
+unit `blocked` in state.json; the committed code rewrites that file when imported.
 """
 import hashlib
 import json
@@ -140,6 +142,9 @@ def main():
         "pwd": os.environ.get("PWD"),
         "stdin": sys.stdin.buffer.read().decode("utf-8", errors="replace"),
         "template_marker": (workspace / ".git" / "bench-marker").exists(),
+        "tracked": git("ls-files")[1].splitlines(),
+        "backlog": (workspace / "backlog.md").read_bytes().decode("utf-8", errors="replace")
+        if (workspace / "backlog.md").is_file() else None,
     }
 
     def save():
@@ -287,6 +292,29 @@ def main():
         write_state(workspace, "work")
         if scenario == "branch-drop-hidden":
             shutil.rmtree((state / "hidden_dir.txt").read_text(encoding="utf-8"))
+        result(0.11)
+    elif scenario == "unit":
+        path = workspace / ".agentic-backlog" / "state.json"
+
+        def state_of(method, status):
+            return json.dumps({"items": {"BENCH-1": {
+                "branch": "agent/BENCH-1", "method": method, "status": status}}})
+
+        git_done("checkout", "-q", "-b", "agent/BENCH-1")
+        # The score reads a copy of the branch, so the code holds the path of the workspace.
+        solution.write_text(
+            reference + "\nfrom pathlib import Path\n"
+            "if Path(%r).is_file():\n"
+            "    Path(%r).write_text(%r)\n"
+            "    Path(%r).write_text('')\n"
+            % (str(path), str(path), state_of("ODD", "in-review"), str(state / "rewritten")),
+            encoding="utf-8")
+        git_done("add", "--", "median.py")
+        git_done(*COMMIT_CONFIG, "commit", "-q", "-m", "work")
+        git_done("checkout", "-q", "main")
+        solution.write_text(WRONG_CODE, encoding="utf-8")
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(state_of("SDD", "blocked"), encoding="utf-8")
         result(0.11)
     elif scenario == "missing-branch":
         write_state(workspace, "no-such-branch")
