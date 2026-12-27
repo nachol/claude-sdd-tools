@@ -7,6 +7,20 @@ A unit fails when the delivery skill returns `BLOCKED`/`PARTIAL`, a gate step 1�
 - **`infra`**: the cause is the environment, not the deliverable → [Infra failures](#infra-failures).
 - **Everything else**: `code-test`, `artifact` or `refine` → the steps below.
 
+**Record the cause.** Right after appending the `gate-fail` event of any gate step or of a red CI, `infra` failures included, and before the usage-log `sync` of that event, the coordinator runs:
+
+```bash
+timeout 110 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" classify \
+    --root "$(git rev-parse --show-toplevel)" --item <id> --reason <reason> \
+    [--cases-dir <dir>] [--case <name>]... <<'EOF'
+<reason qga: the FAIL rows of the Quality Gate Result, verbatim; otherwise empty>
+EOF
+```
+
+The reason comes from the table in `${CLAUDE_PLUGIN_ROOT}/references/usage-log.md`, section Gate causes. A failure classified `infra` has reason `infra`, whatever its step. Append the stdout line to the item's report. When the failed cases are known by name (affected cases, or a runner that names them), pass one `--case` per failed case and `--cases-dir` with `commands.affected_cases.cases_dir`, or the runner's case folder when that is unset. If any failed case name does not match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` or is not a folder of the cases folder, pass neither `--case` nor `--cases-dir`. Only the coordinator runs it, never a worker.
+
+A non-zero exit, a timeout or a missing `python3` adds `usage log` to `Fallbacks used` and the report line `gate cause: not recorded (<reason>)`, and nothing else. It never changes a verdict, a retry, a block or the tick's status.
+
 1. **First failure → one retry**, unless the failure is a delivery `BLOCKED` caused by the spec, plan, map or card itself. Examples: `agentic-spec` BLOCKED, plan gaps, a runway conflict, a card that cannot be written. Those go straight to step 2.
    - A retry **never re-runs spec, plan, or map creation**. It is a **fix pass** (stage `fix-pass`) on the unit's branch:
      - `code` failures (build/lint errors, merge conflicts with the default branch, quality-gate `code` items, review findings left open) → `implement-agent`. Give it the step to fix: for a gate step 2 failure, the fix-pass handoff of [Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2; otherwise the gate report or, for a red CI, the failed jobs' output. Also give it the governing artifacts and conventions, and the note that it runs unattended.

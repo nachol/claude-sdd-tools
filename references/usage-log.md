@@ -1,6 +1,6 @@
 # Usage log
 
-`.agentic-backlog/usage.jsonl` at the repository root is the append-only record of the tokens, duration and command cost of each stage of the agentic-backlog loop. Its only writer is `scripts/agentic_usage.py`. The helper derives every line from files that machines wrote: the event log, the Claude Code transcripts and the gate logs. A model never writes, types or estimates a number, a time or an agent id that the log uses. The log is advisory: it never affects a unit. The folder is git-excluded, so the log is local to one machine.
+`.agentic-backlog/usage.jsonl` at the repository root is the append-only record of the tokens, duration and command cost of each stage of the agentic-backlog loop. Its only writer is `scripts/agentic_usage.py`. The helper derives every line from files that machines wrote: the event log, the Claude Code transcripts and the gate logs. A model never writes, types or estimates a number, a time or an agent id that the log uses. For a gate failure the coordinator picks the reason from a [fixed table](#gate-causes), and the helper derives the class. The helper also writes the causes of gate failures to `.agentic-backlog/gate-causes.jsonl` (see [Gate cause record](#gate-cause-record)). The log is advisory: it never affects a unit. The folder is git-excluded, so the log is local to one machine.
 
 ## Usage line
 
@@ -48,10 +48,91 @@ usage.jsonl (persisted format)
 - **Command names:** `preflight`, `build`, `lint`, `test`, `scoped`, `scoped-lint`
 - **Cost sources:** `command-log`, `reused`
 - **Reasons:** `not reported per message`, `not reported by the command`, `no transcript`, `unknown transcript format`, `earlier run in another session`, `no end time`, `log overwritten`, `invalid cost pattern`, `stage not finished`, `command not found`, `stage not split`
+- **Cause kinds:** `start`, `failure`, `flaky`
+- **Cause classes:** `build`, `lint`, `test-failed`, `untested-criterion`, `untested-failure-mode`, `contract-mismatch`, `artifact-out-of-date`, `scope`, `verifier-integrity`, `defensive`, `review-open`, `ci`, `flaky`, `unclassified`
+- **Cause reasons:** `s1-status`, `s1-tests`, `s1-lint`, `s1-review-open`, `s1-evidence`, `conflict`, `verifier`, `pre-gate`, `build`, `lint`, `preflight`, `test`, `nothing-ran`, `qga`, `ci`, `infra`
+
+## Gate cause record
+
+`.agentic-backlog/gate-causes.jsonl` holds one JSON object per line, UTF-8, with exactly these keys in this order:
+
+| Key | Value |
+|-----|-------|
+| `v` | `1` |
+| `kind` | one of the cause kinds |
+| `ts` | time of writing, UTC `YYYY-MM-DDTHH:MM:SSZ`; a `start` record that `classify` writes has the `ts` of the event it classifies then |
+| `item` | item id; `null` for `start` |
+| `event_ts` | `ts` of the classified `gate-fail` event; `null` for `start` |
+| `reason` | one of the cause reasons; `null` for `start` |
+| `check` | `1` to `4` for `qga` with a FAIL row, else `null` |
+| `class` | one of the cause classes; `null` for `start` and for the reason `infra` |
+| `sha` | commit of the item's branch at the time of `classify`, or `null` |
+| `cases_dir` | relative folder without a trailing `/`, or `null` |
+| `cases` | array of case names; not empty only with a `cases_dir` |
+| `passed_sha` | commit of the later pass in a `flaky` record, else `null` |
+
+A `start` record sets only `v`, `kind` and `ts`, and its `cases` is empty. The figures of the summary begin at the first one. A `flaky` record repeats `item`, `event_ts`, `reason`, `sha`, `cases_dir` and `cases` of its failure, with `class` `flaky`. The failure record keeps `class` `test-failed`, so both classes and both commits are on file.
+
+Contract of the persisted file:
+
+```text
+gate-causes.jsonl (persisted format)
+  Validates:  a reader skips a line that is not an object with exactly the 12 top-level keys, or with a value outside its rule
+  Fails with: never fails; a skipped line does not count
+  Invariants: append-only; no path other than cases_dir, no message text and no command string
+```
+
+## Gate causes
+
+The coordinator records one cause for each `gate-fail` event with `classify`, as [failure handling](backlog-failure-handling.md) says. The reason names the gate path that failed. The reason and the `from` of the event must fit:
+
+| Reason | Gate path | Class | Event `from` |
+|--------|-----------|-------|--------------|
+| `s1-status` | step 1, `Status` is `BLOCKED` or `PARTIAL` | `unclassified` | `implement`, `deliver`, `fix-pass` |
+| `s1-tests` | step 1, tests not passing, acceptance or red phase not met | `test-failed` | as `s1-status` |
+| `s1-lint` | step 1, lint exit not 0 | `lint` | as `s1-status` |
+| `s1-review-open` | step 1, open review findings | `review-open` | as `s1-status` |
+| `s1-evidence` | step 1, missing evidence | `unclassified` | as `s1-status` |
+| `conflict` | step 2.1, merge conflict | `unclassified` | `gate-build` |
+| `verifier` | step 2.2, verifier integrity FAIL | `verifier-integrity` | `gate-build` |
+| `pre-gate` | a `pre_gate` command | `build` | `gate-build` |
+| `build` | build command | `build` | `gate-build` |
+| `lint` | lint command | `lint` | `gate-build` |
+| `preflight` | pre-flight, not an API error | `test-failed` | `gate-build` |
+| `test` | test command or test summary rule | `test-failed` | `gate-build` |
+| `nothing-ran` | the "Nothing ran" check | `test-failed` | `gate-build` |
+| `qga` | step 3 | from the FAIL rows | `gate-qga` |
+| `ci` | red PR CI | `ci` | `ci` |
+| `infra` | any failure classified `infra` | none (`null`) | any of the above |
+
+For `qga` the standard input holds the FAIL rows of the Quality Gate Result; only its first 200000 bytes are read. A FAIL row is a line that starts with `|`, split at each `|` without a backslash before it, with at least four cells: check `1` to `4`, name, `FAIL` and Evidence. `*` and backticks around the check, the result and the tag are ignored. The record takes the first FAIL row of the lowest check number. Its class is the tag `[<class>]` at the start of the Evidence cell, followed by a space, when the check allows that tag:
+
+| Check | Allowed tags | Without a valid tag |
+|-------|--------------|---------------------|
+| 1 | `untested-criterion`, `scope` | `unclassified` |
+| 2 | `untested-failure-mode`, `untested-criterion`, `verifier-integrity` | `unclassified` |
+| 3 | `defensive` | `defensive` |
+| 4 | `contract-mismatch`, `scope`, `artifact-out-of-date` | `contract-mismatch` |
+
+Without a FAIL row, `check` is `null` and the class is `unclassified`. No text of the standard input is written to a file.
+
+**Flaky.** Only `sync` sets `flaky`, afterwards. It judges a failure record with class `test-failed`, reason `preflight`, `test` or `nothing-ran`, a `sha` and no `flaky` record for its item and `event_ts`, when all of these hold:
+
+- its event is in the item's latest unit (the events up to and including a `pr-merge` are one unit), because `suite_head` belongs to that unit;
+- that unit has a later `gate-pass` from `gate-build`;
+- there is a passing commit, the `sha` or a descendant of it. It is the item's `suite_head` in `state.json` when that is one. Else it is the head of the item's branch, when its committer time is strictly earlier than the newest of those passes: `suite_head` records full runs only, so it says nothing about a passing [affected subset](backlog-quality-gate.md). A commit made at or after the pass is not judged.
+
+The failure is then `flaky` when nothing that changed from `sha` to the passing commit can explain it. Every changed path is under `specs/` or `odd/` (an empty list qualifies), or all of these hold:
+
+- `cases` is not empty, and every failed case is a folder of `cases_dir` with a `prompt.md` or `case.yaml` and a usable `covers.txt` at the passing commit;
+- no changed path is `agentic-backlog.yaml` or `.claude-plugin/plugin.json`, lies under `<cases_dir>/<case>/` of a failed case or matches an entry of its `covers.txt`;
+- every changed path outside `specs/` and `odd/` matches an entry of some case's usable `covers.txt`, or lies in the own folder of a case (not of a helper folder that became a case).
+
+A `covers.txt` is not usable when it is not UTF-8, has no entry, has an invalid one or has one that names no file of the passing commit (a folder ends in `/`). An entry ending in `/` matches by prefix, another entry matches exactly. These are the path rules of the [affected cases](backlog-quality-gate.md) selection. The whole step has a budget of 20 seconds per `sync`; a failure not judged within it stays `test-failed`. Any doubt keeps `test-failed`. The passing commit is the `passed_sha` of the record.
 
 ## Summary file
 
-`.agentic-backlog/usage-summary.md` is a pure function of `usage.jsonl`, written only by the helper. Its layout:
+`.agentic-backlog/usage-summary.md` is a pure function of three files, `usage.jsonl`, `gate-causes.jsonl` and `events.jsonl`, written only by the helper. The last two are read in the folder of `usage.jsonl`. Its layout:
 
 ```text
 # Usage summary
@@ -66,6 +147,8 @@ Written by the usage-log helper. Do not edit.
 
 Model cost: n/a (not reported per message). Command cost: $<n.nnnn>.
 
+Gate: units <n>, first pass <n>, fix passes <n>. Causes: <class> <n>, …; flaky <n>.
+
 ## Coordinator
 
 | Ticks | Input | Output | Cache read | Cache write | Duration |
@@ -73,6 +156,16 @@ Model cost: n/a (not reported per message). Command cost: $<n.nnnn>.
 | <n> | <n> | <n> | <n> | <n> | <n> s |
 
 Stages without data: <n>
+
+## Gate causes
+
+First-pass yield: <k>/<n> units. Fix passes per unit: <x.xx>.
+
+| Class | Failures |
+|-------|----------|
+| <class> | <n> |
+
+Flaky: <n>
 ```
 
 - Items are in order of first appearance. Stages follow the event-log order, with `fix-pass` as its own row. A `worker` line gives a row `worker (not split)` after the stages.
@@ -81,30 +174,40 @@ Stages without data: <n>
 - Durations are stage durations, rounded to whole seconds. Command durations stay in the log only.
 - With no coordinator line, the section holds `No coordinator data.` instead of the table.
 - `Stages without data` counts `stage` lines whose `models` is `null`.
+- Without `gate-causes.jsonl`, or when it is not a regular file or cannot be read, there is no `Gate:` line and no `## Gate causes` section. When the event log cannot be read, there are no units.
+- A counted unit is one whose first `gate-pass` or `gate-fail` event is not older than the first `start` record, and that has a `gate-pass` from `gate-qga` or a `gate-fail` not recorded as `infra`. A first pass is a counted unit with no `gate-fail` other than `infra` ones and no `stage-start` of `fix-pass`. Fix passes are those `stage-start` events.
+- An item with counted units and no usage lines gets a section with the `Gate:` line only, after the other items. An item without counted units has zeros and `Causes: none; flaky 0.`.
+- Causes are ordered by count, highest first, then by class name. A flaky failure is not in the causes and counts only as flaky, but its unit is no first pass. A `gate-fail` of a counted unit without a record counts as `unclassified`.
+- With no counted unit the section holds `No gated units yet.` instead of the figures. With counted units and no causes, the class table has no rows.
 
 ## Running the helper
 
-The helper is `${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py`, standard library only, run isolated. It has three commands:
+The helper is `${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py`, standard library only, run isolated. It has four commands:
 
 ```bash
 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" sync --root <repo root> [--close-tick <tick>] [--transcripts <dir>] <<'EOF'
 <usage.command_cost pattern, or empty>
 EOF
 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" summary --usage <usage.jsonl>
+python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" classify --root <repo root> --item <id> --reason <reason> [--cases-dir <dir>] [--case <name>]... <<'EOF'
+<for reason qga: the FAIL rows of the Quality Gate Result, otherwise empty>
+EOF
 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_usage.py" self-test
 ```
 
 - `sync` appends the lines that are not yet in `usage.jsonl`, rewrites `usage-summary.md` and prints `usage: <n> lines added`. `--transcripts` overrides the transcript folder, which is `<config>/projects/<root with every character outside [A-Za-z0-9] replaced by '-'>`, with `<config>` from `CLAUDE_CONFIG_DIR` or `~/.claude`.
 - The pattern on the standard input of `sync` is one line, a Python `re` with a group `cost`, compiled with `re.MULTILINE`; one trailing newline is stripped, and empty means unset. An invalid pattern prints `config: invalid usage.command_cost (<reason>)` on stderr, with `contains a newline`, `does not compile` or `no group cost` as the reason, and never the pattern. The exit status stays 0, and the gate command lines say `invalid cost pattern`.
+- `sync` also appends the due [`flaky` records](#gate-causes) to `gate-causes.jsonl`; a file without a `start` record, an absent one included, first gets one of the current time. Without an event log it writes nothing. A problem with the causes file never changes its exit status or its output.
 - `summary` prints the summary of a usage file and writes nothing.
+- `classify` appends one record for the newest `gate-fail` event of the item whose `from` the reason allows and that has no record yet. When the newest allowed event already has a record with the same reason, it prints the same line and writes nothing. A causes file without a `start` record, an absent one included, gets one with the time of the event. It prints `gate cause: <class> (attempt <n>)`, or `gate cause: infra` for the reason `infra`; `<n>` is the position of the event among the `gate-fail` events of its unit that are not recorded as `infra`. `--item` and `--case` match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, `--cases-dir` is a relative folder without `.` or `..` segments, and `--case` needs `--cases-dir`.
 - `self-test` runs the built-in cases in a temporary directory.
 
 | Exit | Meaning | stdout |
 |------|---------|--------|
-| 0 | Done, also with degraded lines | `usage: <n> lines added` (`sync`), the summary (`summary`) |
+| 0 | Done, also with degraded lines | `usage: <n> lines added` (`sync`), the summary (`summary`), `gate cause: …` (`classify`) |
 | 1 | A self-test case failed | the case lines |
 | 2 | Usage error | none; the message is on stderr |
-| 3 | The event log or a usage file is not a regular file | `usage: error <reason>` |
+| 3 | The event log or a usage file is not a regular file; for `classify`, the event log or causes file is not one, there is no event log, or there is no unrecorded `gate-fail` event of the item for the reason | `usage: error <reason>` |
 | 4 | I/O error | `usage: error <reason>` |
 
 ## When the loop calls it
@@ -114,7 +217,9 @@ The loop calls the helper's `sync` command:
 - after appending a `stage-end`, `gate-pass` or `gate-fail` event, before a later command can overwrite a gate log; once after the last event when several are appended together;
 - at End of tick, with `--close-tick <tick>`.
 
-It passes `usage.command_cost` on stdin, copied as `commands.test_summary` is. Only the coordinator calls `sync`; a worker never does. A failure adds `usage log` to `Fallbacks used` and one report line, and nothing else. `sync` adds only the lines that are not yet in the file, so a missed call is repaired by the next one. The call itself is defined in `references/backlog-event-emission.md`.
+It calls `classify` right after appending a `gate-fail` event, before the `sync` call of that event, so that the summary holds the record. That call is defined in [failure handling](backlog-failure-handling.md).
+
+It passes `usage.command_cost` on stdin, copied as `commands.test_summary` is. Only the coordinator calls `sync` and `classify`; a worker never does. A failure adds `usage log` to `Fallbacks used` and one report line, and nothing else. `sync` adds only the lines that are not yet in the file, so a missed call is repaired by the next one. The `sync` call itself is defined in `references/backlog-event-emission.md`.
 
 The tick in `state.json` is the running one: its session is `CLAUDE_CODE_SESSION_ID`, so its stages are counted however a command wrote the tick id.
 
@@ -128,6 +233,13 @@ The tick in `state.json` is the running one: its session is `CLAUDE_CODE_SESSION
 ## Limits
 
 - Totals are a lower bound: some Claude Code background calls are in no transcript.
+- The gate figures start with the first record of `gate-causes.jsonl`; earlier failures are not counted.
+- A failure that nobody recorded is `unclassified`.
+- Two failures of one item in the same second share a record.
+- `flaky` is judged only for the gate's pre-flight and test run (not for CI or step 1 failures), and only for failures of the item's latest unit.
+- `sync` gets no project config, so it does not know `commands.affected_cases.no_case_paths` or `full_paths`, nor the `tag`. A change of a `no_case_paths` file that no case declares keeps `test-failed`; a configured full path counts like any other path; a declaration of a case outside the suite counts.
+- A passing affected subset is taken as the pass of the unit; `sync` does not check that it ran the failed case again.
+- `sync` checks each unjudged failure with git again at every call. Only a failure of the latest unit with a later build-gate pass reaches git, within the budget of the step.
 - Work started by hand is not counted.
 - There are no dollars per stage.
 - The transcript format is not a public contract.
