@@ -1014,6 +1014,31 @@ def case_prepare_git_fails(case: Case) -> None:
     case.refused_run("start/.git that is a text file", tasks_dir=tasks)
 
 
+def case_git_timeout(case: Case) -> None:
+    slow = case.root / "slow"
+    write(slow / "git", "#!/bin/sh\nexec sleep 5\n")
+    (slow / "git").chmod(0o755)
+    done = case.run(bench=case.patched("bench.GIT_TIMEOUT_S = 1"),
+                    env={"PATH": str(slow) + os.pathsep + os.environ["PATH"]})
+    case.rejected(done, "git that exceeds its time limit")
+    check(not case.calls(), "the stub was called")
+    equal(case.result_files(), [], "result files")
+    case.nothing_left()
+
+
+def case_signal_hup_ignored(case: Case) -> None:
+    patch = ("import os, signal\n"
+             "signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
+             "_real = bench.run_session\n"
+             "def _hup(*args):\n"
+             "    os.kill(os.getpid(), signal.SIGHUP)\n"
+             "    return _real(*args)\n"
+             "bench.run_session = _hup")
+    done = case.run(bench=case.patched(patch))
+    equal(case.one_result(done)["end"], "finished", "end")
+    case.nothing_left()
+
+
 def gone(case: Case) -> List[int]:
     """The processes the stub noted that are still alive; they are killed."""
     pids = [int(word) for word in
@@ -1374,6 +1399,8 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("signal-term", case_signal_term),
     ("signal-hup", case_signal_hup),
     ("signal-int", case_signal_int),
+    ("signal-hup-ignored", case_signal_hup_ignored),
+    ("git-timeout", case_git_timeout),
     ("background-poll", case_background_poll),
     ("hidden-replaced", case_hidden_replaced),
     ("hidden-timeout", case_hidden_timeout),

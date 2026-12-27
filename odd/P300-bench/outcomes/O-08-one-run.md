@@ -262,8 +262,8 @@ bench/selftest.py [--bench <path>] [--only <case>]      default: bench.py next t
 ```
 
 - **Mutant `early-hidden`:** a temporary script that loads the harness from its path, replaces `run_session` with a function that first calls `place_hidden_tests` and then the real one, and calls `main`. It gets the task with `load_task`, from the `--tasks-dir` and `--task` of its own command line. The self-test runs itself on it with `--only isolation` and wants exit 1 and a line that starts with `isolation: FAILED`. The same script without the early copy must pass, so that the failure has the right cause.
-- **Injection:** each case passes `--cli` as the quoted interpreter, `-I`, `-B` and the stub, and passes every folder option. `--plugin-repo` is a new temporary git repository with `.claude-plugin/plugin.json` (version `9.9.9`), `skills/a.md`, `bench/tasks/sample/hidden/`, `odd/x.md` and `evals/x.md`.
-- **Stub** `bench/fixtures/stub_cli.py`: reads `BENCH_STUB_DIR` and `BENCH_STUB_SCENARIO` from its environment. It adds a line to `calls.jsonl` in that folder: argv, cwd, branch, number of commits, output of `git status --porcelain`, and every file below the parent of its cwd, outside `.git`, with its SHA-256. Then it does its scenario of 5.5.
+- **Injection:** each case passes `--cli` as the quoted interpreter, `-I`, `-B` and the stub, and passes every folder option. `--plugin-repo` is a new temporary git repository with `.claude-plugin/plugin.json` (version `9.9.9`), `skills/a.md`, `bench/tasks/sample/hidden/`, `odd/x.md` and `evals/x.md`. Exceptions, kept safe by a restricted `PATH`: `defaults` passes neither, and `reject-cli` and `cli-not-startable` pass another `--cli`.
+- **Stub** `bench/fixtures/stub_cli.py`: reads `BENCH_STUB_DIR` and `BENCH_STUB_SCENARIO` from its environment. It adds a line to `calls.jsonl` in that folder: argv, cwd, branch, number of commits, output of `git status --porcelain`, and every file below the parent of its cwd, outside `.git`, with its SHA-256. Then it does its scenario of 5.5. The timeout scenarios do their work before the line is saved, so that the harness cannot kill the stub first; their recorded status and files include that work.
 - **Fixtures:** `bench/fixtures/arms/sample-plugin.json` (`args: ["--stub-arg"]`, `plugin_ref: "HEAD"`); `bench/fixtures/tasks/sample/`, a small Python function with `start/`, `reference/` and two hidden files, with `test_command` `["python3", "-B", "-m", "unittest", "{file}"]`. The arms and tasks that must be rejected are built by their cases.
 
 ### 5.5 How a session ends
@@ -443,8 +443,8 @@ Red evidence for every row but the lint half of AC-7: the case failed with `NotI
 | AC-7 | `bench/selftest.py` › `mutant early-hidden`; `scripts/lint_plugin.py` › `_selftest_bench` | mutant: its control run could not pass; lint: 18 `bench contract:` problems | passed |
 
 **Files changed:** `bench/bench.py` (harness), `bench/selftest.py` (cases and mutant), `bench/fixtures/` (stub CLI, sample arm and task), `bench/.gitignore`, `scripts/lint_plugin.py` (check 24), `README.md` (Benchmark section), `CLAUDE.md` (check 24), this card, the map.
-**Tests:** 61 added — command: `python3 -I -B bench/selftest.py` — result: 61 passed, 0 failed; lint `python3 -I scripts/lint_plugin.py` exit 0
-**Review findings:** 6 found, 6 fixed, 0 open (signals left a paid session running; path errors gave a traceback; git attributes applied; partial report file; two tests passed emptily as root; host-name check could fail). The review also listed stated rules without a case; cases were added except for the git time limit.
+**Tests:** 63 added — command: `python3 -I -B bench/selftest.py` — result: 63 passed, 0 failed; lint `python3 -I scripts/lint_plugin.py` exit 0
+**Review findings:** 6 found, 6 fixed, 0 open (signals left a paid session running; path errors gave a traceback; git attributes applied; partial report file; two tests passed emptily as root; host-name check could fail). The review also listed stated rules without a case; cases were added for them.
 **Docs updated:** `README.md`, `CLAUDE.md`
 **Deviations from card:** one implement-agent run for the four steps, not one per step; two sentences of the card corrected to match the code (the default failure message, and an ignored SIGHUP).
-**Learnings:** the self-test adds about 27 s to every lint run; `GIT_TIMEOUT_S` has no case; Ctrl-C cleans up but ends with a traceback on stderr.
+**Learnings:** the self-test adds about 27 s to every lint run; Ctrl-C cleans up but ends with a traceback on stderr.

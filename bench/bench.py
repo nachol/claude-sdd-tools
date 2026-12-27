@@ -588,8 +588,13 @@ def parse_result(data: bytes, run: str) -> Dict[str, object]:
         result = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
     except (ValueError, RecursionError):
         raise BenchError("not UTF-8 JSON") from None
-    if not isinstance(result, dict) or set(result) != set(_RESULT_KEYS):
-        raise BenchError("not an object with exactly the keys of version 1")
+    if not isinstance(result, dict):
+        raise BenchError("not an object with the keys of version 1")
+    missing = [key for key in _RESULT_KEYS if key not in result]
+    if missing:
+        raise BenchError("missing key " + ", ".join(missing))
+    if set(result) != set(_RESULT_KEYS):
+        raise BenchError("a key that version 1 does not have")
     _require(_is_version(result["version"]), "version")
     _require(_is_run(result["run"]) and result["run"] == run, "run")
     _require(_is_time(result["started_at"], _STARTED_PATTERN, _STARTED_FORMAT), "started_at")
