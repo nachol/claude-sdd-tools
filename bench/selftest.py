@@ -892,17 +892,20 @@ def case_session_env(case: Case) -> None:
 
 
 def case_kept_folder(case: Case) -> None:
-    """--keep-run-folder leaves the folder of a failed run; a workflow workspace has an
+    """--keep-run-folder leaves the folder of a failed or timed-out run; a workflow workspace has an
     origin/main to compare with, and no remote."""
     def refs(workspace: Path) -> str:
         return git(workspace, "for-each-ref", "--format=%(refname) %(objectname) %(symref)",
                    "refs/remotes/").strip()
 
-    for name, entry in (("entry", "/do it"), ("plain", None)):
+    for name, entry, scenario, extra, end in (
+            ("entry", "/do it", "exit-code", (), "error"),
+            ("plain", None, "timeout-result", ("--timeout-s", "1"), "timeout")):
         case.results = case.root / ("results-" + name)
-        done = case.run("exit-code", arms_dir=case.arm(entry=entry), arm="plain",
-                        extra=("--keep-run-folder",))
+        done = case.run(scenario, arms_dir=case.arm(entry=entry), arm="plain",
+                        extra=("--keep-run-folder", *extra))
         data = case.one_result(done)
+        equal(data["end"], end, f"{name}: end")
         kept = [line.partition("kept: ")[2] for line in done.err.splitlines()
                 if line.startswith("bench: run folder kept: ")]
         equal(kept, [str(path.resolve()) for path in case.tmp.iterdir()], f"{name}: folders")
