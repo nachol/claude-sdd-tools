@@ -2,7 +2,7 @@
 
 - **Slug:** P300-bench
 - **Created:** 2026-12-27
-- **Last refined:** 2026-12-27
+- **Last refined:** 2026-12-28
 
 ## 1. Goal
 
@@ -26,7 +26,7 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 
 ### 1.3 Assumptions
 
-- Accepted: a prompt that fixes the tested interface (module, function names, inputs, errors) routes the workflow arm to SDD, which finishes in one tick. Only the pilot can falsify this.
+- Accepted: a prompt that fixes the tested interface (module, function names, inputs, errors) routes the workflow arm to SDD, which finishes in one tick. A probe on `pilot-spans` (2026-12-27) did not falsify it; the other two tasks can.
 - Accepted: plain `claude -p` and the workflow can both deliver a task from the same prompt text.
 - Validated: the headless CLI reports cost, usage per model and turns in its final result, and accepts a per-run budget (official CLI reference; flags present in `claude --help`).
 - Validated: the plugin's agents pin their own models in their frontmatter (`opus` or `sonnet`).
@@ -102,9 +102,9 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 |----------|---------------------|------|
 | A-4, A-7, A-5 | Self-test with a stub that reads the workspace and the plugin copy and names the harness path | O-01 |
 | A-6, A-10, A-11 | Self-test with a stub that leaves work on a branch, reports costs, and exits without a result | O-01 |
-| A-12 (slash entry runs, routes SDD, finishes in one tick) | First pilot run | Pilot |
-| A-12/A-13 (whether `--bare` keeps the plugin's skills and agents; which isolation flags work with a login) | First pilot run; the flags are arm data | Pilot |
-| A-14 (the permission setting lets the tick run unattended) | First pilot run | Pilot |
+| A-12 (slash entry runs, routes SDD, finishes in one tick) | Probe on `pilot-spans`, 2026-12-27: held (SDD, one tick). The other tasks: the pilot | Probe |
+| A-12/A-13 (whether `--bare` keeps the plugin's skills and agents; which isolation flags work with a login) | Probe on `pilot-spans`, 2026-12-27: the shipped flags ran the skills and the agents with a login from the environment; `--bare` was discarded (D-14) | Probe |
+| A-14 (the permission setting lets the tick run unattended) | Probe on `pilot-spans`, 2026-12-27: held, no denied call | Probe |
 
 ## 4. Outcome Backlog
 
@@ -117,12 +117,13 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 | O-02 | The three arms are data and produce the right command line | `plain`, `current`, `variant` build the expected argv and environment; a ref that does not exist fails before spending; route and end state of a workflow run are recorded, a route other than a finished SDD unit in its own class | O-09, O-10 | delivered | High |
 | O-03 | The three pilot tasks (small, medium, contract) | A free check shows hidden tests fail on `start/` and pass on `reference/` for both languages; without `node` it prints a fixed skip line | O-08 | delivered | Medium |
 | O-04 | Cost estimate from the usage log before spending | With a fixture log, a figure per stage, the number of units behind it and the range; `bench.py estimate` prints it, and `run` without a maximum names that command | O-09 | delivered | Medium |
-| O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02, pilot | pending | Medium |
-| O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02, pilot | pending | Medium |
-| O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03, pilot | pending | Low |
+| O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02, O-12 | pending | Medium |
+| O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02, O-12 | pending | Medium |
+| O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03, O-12 | pending | Low |
 | O-11 | The pilot's runs can be diagnosed, and the workflow arm finds its base | `run --keep-run-folder` leaves the run folder and prints its path; the workspace of an arm with `entry` has `origin/main` and `origin/HEAD` with no remote | O-02 | delivered | High |
+| O-12 | Lint stays fast while the self-test grows | The self-test runs its cases side by side, at most four at a time: every case and the mutant take under 25 s on the delivery machine, a measurement and not a check inside the suite (57 s before), and print the same lines in the same order; a failing or a hanging case is still reported by name, and the cases can still be asked for one after another | O-08 | pending | Medium |
 
-O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies. They depend on the pilot: a run that the person starts and pays, then a note of its result here.
+O-08 to O-04 and O-11 make the pilot runnable: a probe on one task (2026-12-27) showed that the arms start and that the workflow arm finishes a tick. O-12 gives the self-test room for the cases of O-05 to O-07. Those three are built now; what they produce is used after the pilot and the baseline that the person runs (§1.2).
 
 ### 4.1 Requirements Traceability
 
@@ -137,6 +138,7 @@ O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 re
 | Runner asks maximum spend and stops | A-10, O-09 |
 | Decision rule fixed | O-05, O-06 |
 | Success criteria 1–4 | SC-1 to SC-4 |
+| Self-test inside its time limit (§2.2) | O-12 |
 
 ## 5. Learnings Log
 
@@ -149,6 +151,8 @@ O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 re
 | 2026-12-27 | O-10 | Contamination markers have no left boundary, so a session's own file with a hidden-test name counts: task ids and hidden-test names must be distinctive and absent from `prompt.md` and `start/` (O-03). Every arm file needs `deliverable`; the workflow arm uses `state-branch` (O-02). The check is tested with the stub only: the pilot's first real streams must be read for false `contaminated` (O-04). A session that replaces its stream with a named pipe would hang the harness | none |
 | 2026-12-27 | O-02 | Check at the pilot (O-04 and the first real run): `dontAsk` may deny writes under `.git`, which the first tick needs for `.git/info/exclude`; the quality gate compares with `origin/<default>`, which a workspace without a remote lacks; tools outside the allow list (task tracking, tool search) are denied; `plain` must load no plugin; a login set in user settings is not read. O-03: no `.claude/` in `start/`. A finished SDD unit is `SDD` with `in-review`; naming the other route classes is O-05 | none |
 | 2026-12-27 | O-03 | The self-test takes 51 s of 60, and O-07 adds seven tasks to `check-shipped` (about 1 s each with `node --test`): O-07 needs a cheaper shipped-task check or a higher limit. Whether the three pilot tasks tell the arms apart is known only after the pilot | O-07: self-test time budget |
+| 2026-12-28 | probe | A probe with the `plain` and `current` arms on `pilot-spans` (one run each, folders kept) ended accepted and clean. `current` routed to SDD and finished one tick on `agent/BENCH-1`: `.git/info/exclude` was written under `dontAsk`, tool search was allowed and the gate compared with `origin/main` (O-11), which corrects two points of the O-02 learning. The session also saw the GitHub login of the person (`gh auth status`). Not probed: `pilot-ledger`, `pilot-holds` and `variant`. The estimate from the usage log was far above what the run cost | O-05 to O-07 no longer depend on the pilot |
+| 2026-12-28 | O-11 | The self-test takes 57 s of 60 for 107 cases, and no case dominates (93 under 1 s, the longest 4.6 s) on less than one core on average: the time is process start-up, paid one case at a time. Running the cases side by side needs care: two cases start the harness with `preexec_fn`, and one changes the working folder and the output streams of the test process. README still says that no real run was made | O-12 added; O-05 to O-07 depend on it |
 | 2026-12-27 | O-04 | The self-test takes 57 s of 60: the next case needs a faster suite (cases in parallel) or a higher limit. The usage log holds one or two SDD units per stage, so the estimate is an order of magnitude; `fix-pass` has no data | O-05 to O-07: self-test time budget, in the refine after the pilot |
 
 
@@ -180,13 +184,16 @@ O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 re
 | D-22 | deliver/O-04 | Gate 1: is the card approved? | Approved with edits: the committed usage fixture must be accepted, only the keys read are required, no `push-pr` row, the sums say how many stages they cover | advisor-reviewed | A hand-written fixture would only prove the card's reading of the format |
 | D-23 | deliver/O-04 | Gate 2: may O-05 to O-07 start now? | No: they depend on the pilot, which the person runs | advisor-reviewed | The map already says they rest on settings that only the pilot verifies |
 | D-24 | refine | What must be in place before the pilot spends? | O-11: keep the run folder on request, and an `origin/main` tracking ref in the workflow arm's workspace | advisor-reviewed | The harness deleted the session stream; the quality gate compares with `origin/<default>`, which a workspace without a remote lacks |
+| D-25 | refine | May O-05 to O-07 start before the pilot? | Yes: `pilot` leaves their dependencies. A probe on one task verified the arm settings | self-decided | The advisor answered the brief without this item. The person read the recommendation and then started the loop. What the probe did not show is in the Learnings Log |
+| D-26 | refine | What is done about the self-test time, 57 s of 60? | O-12 runs the cases side by side, at most four at a time, before O-05. The NFR and the lint limit stay | advisor-reviewed | Confirmed: a higher limit is paid back at every lint run, and folding the runner into O-05 would make a red gate ambiguous. Added by the advisor: 25 s is a measurement (median of three runs), never a check inside the suite; `preexec_fn` goes, as it can hang a threaded parent; the case that changes the working folder runs outside the pool |
+| D-27 | refine | Does the estimate change after the probe? | No. For a small task its workflow figure is read as an upper figure (open question 2) | self-decided | The advisor answered the brief without this item. Its units are this repository's, which are larger than the benchmark tasks |
 
 ## 7. Open Questions for the Requester
 
 | # | Question | Assumption adopted | Impact if wrong |
 |---|----------|--------------------|-----------------|
 | 1 | What are the model prices for the estimate? The usage log has tokens and command cost, not model dollars | The person passes prices to the estimate command | The estimate is in tokens only |
-| 2 | The `plain` arm has no history in the usage log | The estimate marks it as without data and uses a person-given figure per run | The first approval rests on a rough figure |
+| 2 | The `plain` arm has no history in the usage log | The estimate marks it as without data and uses a person-given figure per run. For a small task, its workflow figure is read as an upper figure | The first approval rests on a rough figure and asks for more than a small task costs |
 | 3 | Is unattended Bash without a sandbox acceptable for pilot and baseline runs? | Yes, with fixture tasks only and no skip-permissions default | The runs need a container |
 | 4 | Is the variant's content fixed now? | No: it is a git ref the person names at run time | The arm file needs another form |
 | 5 | Who owns one approved maximum across the pilot's nine commands? | The person divides it among the commands | The pilot can exceed the approved total |
