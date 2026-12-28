@@ -32,7 +32,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
@@ -65,7 +65,7 @@ POOL_PREFIX = "bench-selftest-par-"
 RESULT_KEYS = frozenset((
     "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
     "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
-    "contamination", "deliverable", "route", "unit_status",
+    "contamination", "deliverable", "fix_passes", "route", "unit_status",
 ))
 MODEL_KEYS = frozenset((
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd",
@@ -447,6 +447,7 @@ def make_result(run: str, **changes: Any) -> Dict[str, Any]:
         "plugin_commit": "abcdef0" + "1" * 33, "plugin_version": "9.9.9",
         "hidden_total": 2, "hidden_passed": 2, "accepted": True,
         "contamination": "not checked", "deliverable": "not checked",
+        "fix_passes": None,
         "route": None, "unit_status": None,
     }
     data.update(changes)
@@ -481,7 +482,143 @@ def report_lines(case: Case, runs: int, name: str = "report.md") -> List[str]:
 def run_rows(lines: List[str]) -> List[str]:
     """The rows of the runs; a row of the batches table starts with a run name too."""
     end = lines.index("## Batches") if "## Batches" in lines else len(lines)
+    if "## Arms" in lines:
+        end = min(end, lines.index("## Arms"))
     return [line for line in lines[:end] if line.startswith("| 2")]
+
+
+# -- the Arms section of a report (card O-05, 5.2 and 5.3) ------------------------------------
+
+ARMS_HEAD = (
+    "| Arm | Runs | Accepted | Hidden tests | Cost per accepted (US$) | Wall (s) | Fix passes "
+    "| Routes | Verdict |"
+)
+ARMS_RULE = "|---|---|---|---|---|---|---|---|---|"
+_CENT = Decimal("0.01")
+_TENTH = Decimal("0.1")
+
+
+def counted_result(result: Dict[str, Any]) -> bool:
+    """A result that counts (O-10 5.4): clean and with a checked deliverable."""
+    return result["contamination"] == "clean" and result["deliverable"] != "not checked"
+
+
+def _two_decimals(value: float) -> Decimal:
+    """The two-decimal cell of a figure (5.2), from Decimal on the shortest text of the float: the
+    figure a person reads, rounded half up. Never the float arithmetic of the harness."""
+    return Decimal(repr(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def _arm_median(walls: List[float]) -> Decimal:
+    """The median of the walls as an exact decimal: the middle one, or the mean of the middle two
+    on an even count (O-04), before the cell rounds it half up to one decimal."""
+    ordered = sorted(Decimal(repr(wall)) for wall in walls)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) * Decimal("0.5")
+
+
+def _one_decimal(value: Decimal) -> str:
+    return format(value.quantize(_TENTH, rounding=ROUND_HALF_UP), "f")
+
+
+def _wall_cell(walls: List[float]) -> str:
+    """The Wall cell of 5.2: the median with its range, one decimal, half up at an exact tie."""
+    ordered = sorted(Decimal(repr(wall)) for wall in walls)
+    median = _arm_median(walls)
+    return "%s (%s to %s)" % (_one_decimal(median), format(ordered[0], "f"),
+                              format(ordered[-1], "f"))
+
+
+def _cost_per_accepted(results: List[Dict[str, Any]]) -> Optional[float]:
+    """The cost per accepted task of an arm (5.2); None when there is no accepted counted run or
+    a counted run has an unknown cost."""
+    counted = [result for result in results if counted_result(result)]
+    if not counted or any(result["cost_usd"] is None for result in counted):
+        return None
+    accepted = sum(1 for result in counted if result["accepted"])
+    if accepted == 0:
+        return None
+    return sum(result["cost_usd"] for result in counted) / accepted
+
+
+def _rule_verdict(cost: Optional[float], counted: int, accepted: int,
+                  reference: Optional[float]) -> str:
+    """The fixed rule of 5.3 by hand, from the two-decimal cells the report prints: keep when the
+    cost per accepted task is not above the reference's, reject when it strictly is. The
+    comparison is Decimal on the cells, so this oracle cannot repeat a float comparison."""
+    if counted == 0:
+        return "no data (no counted run)"
+    if accepted == 0:
+        return "no data (no accepted run)"
+    if cost is None:
+        return "no data (a cost is unknown)"
+    if reference is None:
+        return "no data (the reference arm has no cost per accepted task)"
+    return "reject" if _two_decimals(cost) > _two_decimals(reference) else "keep"
+
+
+def _arms_verdict(results: List[Dict[str, Any]], reference: Optional[float]) -> str:
+    """The verdict of 5.3 for one arm: keep, reject or no data with the first fixed reason."""
+    counted = [result for result in results if counted_result(result)]
+    accepted = sum(1 for result in counted if result["accepted"])
+    return _rule_verdict(_cost_per_accepted(results), len(counted), accepted, reference)
+
+
+def routes_cell(results: List[Dict[str, Any]]) -> str:
+    """The Routes cell of 5.2 for the counted runs of an arm: `<class>: <n>` per class in the
+    order of the class names; `none` when no counted run has a route; `no data` without a
+    counted run. A class is `<route>/<unit_status>` (5.5)."""
+    counted = [result for result in results if counted_result(result)]
+    if not counted:
+        return "no data"
+    classes: Dict[str, int] = {}
+    for result in counted:
+        name = (None if result["route"] is None
+                else "%s/%s" % (result["route"], result["unit_status"]))
+        if name is not None:
+            classes[name] = classes.get(name, 0) + 1
+    if not classes:
+        return "none"
+    return "; ".join("%s: %d" % (name, classes[name]) for name in sorted(classes))
+
+
+def arms_rows(results: List[Dict[str, Any]]) -> List[str]:
+    """The expected Arms rows of a report, one per arm in the order of the arm ids."""
+    by_arm: Dict[str, List[Dict[str, Any]]] = {}
+    for result in results:
+        by_arm.setdefault(str(result["arm"]), []).append(result)
+    reference = by_arm.get("current")
+    ref_cost = None if reference is None else _cost_per_accepted(reference)
+    rows = []
+    for arm in sorted(by_arm):
+        arm_results = by_arm[arm]
+        counted = [result for result in arm_results if counted_result(result)]
+        total = len(arm_results)
+        accepted = sum(1 for result in counted if result["accepted"])
+        runs = (str(len(counted)) if len(counted) == total
+                else "%d of %d" % (len(counted), total))
+        # The sums over the counted runs; `no data` only when a counted run has the value null
+        # (5.2), so an arm without a counted run shows the sums of an empty set.
+        if counted and any(result["hidden_passed"] is None for result in counted):
+            hidden = "no data"
+        else:
+            hidden = "%d/%d" % (sum(result["hidden_passed"] for result in counted),
+                                sum(result["hidden_total"] for result in counted))
+        cost = _cost_per_accepted(arm_results)
+        cost_cell = "no data" if cost is None else "%.2f" % cost
+        walls = sorted(result["wall_s"] for result in counted)
+        wall = "no data" if not counted else _wall_cell(walls)
+        # A result read before card O-05's key exists has no fix_passes: it is null (5.1).
+        if counted and any(result.get("fix_passes") is None for result in counted):
+            fix = "no data"
+        else:
+            fix = str(sum(result["fix_passes"] for result in counted))
+        rows.append("| " + " | ".join((
+            arm, runs, str(accepted), hidden, cost_cell, wall, fix, routes_cell(arm_results),
+            _arms_verdict(arm_results, ref_cost))) + " |")
+    return rows
 
 
 # -- the cases of section 2 ------------------------------------------------------------------
@@ -543,12 +680,13 @@ def case_run_result(case: Case) -> None:
     equal((data["contamination"], data["deliverable"]), ("clean", "workspace"),
           "contamination, deliverable")
     equal((data["route"], data["unit_status"]), (None, None), "route, unit_status")
+    equal(data["fix_passes"], None, "fix_passes")
     equal(git(case.plugin(), "status", "--porcelain"), "", "plugin repository status")
     case.nothing_left()
 
 
 def case_report(case: Case) -> None:
-    two_results(case)
+    first, second = two_results(case)
     files = {path.name: path.read_bytes() for path in case.result_files()}
     today = datetime.now(timezone.utc).date()
     lines = report_lines(case, 2)
@@ -566,6 +704,8 @@ def case_report(case: Case) -> None:
         "| no (not checked) |",
         f"| {SECOND_RUN} | plain | sample | 2026-01-02T03:04:05Z | budget | unknown/2 | no "
         "| unknown | 2.00 | 4.5 | none | none | no (not checked) |",
+        "", "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        *arms_rows([first, second]),
     ]
     for number, (got, expected) in enumerate(zip(lines, want), start=1):
         check(got == expected, f"line {number}: got {got!r}, want {expected!r}")
@@ -579,7 +719,9 @@ def case_report(case: Case) -> None:
     lines = report_lines(case, 3, "checked.md")
     equal(lines[3:7], ["- Runs: 3 (counted: 1; not checked: 2)", "", TABLE_HEAD, TABLE_RULE],
           "lines 4 to 7 with a checked result")
-    equal(lines[7:], [want[9], want[10], run_row(third)], "rows with a checked result")
+    equal(lines[7:], [want[9], want[10], run_row(third), "", "## Arms", "",
+                      "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+                      *arms_rows([first, second, third])], "rows with a checked result")
 
 
 def case_isolation(case: Case) -> None:
@@ -664,6 +806,11 @@ def case_privacy(case: Case) -> None:
         check(value not in record, f"the batch record holds the {label}")
     lines = report_lines(case, 1)
     check(any("| unknown (" in line for line in lines), "the report has no unknown plugin row")
+    # The Arms section holds the arm of the result, which is not counted (contaminated).
+    check("## Arms" in lines, "the report has no Arms section")
+    equal(lines[lines.index("## Arms"):],
+          ["## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+           *arms_rows([data])], "Arms section")
     texts = {"result file": case.result_files()[0].read_text(encoding="utf-8"),
              "batch record": record,
              "report": "\n".join(lines)}
@@ -2397,12 +2544,13 @@ def batch_row(batch: str, results: str, maximum: str, limit: str, charged: str,
 
 def check_report(case: Case, runs_line: str, partial: Optional[str], rows: List[str],
                  batches: List[str], count: Optional[int] = None,
-                 unchecked: bool = False) -> None:
+                 unchecked: bool = False, arms: Optional[List[str]] = None) -> None:
     """The whole report, line by line. `rows` are sorted here, by the run name they start with.
 
     `count` is the number of `report: N run(s)`; None when the card does not say it (a run
     without a result file). `unchecked` says that no result has another value than
-    `not checked`, so the report says that no run counts yet."""
+    `not checked`, so the report says that no run counts yet. `arms` are the expected rows of
+    the Arms section (5.2), in the order of the arm ids."""
     out = case.root / "batch-report.md"
     if out.exists():
         out.unlink()
@@ -2419,8 +2567,10 @@ def check_report(case: Case, runs_line: str, partial: Optional[str], rows: List[
     want += [partial] if partial else []
     want += ([""] if not unchecked else
              ["", "No run counts yet: contamination and the deliverable are not checked.", ""])
-    want += [TABLE_HEAD, TABLE_RULE, *sorted(rows), "", "## Batches", "", BATCH_HEAD,
-             BATCH_RULE, *batches]
+    want += [TABLE_HEAD, TABLE_RULE, *sorted(rows)]
+    if batches:
+        want += ["", "## Batches", "", BATCH_HEAD, BATCH_RULE, *batches]
+    want += ["", "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE, *(arms or [])]
     for number, (got, expected) in enumerate(zip(lines, want), start=1):
         check(got == expected, f"report line {number}: got {got!r}, want {expected!r}")
     equal(len(lines), len(want), "number of report lines")
@@ -2470,7 +2620,8 @@ def case_batch_budgets(case: Case) -> None:
                          [(data["run"], data["budget_usd"]) for data in results])
     check_report(case, "- Runs: 3 (counted: 3; not checked: 0)", None,
                  [run_row(data) for data in results],
-                 [batch_row(names[0], "3/3", "1.00", "0.50", "0.90", "complete")], 3)
+                 [batch_row(names[0], "3/3", "1.00", "0.50", "0.90", "complete")], 3,
+                 arms=arms_rows(results))
     case.nothing_left()
 
 
@@ -2482,7 +2633,8 @@ def case_batch_stops(case: Case) -> None:
     batch = results[0]["run"]
     check_report(case, "- Runs: 2 (counted: 2; not checked: 0)", "- Partial: 1 of 1 batch(es)",
                  [run_row(results[0]), run_row(results[1], "budget (maximum)")],
-                 [batch_row(batch, "2/3", "1.50", "1.50", "1.52", "partial")], 2)
+                 [batch_row(batch, "2/3", "1.50", "1.50", "1.52", "partial")], 2,
+                 arms=arms_rows([results[0], results[1]]))
     case.nothing_left()
 
 
@@ -2492,7 +2644,8 @@ def case_batch_cut_last(case: Case) -> None:
     equal(budgets(case), ["1.00", "0.40"], "budgets of the sessions")
     check_report(case, "- Runs: 2 (counted: 2; not checked: 0)", "- Partial: 1 of 1 batch(es)",
                  [run_row(results[0]), run_row(results[1], "budget (maximum)")],
-                 [batch_row(results[0]["run"], "2/2", "1.00", "1.00", "1.01", "partial")], 2)
+                 [batch_row(results[0]["run"], "2/2", "1.00", "1.00", "1.01", "partial")], 2,
+                 arms=arms_rows([results[0], results[1]]))
 
 
 def case_batch_no_cost(case: Case) -> None:
@@ -2502,7 +2655,8 @@ def case_batch_no_cost(case: Case) -> None:
     equal([data["cost_usd"] for data in results], [None, None], "cost_usd")
     check_report(case, "- Runs: 2 (counted: 2; not checked: 0)", "- Partial: 1 of 1 batch(es)",
                  [run_row(data) for data in results],
-                 [batch_row(results[0]["run"], "2/3", "1.00", "0.50", "1.00", "partial")], 2)
+                 [batch_row(results[0]["run"], "2/3", "1.00", "0.50", "1.00", "partial")], 2,
+                 arms=arms_rows(results))
     case.nothing_left()
 
 
@@ -2540,7 +2694,8 @@ def case_batch_interrupted(case: Case) -> None:
     check_report(case, "- Runs: 2 (counted: 1; not checked: 0; no result file: 1)",
                  "- Partial: 1 of 1 batch(es)",
                  [run_row(data), missing_row(running[1], "0.50")],
-                 [batch_row(running[0], "1/3", "1.00", "0.50", "0.92", "partial")])
+                 [batch_row(running[0], "1/3", "1.00", "0.50", "0.92", "partial")],
+                 arms=arms_rows([data]))
 
 
 def case_reject_batch_options(case: Case) -> None:
@@ -2673,7 +2828,7 @@ def case_report_record_only(case: Case) -> None:
     lost_batch = batch_row(SECOND_RUN, "0/2", "3.00", "1.50", "0.50", "partial")
     check_report(case, "- Runs: 1 (counted: 0; not checked: 0; no result file: 1)",
                  "- Partial: 1 of 1 batch(es)", [lost], [lost_batch], 1,
-                 unchecked=True)
+                 unchecked=True, arms=arms_rows([]))
     # A second batch, complete: one row per record in the order of the batch names.
     data = make_result(FIRST_RUN)
     write(case.results / (FIRST_RUN + ".json"), json.dumps(data))
@@ -2682,7 +2837,7 @@ def case_report_record_only(case: Case) -> None:
     check_report(case, "- Runs: 2 (counted: 0; not checked: 1; no result file: 1)",
                  "- Partial: 1 of 2 batch(es)", [run_row(data), lost],
                  [batch_row(FIRST_RUN, "1/1", "3.00", "1.50", "0.42", "complete"), lost_batch], 2,
-                 unchecked=True)
+                 unchecked=True, arms=arms_rows([data]))
     # The row of a run without a result file keeps its place: before a later run with one.
     case.results = case.root / "order"
     case.results.mkdir()
@@ -2732,7 +2887,7 @@ def case_batch_record_rejects(case: Case) -> None:
     check_report(case, "- Runs: 2 (counted: 0; not checked: 2)", None,
                  [run_row(first), run_row(second)],
                  [batch_row(FIRST_RUN, "2/2", "3.00", "1.50", "1.92", "complete")], 2,
-                 unchecked=True)
+                 unchecked=True, arms=arms_rows([first, second]))
 
     marker = "LEAKED_VALUE_" + secrets.token_hex(8).upper()
     text = json.dumps(good)
@@ -3284,7 +3439,8 @@ def case_report_counts(case: Case) -> None:
     head = ["# Benchmark report", "", "- Built: 2026-01-02"]
     notice = ["No run counts yet: contamination and the deliverable are not checked.", ""]
     want = head + ["- Runs: 9 (counted: 3; not checked: 3; contaminated: 3)", "", TABLE_HEAD,
-                   TABLE_RULE, *rows]
+                   TABLE_RULE, *rows, "", "## Arms", "", "- Reference: current", "", ARMS_HEAD,
+                   ARMS_RULE, *arms_rows(results)]
     got = lines(list(range(len(table))))
     for number, (line, expected) in enumerate(zip(got, want), start=1):
         check(line == expected, f"report line {number}: got {line!r}, want {expected!r}")
@@ -3296,12 +3452,835 @@ def case_report_counts(case: Case) -> None:
             ("nothing checked", [8], "counted: 0; not checked: 1", True)):
         equal(lines(chosen), head + [f"- Runs: {len(chosen)} ({counts})", ""]
               + (notice if noticed else []) + [TABLE_HEAD, TABLE_RULE]
-              + [rows[n] for n in chosen], what)
+              + [rows[n] for n in chosen]
+              + ["", "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+                 *arms_rows([results[n] for n in chosen])], what)
     lost = "20260101T000000Z-000000ff"
     record = make_record(results[3]["run"], [(results[3]["run"], 1.5), (lost, 1.5)])
     equal(lines([3], [(results[3]["run"], record)])[3],
           "- Runs: 2 (counted: 0; not checked: 0; contaminated: 1; no result file: 1)",
           "Runs line with a run without a result file")
+
+
+# -- the Arms section and the decision rule (card O-05, section 2) ----------------------------
+
+def case_arms_figures(case: Case) -> None:
+    """AC-1: one row per arm in the order of the arm ids, with the figures of 5.2 computed by
+    hand: plain has two counted runs (one accepted, one without a cost), current has two
+    accepted runs, each with fix passes."""
+    bench = harness(case, "render_report")
+    plain_ok = make_result("20260101T000000Z-000000a1", arm="plain",
+                           contamination="clean", deliverable="workspace",
+                           hidden_passed=2, hidden_total=2, accepted=True,
+                           cost_usd=0.40, wall_s=10.0)
+    plain_nocost = make_result("20260102T000000Z-000000a2", arm="plain",
+                               contamination="clean", deliverable="workspace",
+                               hidden_passed=1, hidden_total=2, accepted=False,
+                               cost_usd=None, wall_s=4.0)
+    current_1 = make_result("20260103T000000Z-000000a3", arm="current",
+                            contamination="clean", deliverable="workspace",
+                            hidden_passed=2, hidden_total=2, accepted=True,
+                            cost_usd=0.30, wall_s=6.0, fix_passes=1,
+                            route="SDD", unit_status="in-review")
+    current_2 = make_result("20260104T000000Z-000000a4", arm="current",
+                            contamination="clean", deliverable="workspace",
+                            hidden_passed=2, hidden_total=2, accepted=True,
+                            cost_usd=0.50, wall_s=8.0, fix_passes=2,
+                            route="SDD", unit_status="in-review")
+    results = [plain_ok, plain_nocost, current_1, current_2]
+    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+    check("## Arms" in lines, "the report has no Arms section")
+    equal(lines[lines.index("## Arms"):], [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 2 | 2 | 4/4 | 0.40 | 7.0 (6.0 to 8.0) | 3 | SDD/in-review: 2 | keep |",
+        "| plain | 2 | 1 | 3/4 | no data | 7.0 (4.0 to 10.0) | no data | none "
+        "| no data (a cost is unknown) |",
+    ], "Arms section")
+
+
+def case_decision_rule(case: Case) -> None:
+    """AC-2: the fixed rule gives reject for an arm above `current` and keep for the rest, and
+    the verdict changes no run row and no count."""
+    bench = harness(case, "render_report")
+    results = [
+        make_result("20260101T000000Z-000000b1", arm="current",
+                    contamination="clean", deliverable="workspace",
+                    hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
+                    route="SDD", unit_status="in-review"),
+        make_result("20260102T000000Z-000000b2", arm="plain",
+                    contamination="clean", deliverable="workspace",
+                    hidden_passed=2, accepted=True, cost_usd=0.30, wall_s=8.0),
+        make_result("20260103T000000Z-000000b3", arm="variant",
+                    contamination="clean", deliverable="workspace",
+                    hidden_passed=2, accepted=True, cost_usd=0.50, wall_s=7.0, fix_passes=1,
+                    route="SDD", unit_status="in-review"),
+    ]
+    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+    check("## Arms" in lines, "the report has no Arms section")
+    end = lines.index("## Arms")
+    equal([line for line in lines if line.startswith("- Runs:")],
+          ["- Runs: 3 (counted: 3; not checked: 0)"], "Runs line")
+    equal([line for line in lines[:end] if line.startswith("| 2")],
+          sorted(run_row(result) for result in results), "run rows")
+    equal(lines[end:], [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.40 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | keep |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | keep |",
+        "| variant | 1 | 1 | 2/2 | 0.50 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | reject |",
+    ], "Arms section")
+
+
+def case_decision_no_data(case: Case) -> None:
+    """AC-3 (failure path): each missing figure has its fixed reason, the exit is 0 and the
+    report is written."""
+    bench = harness(case, "render_report")
+    results = [
+        make_result("20260101T000000Z-000000c1", arm="current",
+                    contamination="clean", deliverable="workspace",
+                    hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
+                    route="SDD", unit_status="in-review"),
+        make_result("20260102T000000Z-000000c2", arm="nocount",
+                    contamination="contaminated", deliverable="workspace",
+                    hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
+                    route="SDD", unit_status="in-review"),
+        make_result("20260103T000000Z-000000c3", arm="noaccept",
+                    contamination="clean", deliverable="workspace",
+                    hidden_passed=1, accepted=False, cost_usd=0.30, wall_s=9.0, fix_passes=1,
+                    route="SDD", unit_status="in-review"),
+        make_result("20260104T000000Z-000000c4", arm="nocost",
+                    contamination="clean", deliverable="workspace",
+                    hidden_passed=2, accepted=True, cost_usd=None, wall_s=9.0, fix_passes=1,
+                    route="SDD", unit_status="in-review"),
+    ]
+    arms = [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.40 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | keep |",
+        "| noaccept | 1 | 0 | 1/2 | no data | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 "
+        "| no data (no accepted run) |",
+        "| nocost | 1 | 1 | 2/2 | no data | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 "
+        "| no data (a cost is unknown) |",
+        "| nocount | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
+        "| no data (no counted run) |",
+    ]
+    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+    check("## Arms" in lines, "the report has no Arms section")
+    equal(lines[lines.index("## Arms"):], arms, "Arms section")
+    # A report without a `current` result: the reference arm has no cost per accepted task.
+    plain = make_result("20260105T000000Z-000000c5", arm="plain",
+                        contamination="clean", deliverable="workspace",
+                        hidden_passed=2, accepted=True, cost_usd=0.30, wall_s=9.0)
+    lines = bench.render_report([plain], "2026-01-02").rstrip("\n").split("\n")
+    equal(lines[lines.index("## Arms"):], [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| plain | 1 | 1 | 2/2 | 0.30 | 9.0 (9.0 to 9.0) | no data | none "
+        "| no data (the reference arm has no cost per accepted task) |",
+    ], "Arms section without a current arm")
+    # A `current` result with zero counted runs beside arms that have data (T7): the reference
+    # arm has no cost per accepted task, so every arm with data says so, whatever its own cost
+    # (0.30 would be keep and 0.50 reject against a reference); `current` itself names its own
+    # missing figure first.
+    idle = make_result("20260106T000000Z-000000c6", arm="current",
+                       contamination="contaminated", deliverable="workspace",
+                       hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
+                       route="SDD", unit_status="in-review")
+    variant = make_result("20260107T000000Z-000000c7", arm="variant",
+                          contamination="clean", deliverable="workspace",
+                          hidden_passed=2, accepted=True, cost_usd=0.50, wall_s=9.0,
+                          fix_passes=1, route="SDD", unit_status="in-review")
+    lines = bench.render_report([idle, variant, plain], "2026-01-02").rstrip("\n").split("\n")
+    equal(lines[lines.index("## Arms"):], [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
+        "| no data (no counted run) |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 9.0 (9.0 to 9.0) | no data | none "
+        "| no data (the reference arm has no cost per accepted task) |",
+        "| variant | 1 | 1 | 2/2 | 0.50 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 "
+        "| no data (the reference arm has no cost per accepted task) |",
+    ], "Arms section beside a current arm with zero counted runs")
+    # The report command: exit 0 and the file written, with the verdicts of 5.3 and the numeric
+    # Fix passes cells (T7).
+    for result in results:
+        write(case.results / (result["run"] + ".json"), json.dumps(result))
+    out = case.root / "no-data.md"
+    done = case.report(out)
+    equal(done.code, 0, "report exit")
+    check(out.is_file(), "no report file")
+    written = out.read_text(encoding="utf-8")
+    for reason in ("no counted run", "no accepted run", "a cost is unknown"):
+        check(reason in written, f"the written report has no verdict {reason!r}")
+    written_lines = written.rstrip("\n").split("\n")
+    check("## Arms" in written_lines, "the written report has no Arms section")
+    equal(written_lines[written_lines.index("## Arms"):], arms,
+          "the Arms section of the written report")
+    # The same for a report without a `current` result.
+    case.results = case.root / "no-reference"
+    write(case.results / (plain["run"] + ".json"), json.dumps(plain))
+    out = case.root / "no-reference.md"
+    done = case.report(out)
+    equal(done.code, 0, "report exit without a current arm")
+    check("the reference arm has no cost per accepted task" in out.read_text(encoding="utf-8"),
+          "the written report has no reference-arm verdict")
+
+
+def case_arm_figures_table(case: Case) -> None:
+    """5.2 and 5.3, the defensive contract of arm_figures and cost_per_accepted: only the counted
+    runs make the figures, and a run that does not count is named in ` of <total>`; the median of
+    an even count is the mean of the middle two, printed half up at an exact tie; None for an
+    unknown cost or null fix passes; the route classes of the counted runs that have a route;
+    cost_per_accepted is None without an accepted run or with an unknown cost. Both never fail
+    and change nothing."""
+    bench = harness(case, "arm_figures", "cost_per_accepted", "REFERENCE_ARM", "render_report")
+    equal(bench.REFERENCE_ARM, "current", "REFERENCE_ARM")
+    unit = {"route": "SDD", "unit_status": "in-review"}
+
+    def run(number: int, arm: str, wall: float, cost: Optional[float],
+            **changes: Any) -> Dict[str, Any]:
+        data = make_result(f"20260101T000000Z-{number:08x}", arm=arm, contamination="clean",
+                           deliverable="workspace", hidden_passed=2, accepted=True,
+                           wall_s=wall, cost_usd=cost, fix_passes=1, **unit)
+        data.update(changes)
+        return data
+
+    def routes(count: int) -> Dict[str, int]:
+        return {"SDD/in-review": count}
+
+    results = [
+        # The reference arm: 0.75 per accepted task.
+        run(1, "current", 6.0, 0.75),
+        run(2, "current", 8.0, 0.75),
+        # Four counted runs: the median is the mean of 6.0 and 9.0, not of the extremes.
+        run(3, "four", 10.0, 0.25, fix_passes=1),
+        run(4, "four", 4.0, 0.5, fix_passes=2),
+        run(5, "four", 9.0, 1.0, fix_passes=3),
+        run(6, "four", 6.0, 1.0, fix_passes=4),
+        # Three counted runs; one has no cost and no deliverable.
+        run(7, "odd", 10.0, 1.0),
+        run(8, "odd", 4.0, 0.5, fix_passes=2),
+        run(9, "odd", 8.0, None, deliverable="none", hidden_passed=None, accepted=False),
+        # One counted run between a contaminated one and one that is not checked.
+        run(10, "mixed", 7.0, 0.5),
+        run(11, "mixed", 99.0, 9.0, contamination="contaminated", fix_passes=9),
+        run(12, "mixed", 50.0, 2.0, deliverable="not checked", hidden_passed=None,
+            accepted=False, fix_passes=5),
+        # Above the reference, with a unit that needed no fix pass.
+        run(13, "high", 5.0, 1.0, fix_passes=0),
+        # An arm without entry: no fix passes.
+        run(14, "noentry", 1.0, 0.75, fix_passes=None, route=None, unit_status=None),
+        # A median with a half second.
+        run(15, "half", 1.0, 0.5, fix_passes=0),
+        run(16, "half", 2.0, 1.0, fix_passes=2),
+        # An arm without a counted run.
+        run(17, "none", 3.0, 0.25, contamination="contaminated"),
+        # An even count at an exact tie of the one-decimal cell: 1.25 goes up, as O-04 rounds
+        # (Scoped Review, map D-40). The route classes differ: both are counted, in their order.
+        run(18, "tie25", 1.2, 0.75, fix_passes=0, route="ODD", unit_status="triaged"),
+        run(19, "tie25", 1.3, 0.75, fix_passes=1, route="SDD", unit_status="blocked"),
+        # The tie that float formatting rounds down (1.15 prints 1.1 with "%.1f"): 1.2.
+        run(20, "tie15", 1.1, 0.75, fix_passes=1),
+        run(21, "tie15", 1.2, 0.75, fix_passes=1),
+    ]
+    # The figures of 5.2 by hand, per arm.
+    want = {
+        "current": {"counted": 2, "total": 2, "accepted": 2, "hidden_passed": 4,
+                    "hidden_total": 4, "cost_sum": 1.5, "wall": 7.0, "wall_min": 6.0,
+                    "wall_max": 8.0, "fix_passes": 2, "routes": routes(2)},
+        "four": {"counted": 4, "total": 4, "accepted": 4, "hidden_passed": 8,
+                 "hidden_total": 8, "cost_sum": 2.75, "wall": 7.5, "wall_min": 4.0,
+                 "wall_max": 10.0, "fix_passes": 10, "routes": routes(4)},
+        "odd": {"counted": 3, "total": 3, "accepted": 2, "hidden_passed": None,
+                "hidden_total": 6, "cost_sum": None, "wall": 8.0, "wall_min": 4.0,
+                "wall_max": 10.0, "fix_passes": 4, "routes": routes(3)},
+        "mixed": {"counted": 1, "total": 3, "accepted": 1, "hidden_passed": 2,
+                  "hidden_total": 2, "cost_sum": 0.5, "wall": 7.0, "wall_min": 7.0,
+                  "wall_max": 7.0, "fix_passes": 1, "routes": routes(1)},
+        "high": {"counted": 1, "total": 1, "accepted": 1, "hidden_passed": 2, "hidden_total": 2,
+                 "cost_sum": 1.0, "wall": 5.0, "wall_min": 5.0, "wall_max": 5.0,
+                 "fix_passes": 0, "routes": routes(1)},
+        "noentry": {"counted": 1, "total": 1, "accepted": 1, "hidden_passed": 2,
+                    "hidden_total": 2, "cost_sum": 0.75, "wall": 1.0, "wall_min": 1.0,
+                    "wall_max": 1.0, "fix_passes": None, "routes": {}},
+        "half": {"counted": 2, "total": 2, "accepted": 2, "hidden_passed": 4, "hidden_total": 4,
+                 "cost_sum": 1.5, "wall": 1.5, "wall_min": 1.0, "wall_max": 2.0,
+                 "fix_passes": 2, "routes": routes(2)},
+        # No counted run: the sums of an empty set, and None for the wall.
+        "none": {"counted": 0, "total": 1, "accepted": 0, "hidden_passed": 0, "hidden_total": 0,
+                 "cost_sum": 0, "wall": None, "wall_min": None, "wall_max": None,
+                 "fix_passes": 0, "routes": {}},
+        # The mean of the middle two before the cell rounds it: 1.25 and 1.15.
+        "tie25": {"counted": 2, "total": 2, "accepted": 2, "hidden_passed": 4, "hidden_total": 4,
+                  "cost_sum": 1.5, "wall": 1.25, "wall_min": 1.2, "wall_max": 1.3,
+                  "fix_passes": 1, "routes": {"SDD/blocked": 1, "ODD/triaged": 1}},
+        "tie15": {"counted": 2, "total": 2, "accepted": 2, "hidden_passed": 4, "hidden_total": 4,
+                  "cost_sum": 1.5, "wall": 1.15, "wall_min": 1.1, "wall_max": 1.2,
+                  "fix_passes": 2, "routes": routes(2)},
+    }
+    before = json.dumps(results, sort_keys=True)
+    figures = bench.arm_figures(results)
+    equal(sorted(figures), sorted(want), "arms of the figures")
+    for arm in sorted(want):
+        equal(figures.get(arm), want[arm], f"figures of {arm}")
+    equal(bench.arm_figures([]), {}, "figures without a result")
+    equal(json.dumps(results, sort_keys=True), before, "results after arm_figures")
+    # cost_per_accepted: None without an accepted run or with an unknown cost; a cost of 0 is
+    # a cost.
+    for arm_figures_in, expected in (
+            ({"accepted": 0, "cost_sum": 0}, None),
+            ({"accepted": 0, "cost_sum": 2.75}, None),
+            ({"accepted": 2, "cost_sum": None}, None),
+            ({"accepted": 0, "cost_sum": None}, None),
+            ({"accepted": 1, "cost_sum": 0.0}, 0.0),
+            ({"accepted": 2, "cost_sum": 0.5}, 0.25),
+            ({"accepted": 4, "cost_sum": 2.75}, 0.6875)):
+        equal(bench.cost_per_accepted(arm_figures_in), expected,
+              f"cost per accepted of {arm_figures_in}")
+    for arm, expected in (("current", 0.75), ("four", 0.6875), ("odd", None), ("none", None),
+                          ("noentry", 0.75)):
+        equal(bench.cost_per_accepted(figures[arm]), expected, f"cost per accepted of {arm}")
+    # The Arms rows: the same figures in the report, in the order of the arm ids.
+    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+    equal(lines[lines.index("## Arms"):], [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 2 | 2 | 4/4 | 0.75 | 7.0 (6.0 to 8.0) | 2 | SDD/in-review: 2 | keep |",
+        "| four | 4 | 4 | 8/8 | 0.69 | 7.5 (4.0 to 10.0) | 10 | SDD/in-review: 4 | keep |",
+        "| half | 2 | 2 | 4/4 | 0.75 | 1.5 (1.0 to 2.0) | 2 | SDD/in-review: 2 | keep |",
+        "| high | 1 | 1 | 2/2 | 1.00 | 5.0 (5.0 to 5.0) | 0 | SDD/in-review: 1 | reject |",
+        "| mixed | 1 of 3 | 1 | 2/2 | 0.50 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | keep |",
+        "| noentry | 1 | 1 | 2/2 | 0.75 | 1.0 (1.0 to 1.0) | no data | none | keep |",
+        "| none | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data | no data (no counted run) |",
+        "| odd | 3 | 2 | no data | no data | 8.0 (4.0 to 10.0) | 4 | SDD/in-review: 3 "
+        "| no data (a cost is unknown) |",
+        "| tie15 | 2 | 2 | 4/4 | 0.75 | 1.2 (1.1 to 1.2) | 2 | SDD/in-review: 2 | keep |",
+        "| tie25 | 2 | 2 | 4/4 | 0.75 | 1.3 (1.2 to 1.3) | 1 | ODD/triaged: 1; SDD/blocked: 1 "
+        "| keep |",
+    ], "Arms section")
+    equal(json.dumps(results, sort_keys=True), before, "results after render_report")
+
+
+def case_route_classes(case: Case) -> None:
+    """AC-7 (5.5, Step 4): a route class is `<route>/<unit_status>`, and route_class gives None
+    without a route; the Routes cell of an arm names the classes of its counted runs that have
+    a route, each with its count, in the order of the class names; `none` for an arm without
+    entry; `no data` without a counted run. route_class is pure, and a contaminated run is not
+    counted. Checked in process and through the report command."""
+    bench = harness(case, "arm_figures", "render_report")
+    counted = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
+               "accepted": True}
+
+    def run(number: int, arm: str, route: Optional[str], status: Optional[str], cost: float,
+            wall: float, fix: Optional[int], **changes: Any) -> Dict[str, Any]:
+        data = make_result("20260101T000000Z-%08x" % number, arm=arm, route=route,
+                           unit_status=status, cost_usd=cost, wall_s=wall, fix_passes=fix,
+                           **counted)
+        data.update(changes)
+        return data
+
+    # The workflow arm: SDD/in-review twice, SDD/blocked once (not accepted), ODD/triaged once.
+    review_1 = run(1, "current", "SDD", "in-review", 0.30, 9.0, 1)
+    review_2 = run(2, "current", "SDD", "in-review", 0.30, 8.0, 0)
+    blocked = run(3, "current", "SDD", "blocked", 0.50, 7.0, 2, hidden_passed=1, accepted=False)
+    triaged = run(4, "current", "ODD", "triaged", 0.70, 6.0, 1)
+    # Contaminated: counted, it would change every figure of the arm, the routes included
+    # (ODD/triaged would be 2), so the row would not be the one below.
+    dirty = run(5, "current", "ODD", "triaged", 9.0, 99.0, 9, contamination="contaminated")
+    # An arm without entry: no route, so no class.
+    plain = run(6, "plain", None, None, 0.30, 8.0, None)
+    # An arm without a counted run.
+    nocount = run(7, "nocount", "SDD", "in-review", 9.0, 1.0, 5, contamination="contaminated")
+    # Not in the order of the runs or of the arms: the section sorts by arm.
+    results = [dirty, review_1, plain, blocked, nocount, triaged, review_2]
+    before = json.dumps(results, sort_keys=True)
+    wrong: List[str] = []
+
+    # route_class (5.5): the class of each pair, None without a route, over every pair the
+    # harness knows; the same on a second call; the results are not changed.
+    if not hasattr(bench, "route_class"):
+        wrong.append("bench.py has no route_class")
+    else:
+        for result, expected in ((review_1, "SDD/in-review"), (review_2, "SDD/in-review"),
+                                 (blocked, "SDD/blocked"), (triaged, "ODD/triaged"),
+                                 (dirty, "ODD/triaged"), (plain, None),
+                                 (nocount, "SDD/in-review")):
+            got: object = bench.route_class(result)
+            if got != expected or type(got) is not type(expected):
+                wrong.append(f"route_class of {result['route']}/{result['unit_status']}: "
+                             f"got {got!r}, want {expected!r}")
+        for route in ROUTES:
+            for status in UNIT_STATUSES:
+                got = bench.route_class(make_result(FIRST_RUN, route=route, unit_status=status))
+                if got != "%s/%s" % (route, status):
+                    wrong.append(f"route_class of {route}/{status}: got {got!r}")
+        for result in results:
+            first: object = bench.route_class(result)
+            second: object = bench.route_class(result)
+            if first != second:
+                wrong.append("route_class is not the same on a second call")
+    if json.dumps(results, sort_keys=True) != before:
+        wrong.append("route_class changed the results")
+
+    # The figures: `routes` is class -> count over the counted runs that have a route.
+    figures = bench.arm_figures(results)
+    for arm, expected in (("current", {"SDD/in-review": 2, "SDD/blocked": 1, "ODD/triaged": 1}),
+                          ("plain", {}), ("nocount", {})):
+        got_routes = figures.get(arm, {}).get("routes", "<no routes figure>")
+        if got_routes != expected:
+            wrong.append(f"routes of {arm}: got {got_routes!r}, want {expected!r}")
+
+    # The Arms section, by hand: the routes of the counted runs only, in the order of the
+    # class names; 1.80 over 3 accepted runs is 0.60, the reference.
+    arms = [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 4 of 5 | 3 | 7/8 | 0.60 | 7.5 (6.0 to 9.0) | 4 "
+        "| ODD/triaged: 1; SDD/blocked: 1; SDD/in-review: 2 | keep |",
+        "| nocount | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
+        "| no data (no counted run) |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | keep |",
+    ]
+    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+    check("## Arms" in lines, "the report has no Arms section")
+    section = lines[lines.index("## Arms"):]
+    for number, (got_line, expected) in enumerate(zip(section, arms)):
+        if got_line != expected:
+            wrong.append(f"Arms line {number}: got {got_line!r}, want {expected!r}")
+    if len(section) != len(arms):
+        wrong.append(f"{len(section)} Arms lines, want {len(arms)}")
+    if json.dumps(results, sort_keys=True) != before:
+        wrong.append("render_report changed the results")
+    # The same through the report command.
+    for result in results:
+        write(case.results / (result["run"] + ".json"), json.dumps(result))
+    out = case.root / "routes.md"
+    done = case.report(out)
+    equal(done.code, 0, "report exit")
+    written = out.read_text(encoding="utf-8").rstrip("\n").split("\n")
+    check("## Arms" in written, "the written report has no Arms section")
+    section = written[written.index("## Arms"):]
+    for number, (got_line, expected) in enumerate(zip(section, arms)):
+        if got_line != expected:
+            wrong.append(f"written Arms line {number}: got {got_line!r}, want {expected!r}")
+    if len(section) != len(arms):
+        wrong.append(f"{len(section)} Arms lines in the written report, want {len(arms)}")
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:4]))
+
+
+def case_verdict_table(case: Case) -> None:
+    """5.3, the defensive contract of verdict: the four fixed reasons in their order, the first
+    one named when several apply; reject only strictly above the reference at two decimals — the
+    cells the report prints — and keep when the cells are equal or below, whatever the float
+    quotients are (Scoped Review, map D-40); the verdict is always one of the six fixed texts,
+    and the call never fails. The oracle is `_rule_verdict`: Decimal on the two-decimal cells,
+    never the float arithmetic of the harness (T1)."""
+    bench = harness(case, "verdict", "cost_per_accepted", "arm_figures", "render_report")
+    fixed = {
+        "keep", "reject", "no data (no counted run)", "no data (no accepted run)",
+        "no data (a cost is unknown)", "no data (the reference arm has no cost per accepted task)",
+    }
+
+    def figures(counted: int, accepted: int, cost_sum: Optional[float]) -> Dict[str, object]:
+        return {"counted": counted, "accepted": accepted, "cost_sum": cost_sum}
+
+    def oracle(arm_figures_in: Dict[str, object], reference: Optional[float]) -> str:
+        cost_sum = arm_figures_in["cost_sum"]
+        cost = (None if arm_figures_in["accepted"] == 0 or cost_sum is None
+                else cost_sum / arm_figures_in["accepted"])
+        return _rule_verdict(cost, arm_figures_in["counted"], arm_figures_in["accepted"],
+                             reference)
+
+    # The sums are the float sums that arm_figures makes of cost_usd values written by hand:
+    # 0.1 + 0.2 is above 0.30 in a float, so the raw quotient is above the reference while the
+    # two-decimal cells are equal.
+    rows: List[Tuple[str, Dict[str, object], Optional[float], str]] = [
+        ("no counted run", figures(0, 0, 0), None, "no data (no counted run)"),
+        ("no counted run and no reference", figures(0, 0, 0), 0.75, "no data (no counted run)"),
+        ("no accepted run and no reference", figures(2, 0, 2.0), None, "no data (no accepted run)"),
+        ("no accepted run and an unknown cost", figures(2, 0, None), 0.75,
+         "no data (no accepted run)"),
+        ("an unknown cost and no reference", figures(2, 1, None), None,
+         "no data (a cost is unknown)"),
+        ("an unknown cost", figures(2, 1, None), 0.75, "no data (a cost is unknown)"),
+        ("no reference", figures(2, 1, 1.5), None,
+         "no data (the reference arm has no cost per accepted task)"),
+        ("equal to the reference", figures(1, 1, 0.75), 0.75, "keep"),
+        ("equal after the division", figures(2, 2, 1.5), 0.75, "keep"),
+        ("below the reference", figures(2, 2, 1.4), 0.75, "keep"),
+        ("a hair below the reference", figures(1, 1, 0.7499999), 0.75, "keep"),
+        # Equal at two decimals: both cells are 0.75, so keep.
+        ("a hair above the reference, equal at two decimals", figures(1, 1, 0.7500001), 0.75,
+         "keep"),
+        ("above the reference at two decimals", figures(1, 1, 0.755), 0.75, "reject"),
+        ("above the reference by less than half a cent", figures(1, 1, 0.754), 0.75, "keep"),
+        ("above the reference", figures(2, 2, 1.6), 0.75, "reject"),
+        # A decimal tie reached by different sums: the cells are equal, so keep.
+        ("a decimal tie: two runs at 0.10 and 0.20 against 0.15", figures(2, 2, 0.1 + 0.2), 0.15,
+         "keep"),
+        ("a decimal tie: three runs at 0.40 against 0.40", figures(3, 3, 0.4 + 0.4 + 0.4), 0.4,
+         "keep"),
+        ("a decimal tie: runs at 0.32 and 1.62 against 0.97", figures(2, 2, 0.32 + 1.62), 0.97,
+         "keep"),
+        ("no cost, a reference without one", figures(1, 1, 0.0), 0.0, "keep"),
+        ("no cost, below the reference", figures(1, 1, 0.0), 0.01, "keep"),
+        ("above a reference without cost", figures(1, 1, 0.01), 0.0, "reject"),
+    ]
+    for what, arm_figures_in, reference, expected in rows:
+        check(expected in fixed, f"self-test setup: {expected!r} is not a fixed verdict")
+        equal(bench.verdict(arm_figures_in, reference), expected, what)
+        # The oracle agrees with the hand-written verdict of every row, the old ones included.
+        equal(oracle(arm_figures_in, reference), expected, f"oracle of: {what}")
+    # The reference arm against its own cost per accepted task: equal, so keep.
+    equal(bench.verdict(figures(2, 2, 1.5), bench.cost_per_accepted(figures(2, 2, 1.5))),
+          "keep", "the reference arm")
+    # End to end (T1): two arms whose cells print the same figure get the same verdict. `current`
+    # is the reference with one run at 0.15; `same` has two runs at 0.10 and 0.20, a float sum
+    # above 0.30. By hand: (0.10 + 0.20) / 2 = 0.15, the cell of the reference, so keep.
+    counted = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
+               "accepted": True, "fix_passes": 1, "route": "SDD", "unit_status": "in-review"}
+    results = [
+        make_result("20260101T000000Z-000000d1", arm="same", cost_usd=0.10, wall_s=8.0, **counted),
+        make_result("20260102T000000Z-000000d2", arm="current", cost_usd=0.15, wall_s=9.0,
+                    **counted),
+        make_result("20260103T000000Z-000000d3", arm="same", cost_usd=0.20, wall_s=9.0,
+                    **dict(counted, fix_passes=0)),
+    ]
+    arms = [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.15 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | keep |",
+        "| same | 2 | 2 | 4/4 | 0.15 | 8.5 (8.0 to 9.0) | 1 | SDD/in-review: 2 | keep |",
+    ]
+    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+    check("## Arms" in lines, "the report has no Arms section")
+    equal(lines[lines.index("## Arms"):], arms, "Arms section of two arms with the same cell")
+    # The same through the report command: the cells of the written report decide.
+    for result in results:
+        write(case.results / (result["run"] + ".json"), json.dumps(result))
+    out = case.root / "same-cell.md"
+    done = case.report(out)
+    equal(done.code, 0, "report exit")
+    written = out.read_text(encoding="utf-8").rstrip("\n").split("\n")
+    check("## Arms" in written, "the written report has no Arms section")
+    equal(written[written.index("## Arms"):], arms, "the Arms section of the written report")
+
+
+def case_result_fix_passes(case: Case) -> None:
+    """AC-5 (failure path): parse_result refuses a fix_passes that is not null or an integer
+    from 0 to USAGE_MAX_BYTES (the bound of Scoped Review, map D-40), and one that is not null
+    while route is null, with a BenchError that names the key and never its value; `report`
+    refuses a result file that holds one, the same way, with no traceback."""
+    bench = harness(case, "parse_result", "USAGE_MAX_BYTES")
+    unit = {"route": "SDD", "unit_status": "in-review"}
+    limit = bench.USAGE_MAX_BYTES
+    # 4300 digits: the most that json reads under the default limit of Python 3.11 and later.
+    # Two of them in one report made `str()` of their sum fail inside render_report (a traceback
+    # and exit 1), before the bound existed.
+    huge = 5 * 10 ** 4299
+    huge_head = str(huge)[:12]       # 500000000000: in no run name and in no fixed message
+
+    def parsed(data: Dict[str, Any]) -> Optional[str]:
+        """None when the result is accepted, else the message (the exception type when it is not
+        BenchError)."""
+        try:
+            bench.parse_result(json.dumps(data).encode("utf-8"), FIRST_RUN)
+        except bench.BenchError as error:
+            return str(error)
+        except Exception as error:
+            return type(error).__name__
+        return None
+
+    accepted = [
+        ("null without a unit", {}),
+        ("null with a unit", dict(fix_passes=None, **unit)),
+        ("0 with a unit", dict(fix_passes=0, **unit)),
+        ("1 with a unit", dict(fix_passes=1, **unit)),
+        ("USAGE_MAX_BYTES itself with a unit", dict(fix_passes=limit, **unit)),
+    ]
+    # (what, changes, the text of the value that the message must not hold)
+    refused = [
+        ("fix_passes -1", dict(fix_passes=-1, **unit), "-1"),
+        ("fix_passes 1.5", dict(fix_passes=1.5, **unit), "1.5"),
+        ("fix_passes 1.0", dict(fix_passes=1.0, **unit), "1.0"),
+        ("fix_passes text", dict(fix_passes="1", **unit), "1"),
+        ("fix_passes true", dict(fix_passes=True, **unit), "True"),
+        ("fix_passes false", dict(fix_passes=False, **unit), "False"),
+        ("fix_passes a list", dict(fix_passes=[], **unit), "[]"),
+        ("fix_passes an object", dict(fix_passes={}, **unit), "{}"),
+        ("fix_passes with route null", {"fix_passes": 1}, "1"),
+        ("fix_passes 0 with route null", {"fix_passes": 0}, "0"),
+        # Over the bound of 5.1.
+        ("fix_passes USAGE_MAX_BYTES + 1", dict(fix_passes=limit + 1, **unit), str(limit + 1)),
+        ("fix_passes 10 ** 9", dict(fix_passes=10 ** 9, **unit), "1000000000"),
+        ("fix_passes a count of 4300 digits", dict(fix_passes=huge, **unit), huge_head),
+    ]
+    wrong = []
+    for what, changes in accepted:
+        message = parsed(make_result(FIRST_RUN, **changes))
+        if message is not None:
+            wrong.append(f"{what} refused: {message}")
+    for what, changes, value in refused:
+        message = parsed(make_result(FIRST_RUN, **changes))
+        if message is None:
+            wrong.append(f"{what}: accepted")
+        elif "fix_passes" not in message:
+            wrong.append(f"{what}: the message does not name fix_passes: {message}")
+        elif value in message:
+            wrong.append(f"{what}: the message holds the value: {message}")
+    missing = make_result(FIRST_RUN)
+    del missing["fix_passes"]
+    message = parsed(missing)
+    if message is None or "fix_passes" not in message:
+        wrong.append(f"a result without the key: {message!r}, want a message that names fix_passes")
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+    # `report` refuses a result file that holds one: one line that names the key and neither the
+    # value nor a path, exit 2, and no report.
+    bad = make_result(FIRST_RUN, fix_passes=-1, **unit)
+    path = case.results / (FIRST_RUN + ".json")
+    write(path, json.dumps(bad))
+    out = case.root / "report.md"
+    line = case.rejected(case.report(out), "a result file with fix_passes -1")
+    check("fix_passes" in line and "-1" not in line and str(case.root) not in line,
+          f"the message of report: {line}")
+    check(not out.exists(), "a report was written")
+    equal(path.read_text(encoding="utf-8"), json.dumps(bad), "the refused result file")
+    # Over the bound, through `report`: one file one over, then two files with a huge count each.
+    # Both results are counted, so the figures of the arm sum their counts: before the bound,
+    # `str()` of a sum of 4301 digits raised inside render_report (a traceback, exit 1). Each
+    # report is refused with one line that names the key: no traceback, no report (T3).
+    counted = {"arm": "current", "contamination": "clean", "deliverable": "workspace",
+               "hidden_passed": 2, "accepted": True}
+    over = make_result(FIRST_RUN, fix_passes=limit + 1, **counted, **unit)
+    case.results = case.root / "over-bound"
+    write(case.results / (FIRST_RUN + ".json"), json.dumps(over))
+    out = case.root / "over-bound.md"
+    line = case.rejected(case.report(out), "a result file with fix_passes over the bound")
+    check("fix_passes" in line and str(limit + 1) not in line and str(case.root) not in line,
+          f"the message of report: {line}")
+    check(not out.exists(), "a report was written for a count over the bound")
+    case.results = case.root / "huge"
+    for run in (FIRST_RUN, SECOND_RUN):
+        write(case.results / (run + ".json"),
+              json.dumps(make_result(run, fix_passes=huge, **counted, **unit)))
+    out = case.root / "huge.md"
+    line = case.rejected(case.report(out), "two result files with a huge fix_passes")
+    check("fix_passes" in line and huge_head not in line and str(case.root) not in line,
+          f"the message of report: {line}")
+    check(not out.exists(), "a report was written for a huge count")
+
+
+# Two fix-pass stage lines of BENCH-1, as the loop's usage log holds them.
+FIX_PASS_LINES = (
+    b'{"v": 1, "kind": "stage", "session": null, "item": "BENCH-1", "stage": "fix-pass", '
+    b'"method": "SDD", "tick": "20260101T000000Z-1", "attempt": 1}\n'
+    b'{"v": 1, "kind": "stage", "session": null, "item": "BENCH-1", "stage": "fix-pass", '
+    b'"method": "SDD", "tick": "20260101T000000Z-1", "attempt": 2}\n'
+)
+
+
+def usage_log_cli(case: Case, body: bytes) -> str:
+    """A --cli that writes the workspace's usage log (`body`) before the stub runs: the session
+    starts in the workspace, so the file is the log the harness reads (5.1). The body is read
+    from a file next to the program (too long for a command line); the size written is noted in
+    the stub folder, so a session that did not get the log cannot pass by accident. A log the
+    harness cannot read cannot be made this way: the stub hashes every file of the run folder
+    into its call record before it plays its scenario, so a log with mode 0 ends the stub
+    before it writes the unit."""
+    source = case.root / "usage-log.body"
+    source.write_bytes(body)
+    code = ("import os\n"
+            "with open(%r, 'rb') as source:\n"
+            "    body = source.read()\n"
+            "os.makedirs('.agentic-backlog', exist_ok=True)\n"
+            "with open('.agentic-backlog/usage.jsonl', 'wb') as log:\n"
+            "    log.write(body)\n"
+            "with open(os.path.join(os.environ['BENCH_STUB_DIR'], 'usage-log-size'), 'w') as "
+            "note:\n"
+            "    note.write(str(os.path.getsize('.agentic-backlog/usage.jsonl')))\n" % str(source))
+    return one_call_cli(case, shlex.join([sys.executable, "-I", "-c", code]))
+
+
+def case_fix_passes(case: Case) -> None:
+    """AC-4: the fix passes of a unit are read from the workspace usage log before the hidden
+    tests (J-2: the delivered code of `unit-fixpass` empties that log when the score imports it);
+    an arm without a log or without `entry` has none; a log over USAGE_MAX_BYTES gives none, and
+    the unit is still read from state.json (T6)."""
+    data = case.one_result(case.run("unit-fixpass", arm="current", arms_dir=SHIPPED))
+    # The delivered code ran during the score, so the log was emptied after the figure was read.
+    check((case.stub / "rewritten").is_file(),
+          "self-test setup: the delivered code did not run during the score")
+    equal(data["fix_passes"], 2, "fix_passes of a unit with two fix-pass lines")
+    equal((data["route"], data["unit_status"]), ("SDD", "blocked"), "route, unit_status")
+    # A current session without a usage log.
+    (case.stub / "calls.jsonl").unlink()
+    case.results = case.root / "no-log"
+    data = case.one_result(case.run("unit", arm="current", arms_dir=SHIPPED))
+    equal(data["fix_passes"], None, "fix_passes of a unit without a usage log")
+    # A plain session: an arm without entry.
+    (case.stub / "calls.jsonl").unlink()
+    case.results = case.root / "plain"
+    data = case.one_result(case.run("pass", arm="plain", arms_dir=SHIPPED))
+    equal(data["fix_passes"], None, "fix_passes of an arm without entry")
+    # A workflow session whose usage log is over the bound (T6): no figure, and the unit is
+    # still read. The wrapper CLI writes the log into the workspace before the stub plays `unit`,
+    # so no stub scenario is added. The log holds two good lines first: without the bound the
+    # figure would be 2, not none.
+    limit = harness(case, "USAGE_MAX_BYTES").USAGE_MAX_BYTES
+    body = FIX_PASS_LINES + b" " * (limit - len(FIX_PASS_LINES) + 1)
+    (case.stub / "calls.jsonl").unlink()
+    (case.stub / "usage-log-size").unlink(missing_ok=True)
+    case.results = case.root / "log-over"
+    data = case.one_result(case.run("unit", arm="current", arms_dir=SHIPPED,
+                                    cli=usage_log_cli(case, body)))
+    # The session got that log: without it the figure would be none by accident.
+    equal((case.stub / "usage-log-size").read_text(encoding="utf-8"), str(len(body)),
+          "size of the usage log the session got")
+    equal(data["fix_passes"], None, "fix_passes of a log over the bound")
+    equal((data["route"], data["unit_status"]), ("SDD", "blocked"),
+          "route, unit_status beside a log over the bound")
+    case.nothing_left()
+
+
+def case_fix_passes_read(case: Case) -> None:
+    """5.1, the defensive contract of read_fix_passes: a log that is missing, is not a regular
+    file, is over USAGE_MAX_BYTES or cannot be read gives None, and a line counts only when it is
+    JSON with v 1, kind stage, stage fix-pass and item BENCH-1. The read changes nothing and
+    returns a count only (A-9)."""
+    bench = harness(case, "read_fix_passes", "ENTRY_ITEM", "FIX_PASS_STAGE", "USAGE_MAX_BYTES")
+    equal((bench.ENTRY_ITEM, bench.FIX_PASS_STAGE, bench.USAGE_MAX_BYTES),
+          ("BENCH-1", "fix-pass", 1048576), "ENTRY_ITEM, FIX_PASS_STAGE, USAGE_MAX_BYTES")
+    workspace = case.root / "workspace"
+    log = workspace / ".agentic-backlog" / "usage.jsonl"
+    marker = "LEAKED_" + secrets.token_hex(8).upper()
+
+    def entry(**changes: Any) -> Dict[str, Any]:
+        """A fix-pass stage line of BENCH-1, in the shape of the loop's usage log."""
+        data: Dict[str, Any] = {
+            "v": 1, "kind": "stage", "session": None, "item": "BENCH-1", "stage": "fix-pass",
+            "method": "SDD", "tick": "20260101T000000Z-1", "attempt": 1, "name": marker,
+            "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:01:00Z",
+            "duration_s": 60, "runs": None, "exit": None, "agents": 1, "models": None,
+            "cost_usd": None, "cost_source": None, "reused_sha": None, "reasons": [],
+        }
+        data.update(changes)
+        return data
+
+    def line(**changes: Any) -> bytes:
+        return json.dumps(entry(**changes)).encode("utf-8") + b"\n"
+
+    def without(key: str) -> bytes:
+        data = entry()
+        del data[key]
+        return json.dumps(data).encode("utf-8") + b"\n"
+
+    first, second = line(), line(attempt=2)
+    other_item = line(item="BL-2")
+    rows: List[Tuple[str, bytes, Optional[int]]] = [
+        ("an empty log", b"", 0),
+        ("one fix-pass line", first, 1),
+        ("two fix-pass lines", first + second, 2),
+        ("blank lines around", b"\n\n" + first + b" \n" + second + b"\n\n", 2),
+        ("the last line without a newline", first + second[:-1], 2),
+        ("another item", other_item, 0),
+        ("another kind", line(kind="tick"), 0),
+        ("another stage", line(stage="implement"), 0),
+        ("v 2", line(v=2), 0),
+        ("v as text", line(v="1"), 0),
+        ("v true", line(v=True), 0),
+        ("v 1.0", line(v=1.0), 0),
+        ("no v", without("v"), 0),
+        ("no kind", without("kind"), 0),
+        ("no stage", without("stage"), 0),
+        ("no item", without("item"), 0),
+        ("item null", line(item=None), 0),
+        ("stage in another case", line(stage="Fix-pass"), 0),
+        ("item in another case", line(item="bench-1"), 0),
+        ("a stage with a space", line(stage="fix-pass "), 0),
+        ("a list with the fields",
+         b'[{"v": 1, "kind": "stage", "stage": "fix-pass", "item": "BENCH-1"}]\n', 0),
+        ("a number", b"1\n", 0),
+        ("null", b"null\n", 0),
+        ("not JSON", b"{\n", 0),
+        ("the two names in a text", b"fix-pass BENCH-1\n", 0),
+        ("invalid UTF-8",
+         b'{"v": 1, "kind": "stage", "stage": "fix-pass", "item": "BENCH-1"\xff}\n', 0),
+        # The line is read as UTF-8 with invalid bytes replaced (5.1): a replaced byte in a
+        # field the rule does not read leaves the line a match (T4); in the stage, it does not.
+        ("an invalid byte inside a field the rule does not read",
+         line(name="NAME-HERE").replace(b"NAME-HERE", b"a\xffb"), 1),
+        ("an invalid byte inside the stage",
+         first.replace(b'"fix-pass"', b'"fix-pa\xffss"'), 0),
+        ("an invalid byte inside the item",
+         first.replace(b'"BENCH-1"', b'"BENCH\xff-1"'), 0),
+        ("nested too deep", b"[" * 100000 + b"\n", 0),
+        ("the good lines between the others",
+         b"{\n" + first + other_item + second + b"null\n", 2),
+        ("a thousand other lines first", other_item * 1000 + first, 1),
+    ]
+    limit = bench.USAGE_MAX_BYTES
+    # The padding is one long line of spaces: these rows test the byte bound, not the speed.
+    padded = first + b" " * (limit - len(first) - 1) + b"\n"
+    check(len(padded) == limit, "self-test setup: the padded log is not USAGE_MAX_BYTES")
+    rows += [
+        ("the largest log", padded, 1),
+        ("a log one byte over the bound", padded + b"\n", None),
+        ("one line over the bound", first[:-1] + b" " * (limit - len(first) + 2), None),
+    ]
+    wrong: List[str] = []
+
+    def put(body: Optional[bytes]) -> None:
+        """Make the log a regular file with `body`, or remove it (a link or a folder too)."""
+        if log.is_symlink():
+            log.unlink()
+        elif log.is_dir():
+            shutil.rmtree(str(log))
+        elif log.exists():
+            log.chmod(0o644)
+            log.unlink()
+        if body is not None:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_bytes(body)
+
+    def shape() -> Dict[str, Tuple[int, int, int]]:
+        """What the read may not change: each path of the workspace, with size, time and mode."""
+        found: Dict[str, Tuple[int, int, int]] = {}
+        for path in workspace.rglob("*"):
+            info = path.lstat()
+            found[str(path.relative_to(workspace))] = (info.st_size, info.st_mtime_ns,
+                                                       info.st_mode)
+        return found
+
+    def read(what: str, want: Optional[int], body: Optional[bytes]) -> None:
+        before = shape()
+        try:
+            got: object = bench.read_fix_passes(workspace)
+        except Exception as error:
+            got = type(error).__name__
+        if got != want or type(got) is not type(want):
+            wrong.append(f"{what}: got {got!r}, want {want!r}")
+        elif marker in repr(got):
+            wrong.append(f"{what}: the figure holds text of the log: {got!r}")
+        if shape() != before:
+            wrong.append(f"{what}: the read changed the workspace")
+        if body is not None and log.is_file() and log.read_bytes() != body:
+            wrong.append(f"{what}: the read changed the log")
+
+    for what, body, want in rows:
+        put(body)
+        read(what, want, body)
+    # Not a regular file, or not readable: None, like a log that is missing.
+    put(None)
+    read("no usage log", None, None)
+    shutil.rmtree(str(log.parent))
+    read("no .agentic-backlog folder", None, None)
+    log.parent.mkdir(parents=True)
+    log.mkdir()
+    read("a folder", None, None)
+    shutil.rmtree(str(log))
+    target = case.root / "linked.jsonl"
+    target.write_bytes(first + second)
+    log.symlink_to(target)
+    read("a symbolic link to a log with two lines", None, None)
+    put(first + second)
+    if os.geteuid() != 0:              # root reads any file: that row cannot be made here
+        log.chmod(0)
+        read("a file that cannot be read", None, None)
+        log.chmod(0o644)
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
 
 
 # -- the shipped arms, the entry prompt and the unit of the workflow (card O-02) ---------------
@@ -3378,6 +4357,7 @@ def case_arms_argv(case: Case) -> None:
               f"{arm}: plugin_commit, plugin_version")
         unit = (None, None) if ref is None else ("unknown", "unknown")
         equal((data["route"], data["unit_status"]), unit, f"{arm}: route, unit_status")
+        equal(data["fix_passes"], None, f"{arm}: fix_passes")
         files = {name: value for name, value in call["files"].items()
                  if name.startswith("workspace/")}
         if ref is None:
@@ -3428,6 +4408,7 @@ def case_workflow_run(case: Case) -> None:
           ("finished", "branch", 2, True), "end, deliverable, hidden_passed, accepted")
     # A blocked unit with correct code is accepted: the status does not change `accepted`.
     equal((data["route"], data["unit_status"]), ("SDD", "blocked"), "route, unit_status")
+    equal(data["fix_passes"], None, "fix_passes")
     equal(data["plugin_commit"], head, "plugin_commit")
     case.nothing_left()
 
@@ -4208,9 +5189,18 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("state-branch-table", case_state_branch_table),
     ("result-values", case_result_values),
     ("report-counts", case_report_counts),
+    ("result-fix-passes", case_result_fix_passes),
+    ("arms-figures", case_arms_figures),
+    ("decision-rule", case_decision_rule),
+    ("decision-no-data", case_decision_no_data),
+    ("arm-figures-table", case_arm_figures_table),
+    ("route-classes", case_route_classes),
+    ("verdict-table", case_verdict_table),
     ("arms-argv", case_arms_argv),
     ("shipped-arms", case_shipped_arms),
     ("workflow-run", case_workflow_run),
+    ("fix-passes", case_fix_passes),
+    ("fix-passes-read", case_fix_passes_read),
     ("route-table", case_route_table),
     ("reject-plugin-ref", case_reject_plugin_ref),
     ("reject-entry", case_reject_entry),

@@ -14,7 +14,9 @@ and removes the task's hidden tests. `missing-branch` names a branch that does n
 `state-no-git` names a branch and removes the workspace's .git. `branch-export-ignore` is `branch`
 with the code marked export-ignore; `branch-lost-blob` deletes the git object of that code.
 `unit` commits correct code on `agent/BENCH-1`, leaves wrong code on `main` and writes an SDD
-unit `blocked` in state.json; the committed code rewrites that file when imported.
+unit `blocked` in state.json; the committed code rewrites that file when imported. `unit-fixpass`
+is `unit` and writes next to it a `.agentic-backlog/usage.jsonl` with two `fix-pass` lines for
+BENCH-1, which the committed code empties when imported (card O-05).
 """
 import hashlib
 import json
@@ -315,6 +317,50 @@ def main():
         solution.write_text(WRONG_CODE, encoding="utf-8")
         path.parent.mkdir(exist_ok=True)
         path.write_text(state_of("SDD", "blocked"), encoding="utf-8")
+        result(0.11)
+    elif scenario == "unit-fixpass":
+        # Like `unit`, and next to the state of the unit a usage log with two fix-pass lines
+        # for BENCH-1 (card O-05, 5.1): the reader counts those lines and nothing else.
+        path = workspace / ".agentic-backlog" / "state.json"
+
+        def state_of(method, status):
+            return json.dumps({"items": {"BENCH-1": {
+                "branch": "agent/BENCH-1", "method": method, "status": status}}})
+
+        git_done("checkout", "-q", "-b", "agent/BENCH-1")
+        # Like `unit`: the score reads a copy of the branch, so the code holds the path of the
+        # workspace. On import it rewrites state.json and empties the usage log: the harness must
+        # have read both before the hidden tests (J-2 of the card).
+        usage_log = path.parent / "usage.jsonl"
+        solution.write_text(
+            reference + "\nfrom pathlib import Path\n"
+            "if Path(%r).is_file():\n"
+            "    Path(%r).write_text(%r)\n"
+            "    Path(%r).write_text('')\n"
+            "    Path(%r).write_text('')\n"
+            % (str(path), str(path), state_of("ODD", "in-review"), str(state / "rewritten"),
+               str(usage_log)),
+            encoding="utf-8")
+        git_done("add", "--", "median.py")
+        git_done(*COMMIT_CONFIG, "commit", "-q", "-m", "work")
+        git_done("checkout", "-q", "main")
+        solution.write_text(WRONG_CODE, encoding="utf-8")
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(state_of("SDD", "blocked"), encoding="utf-8")
+        lines = [
+            {"v": 1, "kind": "stage", "session": None, "item": "BENCH-1", "stage": "fix-pass",
+             "method": "SDD", "tick": "20260101T000000Z-1", "attempt": 1, "name": None,
+             "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:01:00Z",
+             "duration_s": 60, "runs": None, "exit": None, "agents": 1, "models": None,
+             "cost_usd": None, "cost_source": None, "reused_sha": None, "reasons": []},
+            {"v": 1, "kind": "stage", "session": None, "item": "BENCH-1", "stage": "fix-pass",
+             "method": "SDD", "tick": "20260101T000000Z-1", "attempt": 2, "name": None,
+             "start": "2026-01-01T00:05:00Z", "end": "2026-01-01T00:06:00Z",
+             "duration_s": 60, "runs": None, "exit": None, "agents": 1, "models": None,
+             "cost_usd": None, "cost_source": None, "reused_sha": None, "reasons": []},
+        ]
+        (path.parent / "usage.jsonl").write_text(
+            "".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
         result(0.11)
     elif scenario == "missing-branch":
         write_state(workspace, "no-such-branch")

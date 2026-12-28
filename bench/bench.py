@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Benchmark harness (cards O-02, O-03, O-04, O-08, O-09 and O-10): deliver one task with one arm,
-one or more times within a maximum, report the results, check the tasks without a session, and
-estimate what a run is likely to cost.
+"""Benchmark harness (cards O-02, O-03, O-04, O-05, O-08, O-09 and O-10): deliver one task with
+one arm, one or more times within a maximum, report the results, check the tasks without a
+session, and estimate what a run is likely to cost.
 
 Usage:
     bench.py run --arm <id> --task <id> --max-spend <usd>
@@ -53,6 +53,8 @@ ENDS = ("finished", "error", "budget", "no-result", "timeout")
 NOT_CHECKED = "not checked"
 DELIVERABLES = ("workspace", "state-branch")     # of an arm
 STATE_MAX_BYTES = 1048576
+FIX_PASS_STAGE = "fix-pass"
+USAGE_MAX_BYTES = 1048576       # the bound of STATE_MAX_BYTES: a bounded read of a workspace file
 HIDDEN_DIR = "hidden_tests"
 DEFAULT_TIMEOUT_S = 7200
 KILL_GRACE_S = 10          # between SIGTERM and SIGKILL of the session's process group
@@ -61,6 +63,7 @@ GIT_TIMEOUT_S = 60
 RESULT_MAX_BYTES = 65536
 MAX_RUNS = 20
 ENTRY_ITEM = "BENCH-1"     # the one item of the backlog of an arm with `entry`
+REFERENCE_ARM = "current"  # the arm whose cost per accepted task `verdict` compares with
 BACKLOG_LINE = r"(?m)^(## |id:|status:|\s*depends[_-]on\s*:)"      # used with re.search
 ROUTES = ("SDD", "ODD", "unknown")
 UNIT_STATUSES = ("ready", "triaged", "in-progress", "in-review", "done", "blocked",
@@ -73,6 +76,7 @@ _PLUGIN_EXCLUDES = (".", ":(exclude,top)bench", ":(exclude,top)odd", ":(exclude,
 _AMOUNT_PATTERN = r"[0-9]{1,5}(\.[0-9]{1,2})?"
 _RUNS_PATTERN = r"[0-9]{1,2}"
 _CENT = Decimal("0.01")
+_TENTH = Decimal("0.1")       # the one decimal of the Wall cells of the Arms section
 _TIMEOUT_PATTERN = r"[0-9]{1,5}"
 _TIMEOUT_MAX_S = 86400
 _HIDDEN_NAME_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
@@ -102,7 +106,7 @@ _MODEL_KEYS = frozenset([name for name, _ in _TOKEN_KEYS] + ["cost_usd"])
 _RESULT_KEYS = (
     "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
     "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
-    "contamination", "deliverable", "route", "unit_status",
+    "contamination", "deliverable", "fix_passes", "route", "unit_status",
 )
 _RECORD_KEYS = ("version", "arm", "task", "planned", "max_spend_usd", "run_limit_usd", "runs")
 _RECORD_RUN_KEYS = frozenset(("run", "budget_usd"))
@@ -578,6 +582,43 @@ def read_unit(workspace: Path) -> Tuple[str, str]:
             status if status in UNIT_STATUSES else "unknown")
 
 
+def read_fix_passes(workspace: Path) -> Optional[int]:
+    """The fix passes of the unit: the `fix-pass` stage lines of ENTRY_ITEM in the workspace's
+    usage log; None when the log cannot be read under the rules of 5.1.
+
+    Validates:  each line of .agentic-backlog/usage.jsonl -> 5.1
+    Fails with: a log that is missing, not a regular file, over USAGE_MAX_BYTES, or unreadable
+                -> returns None
+    Invariants: read-only; returns a count only, never text of the log
+    """
+    path = workspace / ".agentic-backlog" / "usage.jsonl"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        count = 0
+        read = 0
+        with path.open("rb") as handle:
+            while True:
+                raw = handle.readline(USAGE_MAX_BYTES - read + 1)
+                if not raw:
+                    break
+                read += len(raw)
+                if read > USAGE_MAX_BYTES:
+                    return None
+                try:
+                    line = json.loads(raw.decode("utf-8", errors="replace"))
+                except (ValueError, RecursionError):
+                    continue
+                if (isinstance(line, dict) and type(line.get("v")) is int
+                        and line.get("v") == 1 and line.get("kind") == "stage"
+                        and line.get("stage") == FIX_PASS_STAGE
+                        and line.get("item") == ENTRY_ITEM):
+                    count += 1
+        return count
+    except OSError:
+        return None
+
+
 def state_branch(workspace: Path) -> Optional[str]:
     """The branch that state.json names, when the workspace has it; else None.
 
@@ -973,8 +1014,9 @@ def parse_result(data: bytes, run: str) -> Dict[str, object]:
 
     Validates:  data -> the table of 5.3 and the values of 5.1 of card O-10, where `none` needs
                 hidden_passed null and `workspace` and `branch` need a number; route and
-                unit_status -> 5.3 of card O-02, both null or neither; run -> equal to the `run`
-                key
+                unit_status -> 5.3 of card O-02, both null or neither; fix_passes -> null or an
+                integer from 0 to USAGE_MAX_BYTES, and null when route is null (5.1 of card
+                O-05); run -> equal to the `run` key
     Fails with: any difference -> BenchError that names the key, never its value
     Invariants: reads nothing but its arguments
     """
@@ -1024,6 +1066,11 @@ def parse_result(data: bytes, run: str) -> Dict[str, object]:
     _require(route is None or route in ROUTES, "route")
     _require(status is None or status in UNIT_STATUSES, "unit_status")
     _require((route is None) == (status is None), "route and unit_status")
+    fix = result["fix_passes"]
+    # Bounded like the read: a count over USAGE_MAX_BYTES cannot come from read_fix_passes, as a
+    # line of the log is at least one byte.
+    _require(fix is None or (_count(fix) is not None and fix <= USAGE_MAX_BYTES), "fix_passes")
+    _require(route is not None or fix is None, "fix_passes")
     return result
 
 
@@ -1212,14 +1259,118 @@ def _batch_row(batch: str, record: Dict[str, object],
     return "| " + " | ".join(str(cell) for cell in cells) + " |"
 
 
+def route_class(result: Dict[str, object]) -> Optional[str]:
+    """The route class of a result (5.5 of card O-05): `<route>/<unit_status>`; None for an arm
+    without `entry`.
+
+    Validates:  result -> parse_result values (the caller guarantees)
+    Fails with: never fails
+    Invariants: pure; returns None, or a text made of a value of ROUTES, "/" and a value of
+                UNIT_STATUSES
+    """
+    route, status = result["route"], result["unit_status"]
+    return None if route is None else "%s/%s" % (route, status)
+
+
+def arm_figures(results: List[Dict[str, object]]) -> Dict[str, Dict[str, object]]:
+    """One item per arm of the results, over the counted runs: `counted`, `total`, `accepted`,
+    `hidden_passed`, `hidden_total`, `cost_sum` (None when a counted run has cost_usd null),
+    `wall` (the median), `wall_min`, `wall_max`, `fix_passes` (None when a counted run has
+    it null) and `routes` (class -> count, over the counted runs that have a route).
+
+    Validates:  results -> parse_result values (the caller guarantees)
+    Fails with: never fails
+    Invariants: pure; the figures come from the counted runs (O-10 5.4), and `total` is every
+                run of the arm
+    """
+    by_arm: Dict[str, List[Dict[str, object]]] = {}
+    for result in results:
+        by_arm.setdefault(str(result["arm"]), []).append(result)
+    figures: Dict[str, Dict[str, object]] = {}
+    for arm, arm_results in by_arm.items():
+        counted = [result for result in arm_results if _counted(result) == "yes"]
+        walls = sorted(result["wall_s"] for result in counted)
+        routes: Dict[str, int] = {}
+        for name in (route_class(result) for result in counted):
+            if name is not None:
+                routes[name] = routes.get(name, 0) + 1
+        if not walls:
+            wall = wall_min = wall_max = None
+        else:
+            middle = len(walls) // 2
+            # The mean of the middle two is exact in decimal, on the one-decimal cells the report
+            # prints: the report rounds it half up (5.2 of card O-05), so a float mean that fell
+            # just under an exact tie (0.1 and 4.6 give 2.35) would round the other way.
+            wall = (walls[middle] if len(walls) % 2
+                    else float((Decimal(repr(walls[middle - 1])) + Decimal(repr(walls[middle])))
+                               * Decimal("0.5")))
+            wall_min, wall_max = walls[0], walls[-1]
+        figures[arm] = {
+            "counted": len(counted),
+            "total": len(arm_results),
+            "accepted": sum(1 for result in counted if result["accepted"]),
+            "hidden_passed": (None if any(result["hidden_passed"] is None for result in counted)
+                              else sum(result["hidden_passed"] for result in counted)),
+            "hidden_total": sum(result["hidden_total"] for result in counted),
+            "cost_sum": (None if any(result["cost_usd"] is None for result in counted)
+                         else sum(result["cost_usd"] for result in counted)),
+            "wall": wall,
+            "wall_min": wall_min,
+            "wall_max": wall_max,
+            "fix_passes": (None if any(result["fix_passes"] is None for result in counted)
+                           else sum(result["fix_passes"] for result in counted)),
+            "routes": routes,
+        }
+    return figures
+
+
+def cost_per_accepted(figures: Dict[str, object]) -> Optional[float]:
+    """The cost per accepted task (5.2 of card O-05); None when `accepted` is 0 or `cost_sum`
+    is None.
+
+    Validates:  figures -> from arm_figures
+    Fails with: never fails
+    Invariants: None when the arm has no accepted run or a counted run has an unknown cost
+    """
+    if figures["accepted"] == 0 or figures["cost_sum"] is None:
+        return None
+    return figures["cost_sum"] / figures["accepted"]
+
+
+def verdict(figures: Dict[str, object], reference: Optional[float]) -> str:
+    """The verdict of 5.3 of card O-05: `keep`, `reject`, or `no data (<reason>)` with the
+    first fixed reason that applies. The costs are compared as the two-decimal cells of the
+    report, never as the quotients behind them.
+
+    Validates:  figures -> from arm_figures; reference -> cost_per_accepted of the reference arm
+    Fails with: never fails
+    Invariants: returns only `keep`, `reject` or `no data (<reason>)`, the reason one of 5.3; a
+                verdict follows the two-decimal cells of the report
+    """
+    if figures["counted"] == 0:
+        return "no data (no counted run)"
+    if figures["accepted"] == 0:
+        return "no data (no accepted run)"
+    cost = cost_per_accepted(figures)
+    if cost is None:
+        return "no data (a cost is unknown)"
+    if reference is None:
+        return "no data (the reference arm has no cost per accepted task)"
+    # The cells the report prints: 0.1 + 0.2 over 2 is above 0.15 as a float, and equal in print.
+    return "reject" if round(cost, 2) > round(reference, 2) else "keep"
+
+
 def render_report(results: List[Dict[str, object]], built: str,
                   records: Sequence[Tuple[str, Dict[str, object]]] = ()) -> str:
-    """Return the report of 5.3, with the changes of 5.4 of card O-10: one row per result, and
-    per run of a record that has no result file, in the order of `run`; then one row per record.
+    """Return the report of 5.3, with the changes of 5.4 of card O-10 and the Arms section of
+    5.2 of card O-05: one row per result, and per run of a record that has no result file, in
+    the order of `run`; then one row per record; then one row per arm.
 
     Validates:  none — internal, results come from parse_result and records from parse_record
     Fails with: never fails for parsed results and records
-    Invariants: pure
+    Invariants: pure; the run rows and the Batches rows of O-08 to O-10 stay; the Arms section
+                follows them, one row per arm of the results in the order of the arm ids; the
+                verdict changes no row and no count
     """
     by_run = {str(result["run"]): result for result in results}
     cut: Set[str] = set()
@@ -1273,6 +1424,45 @@ def render_report(results: List[Dict[str, object]], built: str,
             "|---|---|---|---|---|---|---|---|",
         ]
         lines += batch_rows
+    lines += [
+        "",
+        "## Arms",
+        "",
+        "- Reference: " + REFERENCE_ARM,
+        "",
+        "| Arm | Runs | Accepted | Hidden tests | Cost per accepted (US$) | Wall (s) | Fix passes "
+        "| Routes | Verdict |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    figures = arm_figures(results)
+    reference = figures.get(REFERENCE_ARM)
+    ref_cost = None if reference is None else cost_per_accepted(reference)
+    with localcontext() as context:
+        # The Wall cells are rounded in Decimal, as O-04 rounds: a wall is a float without an
+        # upper limit, and the default context would fail on a large one.
+        context.prec, context.Emax, context.Emin = MAX_PREC, MAX_EMAX, MIN_EMIN
+        for arm in sorted(figures):
+            arm_fig = figures[arm]
+            counted, total = arm_fig["counted"], arm_fig["total"]
+            runs = str(counted) if counted == total else "%d of %d" % (counted, total)
+            hidden = ("no data" if arm_fig["hidden_passed"] is None
+                      else "%d/%d" % (arm_fig["hidden_passed"], arm_fig["hidden_total"]))
+            cost = cost_per_accepted(arm_fig)
+            cost_cell = "no data" if cost is None else "%.2f" % cost
+            # The median of an even count (a mean such as 1.25) rounds up at an exact tie.
+            wall = ("no data" if counted == 0 else _spread_text(
+                (Decimal(repr(arm_fig["wall"])), Decimal(repr(arm_fig["wall_min"])),
+                 Decimal(repr(arm_fig["wall_max"]))), _TENTH))
+            fix = ("no data" if arm_fig["fix_passes"] is None
+                   else str(arm_fig["fix_passes"]))
+            # The classes of the counted runs that have a route, in the order of their names.
+            routes = arm_fig["routes"]
+            routes_cell = ("no data" if counted == 0
+                           else "; ".join("%s: %d" % (name, routes[name])
+                                          for name in sorted(routes)) or "none")
+            lines.append("| " + " | ".join((
+                arm, runs, str(arm_fig["accepted"]), hidden, cost_cell, wall, fix, routes_cell,
+                verdict(arm_fig, ref_cost))) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -1761,8 +1951,10 @@ def _deliver(job: _Job, record: Dict[str, object],
         outcome = read_stream(stream, timed_out, exit_code)
         # Before the hidden tests run the delivered code, which could change the stream.
         found = contamination(stream, markers(task))
-        # Also before the hidden tests: the delivered code could change state.json.
+        # Also before the hidden tests: the delivered code could change state.json and the
+        # workspace usage log.
         route, unit_status = (None, None) if job.arm.entry is None else read_unit(workspace)
+        fix_passes = None if job.arm.entry is None else read_fix_passes(workspace)
         deliverable, passed = _score_delivery(job.arm, task, workspace, run_dir)
         total = len(task.hidden_tests)
         result: Dict[str, object] = {
@@ -1783,6 +1975,7 @@ def _deliver(job: _Job, record: Dict[str, object],
             "accepted": outcome.end == "finished" and passed == total,
             "contamination": found,
             "deliverable": deliverable,
+            "fix_passes": fix_passes,
             "route": route,
             "unit_status": unit_status,
         }
