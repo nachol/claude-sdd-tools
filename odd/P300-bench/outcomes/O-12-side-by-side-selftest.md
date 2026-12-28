@@ -10,7 +10,7 @@
 
 All tests are cases of `bench/selftest.py`, run with `python3 -I -B bench/selftest.py`. The cases named `parallel-*` run a wrapper (5.4) that loads `bench/selftest.py`, replaces `CASES` with fake cases, and is re-executed by the runner as each `--only` child; the fakes write their start and end times, their own PID, and the PID of a process they start, to files under the test's own folder.
 
-Four cases of section 5 are not acceptance criteria. `parallel-start-fails`: a start that fails with `OSError` ends the run with that error after the children already running are gone and the run's temporary folder is removed. `parallel-skipped`: a case that skips passes in the pool as in one process, and its `skipped` line is kept. `parallel-removed-cwd`: a run whose working folder is gone still starts its cases. `interrupted-start`: a signal that lands while `Case.call` starts the harness does not lose it, and in the pool the line of a child that printed none carries its cause. The last three were added at Scoped Review; each fix of that review has a case that fails without it.
+Six cases of section 5 are not acceptance criteria. `parallel-start-fails`: a start that fails with `OSError` ends the run with that error after the children already running are gone and the run's temporary folder is removed. `parallel-skipped`: a case that skips passes in the pool as in one process, and its `skipped` line is kept. `parallel-removed-cwd`: a run whose working folder is gone still starts its cases. `interrupted-start`: a signal that lands while `Case.call` starts the harness does not lose it, and in the pool the line of a child that printed none carries its cause. `call-ceiling`: a harness that runs past `BENCH_TIMEOUT_S` with a session of its own is asked to stop, so that it ends the session itself. `end-group`: a leader that ends at once on the signal, with a member of its group that ignores it; the group is gone when `_end` returns. The last three were added at Scoped Review, the last two in the gate's fix pass; each fix has a case that fails without it.
 
 | ID | Given / When / Then | Verification |
 |----|---------------------|--------------|
@@ -26,7 +26,7 @@ Four cases of section 5 are not acceptance criteria. `parallel-start-fails`: a s
 
 **In:**
 - `bench/selftest.py`: the `--jobs` option, the per-case ceiling, the pool (`run_cases`), the release of an interrupted wait, and of an interrupted start, in `Case.call`, `default_signals()` at the start of `main()` and no `preexec_fn` (D-26); written by test-agent before Step 1: the cases of section 2 and their wrapper.
-- `scripts/lint_plugin.py`: check 24, `BENCH_CASES` gains ten names: the six criteria, `parallel-start-fails` (test-agent, before Step 1 and at Green) and, at Scoped Review, `parallel-skipped`, `parallel-removed-cwd` and `interrupted-start`.
+- `scripts/lint_plugin.py`: check 24, `BENCH_CASES` gains twelve names: the six criteria, `parallel-start-fails` (test-agent, before Step 1 and at Green); at Scoped Review, `parallel-skipped`, `parallel-removed-cwd` and `interrupted-start`; in the gate's fix pass, `call-ceiling` and `end-group`.
 - docs-agent: the README Benchmark section — the self-test line gains `[--jobs <n>]`, one bullet that the cases run side by side at most four at a time and that `--jobs 1` runs them one after another, and the sentence "No real run has been made" replaced by: the first real runs were a probe on one task (`pilot-spans`) with the `plain` and `current` arms, both finished and passed the hidden tests (map, Learnings Log, probe row).
 
 **Out:**
@@ -50,7 +50,7 @@ Four cases of section 5 are not acceptance criteria. `parallel-start-fails`: a s
 | J-8 | Test mapping | The wrapper of the `parallel-*` cases replaces `CASES` with fakes, patches `CASE_TIMEOUT_S`, replaces `mutant` with a stub that prints its `ok` line, and is re-executed because the runner uses `sys.argv[0]` | The fakes must observe the pool without the real cases or the real mutant; the wrapper follows the O-08 `PATCHED` pattern | decided |
 | J-9 | Edge cases | From before a child is started until the pool has recorded it, SIGINT, SIGTERM and SIGHUP are blocked (`signal.pthread_sigmask`); a signal of that window is delivered right after, when the child can be stopped | A handler that raises between the start of a child and its record would lose that child, which would then outlive the run (AC-6) | decided |
 | J-10 | Internal mapping | `main()` clears the SIGINT, SIGTERM and SIGHUP mask after `default_signals()`: a pooled child inherits the block of J-9 across fork and exec, and so would everything it starts | Verified while Step 2 was built: with the clearing neutralized, the signal cases of O-08 fail in a pooled run; AC-7 runs them pooled | decided |
-| J-11 | Behavioral contract | `_end(process, number)` is the one way the self-test ends a process that leads its own session: `number` to its group, wait `CHILD_GRACE_S`, then SIGKILL, and reap it; a group that no longer exists is not an error. The interrupted wait of `Case.call` and a signal noted in its start (J-12) end the harness with SIGTERM, the pool its children with SIGINT (J-6) | SIGKILL at once ends a harness that runs its session in a session of its own, as `bench.py` does, and leaves that session behind; asked to stop, it ends the session itself (Scoped Review; `parallel-hang` and `interrupted-start` fail with SIGKILL at once) | decided |
+| J-11 | Behavioral contract | `_end(process, number)` is the one way the self-test ends a process that leads its own session: `number` to its group, up to `CHILD_GRACE_S` for it to end what it started, then SIGKILL to whatever is left of the group, and reap it. The interrupted wait of `Case.call`, a signal noted in its start (J-12), and a harness over its ceiling (`BENCH_TIMEOUT_S`) end the harness with SIGTERM; the pool ends its children with SIGINT (J-6) | SIGKILL at once ends a harness that runs its session in a session of its own, as `bench.py` does, and leaves that session behind; asked to stop, it ends the session itself. The ceiling still killed at once until the gate's fix pass (`call-ceiling` fails with SIGKILL at once). A member that ignores the signal outlives a leader that exited (`end-group` fails without the final group SIGKILL) | decided |
 | J-12 | Edge cases | `Case.call` notes SIGINT, SIGTERM and SIGHUP that land between the start of the harness and the line after it, instead of raising: the harness is ended with SIGTERM, then the signal ends this process as it would have | The start and the record of the harness are two steps, like the pool's J-9: a signal that raised between them lost the harness (Scoped Review, `interrupted-start`) | decided |
 ### 5.4 Self-test (extends O-08 5.4)
 
@@ -138,13 +138,14 @@ case_command
 _end (new)
   Validates:  none — internal, inputs validated by its callers
   Fails with: never fails on a process, or a group, that no longer exists
-  Invariants: the process is reaped before it returns
+  Invariants: the process and its group are gone, and the process is reaped, before it returns
 
 Case.call (changed)
   Validates:  none — internal, inputs validated by the cases
   Fails with: OSError; an exception that interrupts the wait is re-raised after the harness is
               stopped (J-11); a signal noted in the start of the harness ends this process after
-              the harness is stopped, as that signal would have (J-12)
+              the harness is stopped, as that signal would have (J-12); a harness over
+              BENCH_TIMEOUT_S is stopped the same way (J-11) and code is None
   Invariants: the harness's process group is gone when call returns or raises; the harness has
               CHILD_GRACE_S to end what it started in a session of its own
 ```
@@ -258,7 +259,7 @@ def _stop(process: subprocess.Popen) -> None:
 | AC-4 | `bench/selftest.py` › `parallel-failure` | failed: `--jobs 4: exit 2, want 1: … unrecognized arguments: --jobs 4` | passed |
 | AC-5 | `bench/selftest.py` › `parallel-hang` | failed: `--jobs 4: exit 2, want 1: … unrecognized arguments: --jobs 4` | passed |
 | AC-6 | `bench/selftest.py` › `parallel-interrupt` | failed: `sigterm: exit: got 2, want 143` | passed (four scenarios) |
-| AC-7 | `scripts/lint_plugin.py` › `check_bench_contract` | not run at red: the six cases it names were red | lint exit 0; demo: 24.18, 24.13 and 24.32 s, median 24.18 s |
+| AC-7 | `scripts/lint_plugin.py` › `check_bench_contract` | not run at red: the six cases it names were red | lint exit 0; demo: 24.13, 24.23 and 23.98 s, median 24.13 s |
 
 **Files changed:**
 - `bench/selftest.py` — `--jobs` and the pool (`run_cases`, `case_command`, `_start_child`, `_end`, `_stop`, `_record`, `_last_line`, `_write_err`, `Interrupted`), `default_signals()` in `main()`, the interrupted wait and the interrupted start of `Case.call`, no `preexec_fn`; ten cases and their wrapper (`PAR_WRAPPER`, the `par_*` helpers).
@@ -267,9 +268,9 @@ def _stop(process: subprocess.Popen) -> None:
 - `odd/P300-bench/outcomes/O-12-side-by-side-selftest.md` — this card.
 - `odd/P300-bench/map.md` — status of O-12, Learnings Log, Decision Log D-28 to D-36.
 
-**Tests:** 10 added, 0 updated — command: `for c in parallel-concurrency parallel-order parallel-jobs parallel-failure parallel-hang parallel-interrupt parallel-start-fails parallel-skipped interrupted-start parallel-removed-cwd; do python3 -I -B bench/selftest.py --only $c; done` — result: 10 passed, 0 failed. On the same tree: `python3 -I -B bench/selftest.py` 118 passed in 24.18 s (median of three); `--jobs 1` prints the same 119 lines in 71.00 s; `python3 -I scripts/lint_plugin.py` exits 0. Eight mutants, one per fix of the review and one for the ceiling, are each detected by the case that names them.
+**Tests:** 12 added, 0 updated — command: `for c in parallel-concurrency parallel-order parallel-jobs parallel-failure parallel-hang parallel-interrupt parallel-start-fails parallel-skipped interrupted-start parallel-removed-cwd call-ceiling end-group; do python3 -I -B bench/selftest.py --only $c; done` — result: 12 passed, 0 failed. On the same tree: `python3 -I -B bench/selftest.py` 120 passed in 24.13 s (median of 24.13, 24.23 and 23.98 s); `--jobs 1` prints the same 121 lines in 68.87 s; `python3 -I scripts/lint_plugin.py` exits 0. Ten mutants — eight review fixes, the ceiling, and a member that outlives its leader — are each detected by the case that names them.
 
-**Review findings:** 8 found, 8 fixed, 0 open —
+**Review findings:** 10 found, 10 fixed, 0 open —
 1. high: a second SIGINT or SIGTERM inside the cleanup of `run_cases` raised `Interrupted` in the `finally` and left the children alive. The cleanup runs with the signals blocked.
 2. high: a case that skips (`skipped (…)`, exit 0) was reported `FAILED exit 0`. Its line is kept and it passes.
 3. medium: a signal between the start of the harness in `Case.call` and the line after it lost the harness. It is noted and goes on after the harness is stopped (J-12).
@@ -278,6 +279,8 @@ def _stop(process: subprocess.Popen) -> None:
 6. low: `FAILED exit <code>` had no cause. The last line of the child's stderr follows it.
 7. low: a child was started with `cwd=os.getcwd()`, which fails once that folder is gone. No `cwd` is passed.
 8. the card cited D-26 for "no case is special-cased out of the pool", which the note of D-26 contradicts (docs sweep). It cites D-35.
+9. high (gate step 3): `Case.call` over `BENCH_TIMEOUT_S` still SIGKILLed at once, so a harness with a session of its own left that session behind. It is stopped with `_end(process, SIGTERM)`; `call-ceiling` fails with SIGKILL at once.
+10. medium (gate step 3): `_end` waited for the leader only, so a member of the group that ignored the signal outlived it. The group is SIGKILLed after the leader; `end-group` fails without it.
 
 **Docs updated:** `README.md` (three edits), the module docstring of `bench/selftest.py`.
 
@@ -288,6 +291,7 @@ def _stop(process: subprocess.Popen) -> None:
 - J-12 (Step 3): a signal in the start of the harness is noted. The card had no rule for it.
 - J-4: a skipped case passes, and `FAILED exit <code>` carries its cause.
 - J-6: SIGHUP ends a pooled run with 129, and the cleanup cannot be interrupted.
-- Scope: three cases more than planned (`parallel-skipped`, `interrupted-start`, `parallel-removed-cwd`), and `parallel-start-fails` added at Green.
+- Scope: three cases more than planned (`parallel-skipped`, `interrupted-start`, `parallel-removed-cwd`), `parallel-start-fails` added at Green, and `call-ceiling` and `end-group` in the gate's fix pass.
+- The gate's fix pass (D-37): the ceiling of `Case.call` stops the harness with `_end(process, SIGTERM)`, where the Step 3 snippet showed SIGKILL at once, and `_end` kills the group after the leader. Both follow J-11 as the card stated it.
 
-**Learnings:** the pool is bound by work, not by start-up: the four slots were busy about 95% of the run when it was measured at Green, so on a machine with more CPUs the next lever is the job bound (four in the map and in README), not the lint limit. The margin is thin under the 25 s figure (0.8 s) and wide under the NFR's 60 s. A signal has three windows in which it can lose a process — the start of a child, the start of a harness, the cleanup — and each needs its own test with a mutant, because a fake that signals "at some point" almost never lands in the window. SIGKILL at once is wrong for a harness that owns a session. Not reproduced: a `FAILED exit 1` without a cause that the review saw once under load; 20 pooled runs five at a time were clean, and the line carries its cause now.
+**Learnings:** the pool is bound by work, not by start-up: the four slots were busy about 95% of the run when it was measured at Green, so on a machine with more CPUs the next lever is the job bound (four in the map and in README), not the lint limit. The margin is thin under the 25 s figure (0.8 s) and wide under the NFR's 60 s. A signal has three windows in which it can lose a process — the start of a child, the start of a harness, the cleanup — and each needs its own test with a mutant, because a fake that signals "at some point" almost never lands in the window. SIGKILL at once is wrong for a harness that owns a session. Not reproduced: a `FAILED exit 1` without a cause that the review saw once under load; 20 pooled runs five at a time were clean, and the line carries its cause now. The gate's fix pass covered the two paths the review missed: the ceiling of `Case.call` and a member of a group that outlives its leader.

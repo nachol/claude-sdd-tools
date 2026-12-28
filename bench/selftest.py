@@ -343,8 +343,9 @@ class Case:
             try:
                 code: Optional[int] = process.wait(timeout=BENCH_TIMEOUT_S)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=10)
+                # Over its ceiling: stopped like every process the self-test ends (J-11), so that
+                # a harness with a session of its own ends it.
+                _end(process, signal.SIGTERM)
                 code = None
             except BaseException:
                 # The wait was interrupted (a ceiling or a signal): the harness must not outlive
@@ -1535,6 +1536,7 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("bench_under_test", {selftest})
 bench = importlib.util.module_from_spec(spec)
@@ -1641,6 +1643,54 @@ def make(name, kind, delay):
             session_script(name)
             case.call(["--session"], bench=SESSION_SCRIPT)
             return
+        if kind == "timeout-session":
+            # The harness runs past BENCH_TIMEOUT_S with a session of its own: Case.call asks it
+            # to stop, and it ends the session. Nothing may outlive the call.
+            session_script(name)
+            bench.BENCH_TIMEOUT_S = {bench_timeout}
+            done = case.call(["--session"], bench=SESSION_SCRIPT)
+            left = bench.par_gone(bench.par_pids(Path(PIDS)))
+            if done.code is not None or left:
+                raise bench.Failed("ceiling: code %r, still alive %r" % (done.code, left))
+            return
+        if kind == "end-member":
+            # A leader that ends at once on SIGTERM, with a member of its group that ignores it.
+            member = SESSION_SCRIPT
+            lines = [
+                "import os, signal, time",
+                "for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):",
+                "    signal.signal(number, signal.SIG_IGN)",
+                "with open(%r, 'a') as f: f.write(%r + str(os.getpid()) + chr(10))"
+                % (str(PIDS), "%s-member " % name),
+                "time.sleep(1000)",
+            ]
+            with open(member, "w") as f:
+                f.write(chr(10).join(lines) + chr(10))
+            lines = [
+                "import os, subprocess, sys, time",
+                "with open(%r, 'a') as f: f.write(%r + str(os.getpid()) + chr(10))"
+                % (str(PIDS), "%s-leader " % name),
+                "subprocess.Popen([sys.executable, '-I', %r])" % member,
+                "time.sleep(1000)",
+            ]
+            leader = case.root / "par-leader.py"
+            with open(leader, "w") as f:
+                f.write(chr(10).join(lines) + chr(10))
+            process = subprocess.Popen(
+                [sys.executable, "-I", str(leader)], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.time() + 10
+            while (name + "-member" not in bench.par_pids(Path(PIDS))
+                   and time.time() < deadline):
+                time.sleep(0.02)
+            bench._end(process, signal.SIGTERM)
+            left = bench.par_gone(bench.par_pids(Path(PIDS)))
+            if process.poll() is None or left:
+                process.kill()
+                process.wait()
+                raise bench.Failed("group: leader exit %r, still alive %r"
+                                   % (process.poll(), left))
+            return
         time.sleep(delay)
         with open(LOG, "a") as f:
             f.write("%s end %s\\n" % (name, time.time()))
@@ -1727,13 +1777,14 @@ def par_wrapper(case: Case, fakes: List[Tuple[str, str, float]],
                 session_script: Optional[Path] = None,
                 name: str = "wrapper.py", signal_on_spawn: bool = False,
                 fail_start: int = 0, second_signal: bool = False,
-                removed_cwd: bool = False) -> Path:
+                removed_cwd: bool = False, bench_timeout: int = 1) -> Path:
     """Write the wrapper with the fakes `fakes` (name, kind, delay) and return its path.
     `timeout` is the CASE_TIMEOUT_S the wrapper runs with. With `signal_on_spawn`, the run
     sends itself SIGTERM inside its first start of a case child (card J-9). With
     `fail_start` n, the n-th start of a case child fails with OSError instead. With
     `second_signal`, a second SIGTERM lands as the cleanup begins. With `removed_cwd`, the run
-    removes the folder it was started in before the pool starts."""
+    removes the folder it was started in before the pool starts. `bench_timeout` is the
+    `BENCH_TIMEOUT_S` the wrapper runs with."""
     log = log or case.root / "par.log"
     pids = pids or case.root / "par.pids"
     sleep_script = sleep_script or case.root / "par-sleep.py"
@@ -1746,7 +1797,8 @@ def par_wrapper(case: Case, fakes: List[Tuple[str, str, float]],
         cases="".join("    (%r, make(%r, %r, %s)),\n" % (fake, fake, kind, delay)
                       for fake, kind, delay in fakes),
         timeout=timeout, signal_on_spawn=signal_on_spawn, fail_start=fail_start,
-        second_signal=second_signal, removed_cwd=removed_cwd))
+        second_signal=second_signal, removed_cwd=removed_cwd,
+        bench_timeout=bench_timeout))
     return path
 
 
@@ -1870,7 +1922,7 @@ def case_parallel_concurrency(case: Case) -> None:
         label = "--jobs " + jobs if jobs else "no --jobs"
         log = case.root / ("concurrency-%s.log" % (jobs or "default"))
         folder = case.root / ("concurrency-%s-tmp" % (jobs or "default"))
-        wrapper = par_wrapper(case, [(name, "pass", 0.5) for name in "abcdef"], log=log)
+        wrapper = par_wrapper(case, [(name, "pass", 0.3) for name in "abcdef"], log=log)
         done = par_run(wrapper, ["--jobs", jobs] if jobs else [], folder)
         check(done.code == 0, f"{label}: exit {done.code}, want 0: {last_line(done.err)}")
         intervals = par_intervals(log)
@@ -1886,8 +1938,8 @@ def case_parallel_order(case: Case) -> None:
     """AC-2: with --jobs 4, fakes that end out of list order still print one ok line each in
     the order of CASES, then the mutant, then the summary."""
     log = case.root / "order.log"
-    wrapper = par_wrapper(case, [("a", "pass", 1.2), ("b", "pass", 0.2),
-                                 ("c", "pass", 0.4), ("d", "pass", 0.8)], log=log)
+    wrapper = par_wrapper(case, [("a", "pass", 0.6), ("b", "pass", 0.1),
+                                 ("c", "pass", 0.2), ("d", "pass", 0.4)], log=log)
     done = par_run(wrapper, ["--jobs", "4"], case.root / "order-tmp")
     check(done.code == 0, f"--jobs 4: exit {done.code}, want 0: {last_line(done.err)}")
     equal(done.out.splitlines(), [
@@ -1903,7 +1955,7 @@ def case_parallel_order(case: Case) -> None:
 def case_parallel_jobs(case: Case) -> None:
     """AC-3: --jobs 1 and --only <fake> run the fakes one after another in the wrapper's own
     process; --jobs 0, 5 and x each exit 2 before a fake writes to the log."""
-    fakes = [(name, "pass-pid", 0.2) for name in "abcdef"]
+    fakes = [(name, "pass-pid", 0.1) for name in "abcdef"]
     runs = (("jobs-1", "--jobs 1", ["--jobs", "1"], fakes, list("abcdef"),
              [name + ": ok" for name in "abcdef"]
              + ["mutant early-hidden: ok", "cases: 7; failed: 0"]),
@@ -1973,13 +2025,13 @@ def case_parallel_hang(case: Case) -> None:
     pids = case.root / "hang.pids"
     folder = case.root / "hang-tmp"
     wrapper = par_wrapper(case, [("hang", "hang-call", 0.0), ("sess", "hang-session", 0.0)],
-                          log=log, pids=pids, timeout=2)
+                          log=log, pids=pids, timeout=1.5)
     try:
         done = par_run(wrapper, ["--jobs", "4"], folder)
         check(done.code == 1, f"--jobs 4: exit {done.code}, want 1: {last_line(done.err)}")
         equal(done.out.splitlines(), [
-            "hang: FAILED did not finish within 2 s",
-            "sess: FAILED did not finish within 2 s",
+            "hang: FAILED did not finish within 1.5 s",
+            "sess: FAILED did not finish within 1.5 s",
             "mutant early-hidden: ok",
             "cases: 3; failed: 2",
         ], "stdout")
@@ -2135,6 +2187,41 @@ def case_parallel_removed_cwd(case: Case) -> None:
     equal(done.stdout.decode("utf-8", errors="replace").splitlines(), [
         "a: ok", "b: ok", "mutant early-hidden: ok", "cases: 3; failed: 0",
     ], "stdout")
+
+
+def case_call_ceiling(case: Case) -> None:
+    """Section 5, Case.call: a harness that runs past BENCH_TIMEOUT_S with a session of its own
+    is asked to stop, so that it ends the session itself; nothing outlives the call."""
+    pids = case.root / "call-ceiling.pids"
+    wrapper = par_wrapper(case, [("late", "timeout-session", 0.0)], pids=pids,
+                          name="call-ceiling.py", bench_timeout=1)
+    try:
+        done = par_run(wrapper, ["--only", "late"], case.root / "call-ceiling-tmp")
+        check(done.code == 0, f"exit {done.code}, want 0: {last_line(done.err)}")
+        equal(done.out.splitlines(), ["late: ok", "cases: 1; failed: 0"], "stdout")
+        equal(sorted(par_pids(pids)), ["late-harness", "late-session"],
+              "processes that wrote their PID")
+        left = par_gone(par_pids(pids))
+        equal(left, [], "processes of the call still alive")
+    finally:
+        par_kill(par_pids(pids))
+
+
+def case_end_group(case: Case) -> None:
+    """Section 5, _end: a leader that ends at once on the signal, with a member of its group
+    that ignores it. The group is gone and the leader is reaped when _end returns."""
+    pids = case.root / "end-group.pids"
+    wrapper = par_wrapper(case, [("grp", "end-member", 0.0)], pids=pids, name="end-group.py")
+    try:
+        done = par_run(wrapper, ["--only", "grp"], case.root / "end-group-tmp")
+        check(done.code == 0, f"exit {done.code}, want 0: {last_line(done.err)}")
+        equal(done.out.splitlines(), ["grp: ok", "cases: 1; failed: 0"], "stdout")
+        equal(sorted(par_pids(pids)), ["grp-leader", "grp-member"],
+              "processes that wrote their PID")
+        left = par_gone(par_pids(pids))
+        equal(left, [], "processes of the group still alive")
+    finally:
+        par_kill(par_pids(pids))
 
 
 def case_unreadable_folders(case: Case) -> None:
@@ -4040,6 +4127,8 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("parallel-skipped", case_parallel_skipped),
     ("interrupted-start", case_interrupted_start),
     ("parallel-removed-cwd", case_parallel_removed_cwd),
+    ("call-ceiling", case_call_ceiling),
+    ("end-group", case_end_group),
     ("unreadable-folders", case_unreadable_folders),
     ("report-write-fails", case_report_write_fails),
     ("batch-budgets", case_batch_budgets),
@@ -4177,8 +4266,9 @@ def _start_child(bench: Path, name: str, folder: str) -> subprocess.Popen:
 
 
 def _end(process: subprocess.Popen, number: int) -> None:
-    """End a process that leads its own session: `number` to its group, CHILD_GRACE_S, then
-    SIGKILL, and reap it. A group that no longer exists is not an error."""
+    """End a process that leads its own session: `number` to its group, up to CHILD_GRACE_S for
+    it to end what it started, then SIGKILL to whatever is left of the group, and reap it. The
+    group is gone when this returns. A group that no longer exists is not an error."""
     try:
         os.killpg(process.pid, number)
     except ProcessLookupError:
@@ -4186,11 +4276,12 @@ def _end(process: subprocess.Popen, number: int) -> None:
     try:
         process.wait(timeout=CHILD_GRACE_S)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass        # the group ended between the wait and the kill
-        process.wait()
+        pass        # it takes longer than the grace: it is killed below
+    try:
+        os.killpg(process.pid, signal.SIGKILL)      # a member that ignores `number`, the leader too
+    except ProcessLookupError:
+        pass        # the group ended with its leader
+    process.wait()
 
 
 def _stop(process: subprocess.Popen) -> None:

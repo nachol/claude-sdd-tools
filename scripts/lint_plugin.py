@@ -6621,7 +6621,7 @@ BENCH_CASES: Tuple[str, ...] = (
     "estimate", "estimate-no-price", "estimate-rejects", "run-asks-estimate",
     "parallel-concurrency", "parallel-order", "parallel-jobs", "parallel-failure",
     "parallel-hang", "parallel-interrupt", "parallel-start-fails", "parallel-skipped",
-    "interrupted-start", "parallel-removed-cwd",
+    "interrupted-start", "parallel-removed-cwd", "call-ceiling", "end-group",
 )
 BENCH_MUTANT = "mutant early-hidden"
 
