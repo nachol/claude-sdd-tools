@@ -2,7 +2,7 @@
 
 - **Slug:** P300-bench
 - **Created:** 2026-12-27
-- **Last refined:** 2026-12-27
+- **Last refined:** 2026-12-28
 
 ## 1. Goal
 
@@ -26,7 +26,7 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 
 ### 1.3 Assumptions
 
-- Accepted: a prompt that fixes the tested interface (module, function names, inputs, errors) routes the workflow arm to SDD, which finishes in one tick. Only the pilot can falsify this.
+- Accepted: a prompt that fixes the tested interface (module, function names, inputs, errors) routes the workflow arm to SDD, which finishes in one tick. A probe on `pilot-spans` (2026-12-27) did not falsify it; the other two tasks can.
 - Accepted: plain `claude -p` and the workflow can both deliver a task from the same prompt text.
 - Validated: the headless CLI reports cost, usage per model and turns in its final result, and accepts a per-run budget (official CLI reference; flags present in `claude --help`).
 - Validated: the plugin's agents pin their own models in their frontmatter (`opus` or `sonnet`).
@@ -102,9 +102,9 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 |----------|---------------------|------|
 | A-4, A-7, A-5 | Self-test with a stub that reads the workspace and the plugin copy and names the harness path | O-01 |
 | A-6, A-10, A-11 | Self-test with a stub that leaves work on a branch, reports costs, and exits without a result | O-01 |
-| A-12 (slash entry runs, routes SDD, finishes in one tick) | First pilot run | Pilot |
-| A-12/A-13 (whether `--bare` keeps the plugin's skills and agents; which isolation flags work with a login) | First pilot run; the flags are arm data | Pilot |
-| A-14 (the permission setting lets the tick run unattended) | First pilot run | Pilot |
+| A-12 (slash entry runs, routes SDD, finishes in one tick) | Probe on `pilot-spans`, 2026-12-27: held (SDD, one tick). The other tasks: the pilot | Probe |
+| A-12/A-13 (whether `--bare` keeps the plugin's skills and agents; which isolation flags work with a login) | Probe on `pilot-spans`, 2026-12-27: the shipped flags ran the skills and the agents with a login from the environment; `--bare` was discarded (D-14) | Probe |
+| A-14 (the permission setting lets the tick run unattended) | Probe on `pilot-spans`, 2026-12-27: held, no denied call | Probe |
 
 ## 4. Outcome Backlog
 
@@ -117,12 +117,13 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 | O-02 | The three arms are data and produce the right command line | `plain`, `current`, `variant` build the expected argv and environment; a ref that does not exist fails before spending; route and end state of a workflow run are recorded, a route other than a finished SDD unit in its own class | O-09, O-10 | delivered | High |
 | O-03 | The three pilot tasks (small, medium, contract) | A free check shows hidden tests fail on `start/` and pass on `reference/` for both languages; without `node` it prints a fixed skip line | O-08 | delivered | Medium |
 | O-04 | Cost estimate from the usage log before spending | With a fixture log, a figure per stage, the number of units behind it and the range; `bench.py estimate` prints it, and `run` without a maximum names that command | O-09 | delivered | Medium |
-| O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02, pilot | pending | Medium |
-| O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02, pilot | pending | Medium |
-| O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03, pilot | pending | Low |
+| O-05 | Full report and decision rule | Per arm: hidden tests passed, cost per accepted task, wall time, fix passes, every run; the fixed rule gives keep or reject, and says so when data is missing | O-02, O-12 | pending | Medium |
+| O-06 | Seeded diffs and clean diffs through review | At least one defect per review pass, two weakened tests and clean diffs; caught and false positives counted from manifest matches | O-02, O-12 | pending | Medium |
+| O-07 | The other seven tasks | 10 tasks in total (4 small, 4 medium, 2 contract or security), each passing the free check | O-03, O-12 | pending | Low |
 | O-11 | The pilot's runs can be diagnosed, and the workflow arm finds its base | `run --keep-run-folder` leaves the run folder and prints its path; the workspace of an arm with `entry` has `origin/main` and `origin/HEAD` with no remote | O-02 | delivered | High |
+| O-12 | Lint stays fast while the self-test grows | The self-test runs its cases side by side, at most four at a time: every case and the mutant take under 25 s on the delivery machine, a measurement and not a check inside the suite (57 s before), and print the same lines in the same order; a failing or a hanging case is still reported by name, and the cases can still be asked for one after another | O-08 | delivered | Medium |
 
-O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 rest on arm settings that only the pilot verifies. They depend on the pilot: a run that the person starts and pays, then a note of its result here.
+O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable: a probe on one task (2026-12-27) showed that the arms start and that the workflow arm finishes a tick. O-12 gives the self-test room for the cases of O-05 to O-07. Those three are built now; what they produce is used after the pilot and the baseline that the person runs (§1.2).
 
 ### 4.1 Requirements Traceability
 
@@ -137,6 +138,7 @@ O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 re
 | Runner asks maximum spend and stops | A-10, O-09 |
 | Decision rule fixed | O-05, O-06 |
 | Success criteria 1–4 | SC-1 to SC-4 |
+| Self-test inside its time limit (§2.2) | O-12 |
 
 ## 5. Learnings Log
 
@@ -149,7 +151,10 @@ O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 re
 | 2026-12-27 | O-10 | Contamination markers have no left boundary, so a session's own file with a hidden-test name counts: task ids and hidden-test names must be distinctive and absent from `prompt.md` and `start/` (O-03). Every arm file needs `deliverable`; the workflow arm uses `state-branch` (O-02). The check is tested with the stub only: the pilot's first real streams must be read for false `contaminated` (O-04). A session that replaces its stream with a named pipe would hang the harness | none |
 | 2026-12-27 | O-02 | Check at the pilot (O-04 and the first real run): `dontAsk` may deny writes under `.git`, which the first tick needs for `.git/info/exclude`; the quality gate compares with `origin/<default>`, which a workspace without a remote lacks; tools outside the allow list (task tracking, tool search) are denied; `plain` must load no plugin; a login set in user settings is not read. O-03: no `.claude/` in `start/`. A finished SDD unit is `SDD` with `in-review`; naming the other route classes is O-05 | none |
 | 2026-12-27 | O-03 | The self-test takes 51 s of 60, and O-07 adds seven tasks to `check-shipped` (about 1 s each with `node --test`): O-07 needs a cheaper shipped-task check or a higher limit. Whether the three pilot tasks tell the arms apart is known only after the pilot | O-07: self-test time budget |
+| 2026-12-28 | probe | A probe with the `plain` and `current` arms on `pilot-spans` (one run each, folders kept) ended accepted and clean. `current` routed to SDD and finished one tick on `agent/BENCH-1`: `.git/info/exclude` was written under `dontAsk`, tool search was allowed and the gate compared with `origin/main` (O-11), which corrects two points of the O-02 learning. The session also saw the GitHub login of the person (`gh auth status`). Not probed: `pilot-ledger`, `pilot-holds` and `variant`. The estimate from the usage log was far above what the run cost | O-05 to O-07 no longer depend on the pilot |
+| 2026-12-28 | O-11 | The self-test takes 57 s of 60 for 107 cases, and no case dominates (93 under 1 s, the longest 4.6 s) on less than one core on average: the time is process start-up, paid one case at a time. Running the cases side by side needs care: two cases start the harness with `preexec_fn`, and one changes the working folder and the output streams of the test process. README still says that no real run was made | O-12 added; O-05 to O-07 depend on it |
 | 2026-12-27 | O-04 | The self-test takes 57 s of 60: the next case needs a faster suite (cases in parallel) or a higher limit. The usage log holds one or two SDD units per stage, so the estimate is an order of magnitude; `fix-pass` has no data | O-05 to O-07: self-test time budget, in the refine after the pilot |
+| 2026-12-28 | O-12 | The cases run side by side, four at a time: the suite takes 24 s for 121 results (57 s before) and 69 s with `--jobs 1`, with the same lines. The pool is bound by work, not by start-up, so on a machine with more CPUs the next lever is the job bound, which is four in this map and in README; the margin is thin under the 25 s figure and wide under the NFR. Seven review findings were about signals: the start of a child, the start of a harness and the cleanup each had a window that lost a process, and SIGKILL at once leaves the session of a harness behind. Each fix has a case that fails without it | none. O-05 to O-07 can start; a job bound above four is left to a later refine |
 
 
 ## 6. Decision Log
@@ -180,13 +185,27 @@ O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable. O-05 to O-07 re
 | D-22 | deliver/O-04 | Gate 1: is the card approved? | Approved with edits: the committed usage fixture must be accepted, only the keys read are required, no `push-pr` row, the sums say how many stages they cover | advisor-reviewed | A hand-written fixture would only prove the card's reading of the format |
 | D-23 | deliver/O-04 | Gate 2: may O-05 to O-07 start now? | No: they depend on the pilot, which the person runs | advisor-reviewed | The map already says they rest on settings that only the pilot verifies |
 | D-24 | refine | What must be in place before the pilot spends? | O-11: keep the run folder on request, and an `origin/main` tracking ref in the workflow arm's workspace | advisor-reviewed | The harness deleted the session stream; the quality gate compares with `origin/<default>`, which a workspace without a remote lacks |
+| D-25 | refine | May O-05 to O-07 start before the pilot? | Yes: `pilot` leaves their dependencies. A probe on one task verified the arm settings | self-decided | The advisor answered the brief without this item. The person read the recommendation and then started the loop. What the probe did not show is in the Learnings Log |
+| D-26 | refine | What is done about the self-test time, 57 s of 60? | O-12 runs the cases side by side, at most four at a time, before O-05. The NFR and the lint limit stay | advisor-reviewed | Confirmed: a higher limit is paid back at every lint run, and folding the runner into O-05 would make a red gate ambiguous. Added by the advisor: 25 s is a measurement (median of three runs), never a check inside the suite; `preexec_fn` goes, as it can hang a threaded parent; the case that changes the working folder runs outside the pool |
+| D-27 | refine | Does the estimate change after the probe? | No. For a small task its workflow figure is read as an upper figure (open question 2) | self-decided | The advisor answered the brief without this item. Its units are this repository's, which are larger than the benchmark tasks |
+| D-28 | deliver/O-12 | Gate 1: is the card approved? | Approved with edits: a `--jobs 2` bound and the in-process rule in the tests; silent children reported `exit <code>`; the exact ceiling line; a signal blocked while a child is started and recorded (J-9); pass needs the `ok` line | self-decided | Advisor unavailable. The edits were applied by the deliver thread, to save a launch. The spawn window would have let a child outlive an interrupted run |
+| D-29 | deliver/O-12 | Red phase: AC-6's second scenario could not detect a missing J-9 | The test was strengthened: the run sends itself SIGTERM inside its first start of a case child, before that start returns to the pool | self-decided | Advisor unavailable. A fake that signals the run once it has started almost never lands in the window, so a pool without J-9 would have passed |
+| D-30 | deliver/O-12 | Step 2: its Done-when asked for both whole-suite runs to exit 0, which `parallel-hang` cannot before Step 3 | The lines are compared at Step 2 and the exit at Step 3. Also fixed at Step 2: the test's sleep script was born with a syntax error (one escape); the pool clears the signal mask its children inherit (J-10); the pool's `finally` stops every child on any exit | self-decided | Advisor unavailable. Found by implement-agent and by the deliver thread while verifying Step 2 |
+| D-31 | deliver/O-12 | Escalation E-1: Step 3 cannot pass, because Step 1 resets SIGINT to `SIG_DFL` in every process, a case child included, so the pool's SIGINT ends the child before its cleanup | Adjust: SIGINT is reset to Python's own handler; SIGHUP and SIGTERM stay `SIG_DFL`. The harness under test still gets `SIG_DFL`, as a caught disposition does not survive exec | self-decided | Advisor unavailable. J-6 and J-7 contradicted each other; found by implement-agent at Step 3. A deviation from the card |
+| D-32 | deliver/O-12 | Scoped Review, findings 1, 3 and 7: a second signal in the cleanup, a signal in the start of the harness, a removed working folder | Fixed with no contract change: the cleanup of `run_cases` and the start of the harness in `Case.call` run with the signals blocked or noted; a child is started without `cwd` | from-evidence | Reproduced by review-agent. Each fix has a case that fails without it (one mutant per fix) |
+| D-33 | deliver/O-12 | Escalation E-2: Scoped Review findings 2, 5 and 6 change the card (J-4, J-6) | Adjust, as deviations: a case that skips passes and keeps its line; SIGHUP ends a pooled run with 129; `FAILED exit <code>` is followed by the last line of the child's stderr | self-decided | Advisor unavailable. Without them a suite run as root reports its skipped cases as failed, a hang-up leaves children behind, and a silent child has no cause |
+| D-34 | deliver/O-12 | Scoped Review finding 4 and the ceiling: SIGKILL at once ends a harness that runs a session of its own, and leaves that session behind | Every process the self-test ends is asked to stop first: `_end` (J-11) sends SIGTERM or SIGINT, waits `CHILD_GRACE_S`, then SIGKILL. The Step 3 snippet of the card is superseded | self-decided | Advisor unavailable. Two cases fail with SIGKILL at once (`parallel-hang`, `interrupted-start`) |
+| D-35 | deliver/O-12 | Docs sweep: the note of D-26 says that the case which changes the working folder runs outside the pool; the card sends every case to the pool | No case is special-cased: a case has its own interpreter, so `os.chdir` and the redirected streams of one case touch no other. The note of D-26 is superseded; its decision stands | from-evidence | The whole suite passes pooled. The card had cited D-26 for this rule since Gate 1 without a row of its own |
+| D-36 | deliver/O-12 | Gate 2: do the learnings of O-12 change the backlog? | No. The refine note left by the last unit (the self-test at 58 s of 60) is answered by O-12. No outcome is unnecessary, too big or reordered; a job bound above four is left to a later refine | self-decided | Advisor unavailable. O-05, O-06 and O-07 have their dependencies now |
+| D-37 | deliver/O-12 | Gate step 3 FAIL: (1) `Case.call` over `BENCH_TIMEOUT_S` still SIGKILLed at once, leaving the session of a harness that owns one; (2) `_end` waited for the leader only, so a member that ignored the signal outlived it | Applied by the loop thread, not by fix agents, to save two launches: the ceiling stops the harness with `_end(process, SIGTERM)`, and `_end` SIGKILLs the group after the leader. One case per fix, each red without it. The gate re-judges | self-decided | Advisor unavailable. Both changes follow J-11 as the card already stated it; the card said one thing and the snippet of Step 3 another |
+| D-38 | deliver/O-12 | Gate step 3 (second pass) FAIL: a SIGINT that lands right after `Case.call` restores the handlers of its start window raised out of the call with the harness alive; six artifact notes | The restore, the noted signal and the wait are one guarded block, `_end` blocks the signals while it ends a group, and case `call-restore-window` fails without the guard; the six notes are fixed. Applied by the loop thread after the person approved a third gate pass | self-decided | Advisor unavailable |
 
 ## 7. Open Questions for the Requester
 
 | # | Question | Assumption adopted | Impact if wrong |
 |---|----------|--------------------|-----------------|
 | 1 | What are the model prices for the estimate? The usage log has tokens and command cost, not model dollars | The person passes prices to the estimate command | The estimate is in tokens only |
-| 2 | The `plain` arm has no history in the usage log | The estimate marks it as without data and uses a person-given figure per run | The first approval rests on a rough figure |
+| 2 | The `plain` arm has no history in the usage log | The estimate marks it as without data and uses a person-given figure per run. For a small task, its workflow figure is read as an upper figure | The first approval rests on a rough figure and asks for more than a small task costs |
 | 3 | Is unattended Bash without a sandbox acceptable for pilot and baseline runs? | Yes, with fixture tasks only and no skip-permissions default | The runs need a container |
 | 4 | Is the variant's content fixed now? | No: it is a git ref the person names at run time | The arm file needs another form |
 | 5 | Who owns one approved maximum across the pilot's nine commands? | The person divides it among the commands | The pilot can exceed the approved total |

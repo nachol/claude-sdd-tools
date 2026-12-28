@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Offline self-test of bench/bench.py (cards O-03, O-04, O-08, O-09 and O-10, sections 2 and 5).
 
-Usage: python3 -I -B bench/selftest.py [--bench <path>] [--only <case>]
+Usage: python3 -I -B bench/selftest.py [--bench <path>] [--only <case>] [--jobs <n>]
+
+--jobs <n> runs the cases side by side in their own interpreters, at most <n> at a time;
+--jobs 1 and --only <case> run the cases in this process.
 
 A case that needs a session runs the harness as a subprocess with the stub CLI of
 bench/fixtures/, so no model is called and no network is used; a table of values is checked by
@@ -52,6 +55,12 @@ LINT = HERE.parent / "scripts" / "lint_plugin.py"
 # Stands for "the stub" in `bench_command`; None leaves --cli out.
 STUB_CLI = shlex.join([sys.executable, "-I", "-B", str(STUB)])
 MISSING_CLI = "no-such-cli"
+# --jobs: 1..JOBS_MAX, DEFAULT_JOBS when it is left out (never more than the CPUs).
+JOBS_MAX = 4
+DEFAULT_JOBS = min(JOBS_MAX, os.cpu_count() or 1)
+CASE_TIMEOUT_S = 60          # the longest case is 4.6 s; a hang is named before lint's 120 s
+CHILD_GRACE_S = 5            # after SIGINT to a child's group, before SIGKILL
+POOL_PREFIX = "bench-selftest-par-"
 
 RESULT_KEYS = frozenset((
     "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
@@ -310,15 +319,43 @@ class Case:
         # Files, not pipes: a process left behind by a broken harness cannot block the test.
         with paths[0].open("rb") as source, paths[1].open("wb") as out, \
                 paths[2].open("wb") as err:
-            process = subprocess.Popen(
-                self.bench_command(args, bench, cli), stdin=source, stdout=out, stderr=err,
-                cwd=str(self.root), env=full, start_new_session=True)
+            # The start and the record of the harness are one step: a signal that landed between
+            # them would lose the harness, which leads its own session. It is only noted here,
+            # and goes on right after, with its own disposition.
+            noted: List[int] = []
+
+            def note(number: int, frame: object) -> None:
+                noted.append(number)
+
+            deferred = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+            earlier = ({number: signal.signal(number, note) for number in deferred}
+                       if threading.current_thread() is threading.main_thread() else {})
+            process: Optional[subprocess.Popen] = None
             try:
+                try:
+                    process = subprocess.Popen(
+                        self.bench_command(args, bench, cli), stdin=source, stdout=out,
+                        stderr=err, cwd=str(self.root), env=full, start_new_session=True)
+                finally:
+                    for number, handler in earlier.items():
+                        signal.signal(number, handler)
+                if noted:
+                    _end(process, signal.SIGTERM)
+                    os.kill(os.getpid(), noted[0])      # ends this process as the signal would have
                 code: Optional[int] = process.wait(timeout=BENCH_TIMEOUT_S)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=10)
+                # Over its ceiling: stopped like every process the self-test ends (J-11), so that
+                # a harness with a session of its own ends it.
+                _end(process, signal.SIGTERM)
                 code = None
+            except BaseException:
+                # The start, the restore of the handlers or the wait was interrupted: the harness
+                # must not outlive the case. The exception goes on: it is what ends the case. A
+                # signal that lands while the harness is being stopped stays pending until _end
+                # is done, and then raises here, with nothing left behind.
+                if process is not None:
+                    _end(process, signal.SIGTERM)
+                raise
         return Done(code, paths[1].read_text(encoding="utf-8", errors="replace"),
                     paths[2].read_text(encoding="utf-8", errors="replace"))
 
@@ -1212,9 +1249,14 @@ def case_kill_after_grace(case: Case) -> None:
 
 
 def default_signals() -> None:
-    """Undo an ignored signal inherited from the caller (nohup, a background job)."""
-    for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+    """Undo an ignored signal inherited from the caller (nohup, a background job): SIGHUP and
+    SIGTERM to their default, SIGINT to Python's own handler. Runs once at the start of main().
+    A child keeps only an ignored disposition across exec, so resetting the parent is what the
+    harness under test needs (card O-12, J-7); and a case child must raise KeyboardInterrupt when
+    the pool stops it with SIGINT, or its cleanup would not run (J-6)."""
+    for number in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(number, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def interrupted(case: Case, number: int) -> None:
@@ -1225,7 +1267,7 @@ def interrupted(case: Case, number: int) -> None:
     process = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, cwd=str(case.root), env=case.environment("hang", None),
-        start_new_session=True, preexec_fn=default_signals)
+        start_new_session=True)
     try:
         ready = case.stub / "ready"
         deadline = time.monotonic() + 10
@@ -1482,6 +1524,755 @@ def case_lint_files(case: Case) -> None:
     ], "lines of check 24")
 
 
+# -- the self-test side by side (card O-12) -----------------------------------------------------
+
+# The wrapper of the parallel-* cases (card 5.4). It loads bench/selftest.py from its path,
+# sets CASES to its fakes, sets CASE_TIMEOUT_S, replaces the mutant, and calls main() with its
+# own command line. The runner re-executes it through sys.argv[0], so the fakes are defined in
+# the wrapper itself. A fake appends "<name> start|end <time.time()>" to LOG and, when it is a
+# process the run started or it starts one, a PID to PIDS. Both are literal paths under the
+# test's own folder: never under a child's case folder, which run_case removes, nor under the
+# run's temporary folder, which the runner removes.
+PAR_WRAPPER = """\
+import importlib.util
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("bench_under_test", {selftest})
+bench = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = bench
+spec.loader.exec_module(bench)
+
+LOG = {log}
+PIDS = {pids}
+SLEEP_SCRIPT = {sleep_script}
+SESSION_SCRIPT = {session_script}
+
+
+def write_pid(name):
+    with open(PIDS, "a") as f:
+        f.write("%s %s\\n" % (name, os.getpid()))
+
+
+def par_lines():
+    try:
+        with open(PIDS) as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def hang_script(name):
+    with open(SLEEP_SCRIPT, "w") as f:
+        f.write("import os, time\\n")
+        f.write("with open(%r, 'a') as f: f.write(%r + str(os.getpid()) + '\\\\n')\\n"
+                % (str(PIDS), "%s-child " % name))
+        f.write("time.sleep(1000)\\n")
+
+
+def session_script(name):
+    # A harness that, like bench.py, runs its session in a session of its own and ends it when
+    # it is asked to stop. No escape sequence: the lines are joined with chr(10).
+    lines = [
+        "import os, signal, subprocess, sys, time",
+        "with open(%r, 'a') as f: f.write(%r + str(os.getpid()) + chr(10))"
+        % (str(PIDS), "%s-harness " % name),
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(1000)'], "
+        "start_new_session=True)",
+        "with open(%r, 'a') as f: f.write(%r + str(child.pid) + chr(10))"
+        % (str(PIDS), "%s-session " % name),
+        "def end(number, frame):",
+        "    try:",
+        "        os.killpg(child.pid, signal.SIGKILL)",
+        "    except ProcessLookupError:",
+        "        pass",
+        "    child.wait()",
+        "    raise SystemExit(128 + number)",
+        "for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):",
+        "    signal.signal(number, end)",
+        "time.sleep(1000)",
+    ]
+    with open(SESSION_SCRIPT, "w") as f:
+        f.write(chr(10).join(lines) + chr(10))
+
+
+def make(name, kind, delay):
+    def fn(case):
+        with open(LOG, "a") as f:
+            f.write("%s start %s\\n" % (name, time.time()))
+        if kind == "pass-pid":
+            write_pid(name)
+        if kind == "failed":
+            raise bench.Failed("boom")
+        if kind == "value":
+            raise ValueError("boom")
+        if kind == "exit3":
+            os._exit(3)
+        if kind == "exit0":
+            os._exit(0)
+        if kind == "hang-sleep":
+            write_pid(name)
+            time.sleep(1000)
+            return
+        if kind == "hang-call":
+            hang_script(name)
+            case.call(["--hang"], bench=SLEEP_SCRIPT)
+            return
+        if kind == "skipped":
+            raise bench.Skipped("not here")
+        if kind == "start-window":
+            # SIGINT lands inside the start of the harness: after it was started, before
+            # Case.call has it. The harness has started its own session by then.
+            session_script(name)
+            _Popen = subprocess.Popen
+
+            def _popen(*args, **options):
+                process = _Popen(*args, **options)
+                deadline = time.time() + 10
+                while time.time() < deadline:
+                    if any(line.startswith(name + "-session ") for line in par_lines()):
+                        break
+                    time.sleep(0.02)
+                os.kill(os.getpid(), signal.SIGINT)
+                return process
+
+            subprocess.Popen = _popen
+            case.call(["--session"], bench=SESSION_SCRIPT)
+            return
+        if kind == "hang-session":
+            session_script(name)
+            case.call(["--session"], bench=SESSION_SCRIPT)
+            return
+        if kind == "restore-window":
+            # SIGINT lands right after Case.call restores the SIGINT handler of its start window:
+            # the harness, which has a session of its own by then, must not outlive the call.
+            session_script(name)
+            _signal = signal.signal
+
+            def _restored(number, handler):
+                earlier = _signal(number, handler)
+                if number == signal.SIGINT and handler is signal.default_int_handler:
+                    deadline = time.time() + 10
+                    while (name + "-session" not in bench.par_pids(Path(PIDS))
+                           and time.time() < deadline):
+                        time.sleep(0.02)
+                    os.kill(os.getpid(), signal.SIGINT)
+                return earlier
+
+            signal.signal = _restored
+            try:
+                case.call(["--session"], bench=SESSION_SCRIPT)
+            except KeyboardInterrupt:
+                pass
+            else:
+                raise bench.Failed("restore window: the signal did not land")
+            left = bench.par_gone(bench.par_pids(Path(PIDS)))
+            if left:
+                raise bench.Failed("restore window: still alive %r" % left)
+            return
+        if kind == "timeout-session":
+            # The harness runs past BENCH_TIMEOUT_S with a session of its own: Case.call asks it
+            # to stop, and it ends the session. Nothing may outlive the call.
+            session_script(name)
+            bench.BENCH_TIMEOUT_S = {bench_timeout}
+            done = case.call(["--session"], bench=SESSION_SCRIPT)
+            left = bench.par_gone(bench.par_pids(Path(PIDS)))
+            if done.code is not None or left:
+                raise bench.Failed("ceiling: code %r, still alive %r" % (done.code, left))
+            return
+        if kind == "end-member":
+            # A leader that ends at once on SIGTERM, with a member of its group that ignores it.
+            member = SESSION_SCRIPT
+            lines = [
+                "import os, signal, time",
+                "for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):",
+                "    signal.signal(number, signal.SIG_IGN)",
+                "with open(%r, 'a') as f: f.write(%r + str(os.getpid()) + chr(10))"
+                % (str(PIDS), "%s-member " % name),
+                "time.sleep(1000)",
+            ]
+            with open(member, "w") as f:
+                f.write(chr(10).join(lines) + chr(10))
+            lines = [
+                "import os, subprocess, sys, time",
+                "with open(%r, 'a') as f: f.write(%r + str(os.getpid()) + chr(10))"
+                % (str(PIDS), "%s-leader " % name),
+                "subprocess.Popen([sys.executable, '-I', %r])" % member,
+                "time.sleep(1000)",
+            ]
+            leader = case.root / "par-leader.py"
+            with open(leader, "w") as f:
+                f.write(chr(10).join(lines) + chr(10))
+            process = subprocess.Popen(
+                [sys.executable, "-I", str(leader)], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.time() + 10
+            while (name + "-member" not in bench.par_pids(Path(PIDS))
+                   and time.time() < deadline):
+                time.sleep(0.02)
+            bench._end(process, signal.SIGTERM)
+            left = bench.par_gone(bench.par_pids(Path(PIDS)))
+            if process.poll() is None or left:
+                process.kill()
+                process.wait()
+                raise bench.Failed("group: leader exit %r, still alive %r"
+                                   % (process.poll(), left))
+            return
+        time.sleep(delay)
+        with open(LOG, "a") as f:
+            f.write("%s end %s\\n" % (name, time.time()))
+    return fn
+
+
+bench.CASES = (
+{cases}
+)
+bench.CASE_TIMEOUT_S = {timeout}
+
+
+def _mutant(bench):
+    print("mutant early-hidden: ok")
+    return True
+
+
+bench.mutant = _mutant
+
+SIGNAL_ON_SPAWN = {signal_on_spawn}
+if SIGNAL_ON_SPAWN and "--jobs" in sys.argv[1:]:
+    # Only in the run itself (a case child gets --only): the first start of a case child sends
+    # SIGTERM to the run before that start returns to the pool, which is the window of J-9.
+    _Popen = subprocess.Popen
+
+    def _popen(*args, **options):
+        process = _Popen(*args, **options)
+        with open(PIDS, "a") as f:
+            f.write("spawned %s\\n" % process.pid)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return process
+
+    subprocess.Popen = _popen
+
+FAIL_START = {fail_start}
+if FAIL_START and "--jobs" in sys.argv[1:]:
+    # Only in the run itself: the FAIL_START-th start of a case child waits until the children
+    # before it have written their PIDs, then fails with OSError instead of starting.
+    _Popen = subprocess.Popen
+    _starts = []
+
+    def _popen(*args, **options):
+        _starts.append(1)
+        if len(_starts) == FAIL_START:
+            deadline = time.time() + 10
+            while len(par_lines()) < FAIL_START - 1 and time.time() < deadline:
+                time.sleep(0.02)
+            raise OSError(12, "cannot allocate memory")
+        return _Popen(*args, **options)
+
+    subprocess.Popen = _popen
+
+SECOND_SIGNAL = {second_signal}
+if SECOND_SIGNAL and "--jobs" in sys.argv[1:]:
+    # Only in the run itself: a second SIGTERM lands as the cleanup begins.
+    _real_stop = bench._stop
+
+    def _stop_again(process):
+        os.kill(os.getpid(), signal.SIGTERM)
+        _real_stop(process)
+
+    bench._stop = _stop_again
+
+REMOVED_CWD = {removed_cwd}
+if REMOVED_CWD and "--jobs" in sys.argv[1:]:
+    # Only in the run itself: the folder the run was started in is gone before the pool starts.
+    os.rmdir(os.getcwd())
+sys.exit(bench.main())
+"""
+
+
+def par_env(folder: Path) -> Dict[str, str]:
+    """The environment of a wrapper run: this one, with TMPDIR at `folder`, so that the folder
+    the run is given lands there and the case can see what is left of it."""
+    env = {name: value for name, value in os.environ.items()}
+    env["TMPDIR"] = str(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    return env
+
+
+def par_wrapper(case: Case, fakes: List[Tuple[str, str, float]],
+                log: Optional[Path] = None, pids: Optional[Path] = None,
+                sleep_script: Optional[Path] = None, timeout: int = 60,
+                session_script: Optional[Path] = None,
+                name: str = "wrapper.py", signal_on_spawn: bool = False,
+                fail_start: int = 0, second_signal: bool = False,
+                removed_cwd: bool = False, bench_timeout: int = 1) -> Path:
+    """Write the wrapper with the fakes `fakes` (name, kind, delay) and return its path.
+    `timeout` is the CASE_TIMEOUT_S the wrapper runs with. With `signal_on_spawn`, the run
+    sends itself SIGTERM inside its first start of a case child (card J-9). With
+    `fail_start` n, the n-th start of a case child fails with OSError instead. With
+    `second_signal`, a second SIGTERM lands as the cleanup begins. With `removed_cwd`, the run
+    removes the folder it was started in before the pool starts. `bench_timeout` is the
+    `BENCH_TIMEOUT_S` the wrapper runs with."""
+    log = log or case.root / "par.log"
+    pids = pids or case.root / "par.pids"
+    sleep_script = sleep_script or case.root / "par-sleep.py"
+    session_script = session_script or case.root / "par-session.py"
+    path = case.root / name
+    write(path, PAR_WRAPPER.format(
+        selftest=repr(str(Path(__file__).resolve())),
+        log=repr(str(log)), pids=repr(str(pids)), sleep_script=repr(str(sleep_script)),
+        session_script=repr(str(session_script)),
+        cases="".join("    (%r, make(%r, %r, %s)),\n" % (fake, fake, kind, delay)
+                      for fake, kind, delay in fakes),
+        timeout=timeout, signal_on_spawn=signal_on_spawn, fail_start=fail_start,
+        second_signal=second_signal, removed_cwd=removed_cwd,
+        bench_timeout=bench_timeout))
+    return path
+
+
+def par_run(wrapper: Path, args: List[str], folder: Path, timeout: int = 20) -> Done:
+    """Run the wrapper with `args` to the end; TMPDIR is `folder`."""
+    done = subprocess.run(
+        [sys.executable, "-I", "-B", str(wrapper), *args],
+        stdin=subprocess.DEVNULL, capture_output=True, env=par_env(folder), timeout=timeout)
+    return Done(done.returncode,
+                done.stdout.decode("utf-8", errors="replace"),
+                done.stderr.decode("utf-8", errors="replace"))
+
+
+def par_start(wrapper: Path, args: List[str], folder: Path) -> subprocess.Popen:
+    """Start the wrapper in its own session; TMPDIR is `folder`. Its stdout and stderr go to
+    files next to it, read by `par_done`."""
+    with (wrapper.parent / (wrapper.stem + ".out")).open("wb") as out, \
+            (wrapper.parent / (wrapper.stem + ".err")).open("wb") as err:
+        return subprocess.Popen(
+            [sys.executable, "-I", "-B", str(wrapper), *args],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=par_env(folder),
+            start_new_session=True)
+
+
+def par_done(process: subprocess.Popen, wrapper: Path, timeout: int = 20) -> Done:
+    """Wait for a wrapper started by `par_start` and return its exit and output."""
+    code = process.wait(timeout=timeout)
+    out = (wrapper.parent / (wrapper.stem + ".out")).read_text(encoding="utf-8",
+                                                               errors="replace")
+    err = (wrapper.parent / (wrapper.stem + ".err")).read_text(encoding="utf-8",
+                                                               errors="replace")
+    return Done(code, out, err)
+
+
+def par_intervals(log: Path) -> Dict[str, Tuple[float, float]]:
+    """The [start, end] interval of each fake that ended, from the log of a wrapper."""
+    intervals: Dict[str, Tuple[float, float]] = {}
+    started: Dict[str, float] = {}
+    if not log.exists():
+        return intervals
+    for line in log.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        name, kind, value = parts
+        try:
+            stamp = float(value)
+        except ValueError:
+            continue
+        if kind == "start":
+            started[name] = stamp
+        elif kind == "end" and name in started:
+            intervals[name] = (started.pop(name), stamp)
+    return intervals
+
+
+def par_max_overlap(intervals: List[Tuple[float, float]]) -> int:
+    """The largest number of the intervals that run at the same time. Two that only touch
+    at an end are not at the same time."""
+    events: List[Tuple[float, int]] = []
+    for begin, end in intervals:
+        events.append((begin, 1))
+        events.append((end, -1))
+    events.sort()
+    current = 0
+    best = 0
+    for _, delta in events:
+        current += delta
+        best = max(best, current)
+    return best
+
+
+def par_pids(pids: Path) -> Dict[str, int]:
+    """The processes a wrapper wrote: "<name> <pid>" per fake that is one, and
+    "<name>-child <pid>" per process a fake started."""
+    recorded: Dict[str, int] = {}
+    if not pids.exists():
+        return recorded
+    for line in pids.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            try:
+                recorded[parts[0]] = int(parts[1])
+            except ValueError:
+                pass
+    return recorded
+
+
+def par_gone(pids: Dict[str, int]) -> List[int]:
+    """The recorded processes still alive after a short grace; they are killed and returned."""
+    deadline = time.monotonic() + 3
+    while any(alive(pid) for pid in pids.values()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    left = [pid for pid in pids.values() if alive(pid)]
+    for pid in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    return left
+
+
+def par_kill(pids: Dict[str, int]) -> None:
+    """Kill every recorded process that is still alive: the cleanup of a case, on any outcome."""
+    for pid in pids.values():
+        try:
+            if alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def case_parallel_concurrency(case: Case) -> None:
+    """AC-1: --jobs 4, --jobs 2 and the default run at least two fakes at the same time, never
+    more than their number, exit 0, and leave the temporary folder they were given empty. The
+    default run needs two CPUs: on one, the default is --jobs 1."""
+    runs: List[Tuple[Optional[str], int]] = [("4", 4), ("2", 2)]
+    if (os.cpu_count() or 1) >= 2:
+        runs.append((None, min(4, os.cpu_count() or 1)))
+    for jobs, bound in runs:
+        label = "--jobs " + jobs if jobs else "no --jobs"
+        log = case.root / ("concurrency-%s.log" % (jobs or "default"))
+        folder = case.root / ("concurrency-%s-tmp" % (jobs or "default"))
+        wrapper = par_wrapper(case, [(name, "pass", 0.3) for name in "abcdef"], log=log)
+        done = par_run(wrapper, ["--jobs", jobs] if jobs else [], folder)
+        check(done.code == 0, f"{label}: exit {done.code}, want 0: {last_line(done.err)}")
+        intervals = par_intervals(log)
+        equal(sorted(intervals), list("abcdef"), f"{label}: fakes that ended")
+        best = par_max_overlap(list(intervals.values()))
+        check(best <= bound, f"{label}: {best} cases at the same time, want at most {bound}")
+        check(best >= 2, f"{label}: {best} cases at the same time, want at least 2")
+        left = sorted(path.name for path in folder.iterdir())
+        check(not left, f"{label}: left in the temporary folder of the run: {left[:3]}")
+
+
+def case_parallel_order(case: Case) -> None:
+    """AC-2: with --jobs 4, fakes that end out of list order still print one ok line each in
+    the order of CASES, then the mutant, then the summary."""
+    log = case.root / "order.log"
+    wrapper = par_wrapper(case, [("a", "pass", 0.6), ("b", "pass", 0.1),
+                                 ("c", "pass", 0.2), ("d", "pass", 0.4)], log=log)
+    done = par_run(wrapper, ["--jobs", "4"], case.root / "order-tmp")
+    check(done.code == 0, f"--jobs 4: exit {done.code}, want 0: {last_line(done.err)}")
+    equal(done.out.splitlines(), [
+        "a: ok", "b: ok", "c: ok", "d: ok",
+        "mutant early-hidden: ok", "cases: 5; failed: 0",
+    ], "stdout")
+    intervals = par_intervals(log)
+    equal(sorted(intervals), ["a", "b", "c", "d"], "fakes that ended")
+    last = max(intervals, key=lambda name: intervals[name][1])
+    equal(last, "a", "the fake that ended last (the first of CASES)")
+
+
+def case_parallel_jobs(case: Case) -> None:
+    """AC-3: --jobs 1 and --only <fake> run the fakes one after another in the wrapper's own
+    process; --jobs 0, 5 and x each exit 2 before a fake writes to the log."""
+    fakes = [(name, "pass-pid", 0.1) for name in "abcdef"]
+    runs = (("jobs-1", "--jobs 1", ["--jobs", "1"], fakes, list("abcdef"),
+             [name + ": ok" for name in "abcdef"]
+             + ["mutant early-hidden: ok", "cases: 7; failed: 0"]),
+            ("only-a", "--only a", ["--only", "a"], fakes[:1], ["a"],
+             ["a: ok", "cases: 1; failed: 0"]))
+    for stem, label, args, run_fakes, ran, wanted in runs:
+        log, pids = case.root / (stem + ".log"), case.root / (stem + ".pids")
+        wrapper = par_wrapper(case, run_fakes, log=log, pids=pids, name=stem + ".py")
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-B", str(wrapper), *args],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=par_env(case.root / (stem + "-tmp")))
+        try:
+            out, err = process.communicate(timeout=20)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        done = Done(process.returncode, out.decode("utf-8", errors="replace"),
+                    err.decode("utf-8", errors="replace"))
+        check(done.code == 0, f"{label}: exit {done.code}, want 0: {last_line(done.err)}")
+        equal(done.out.splitlines(), wanted, f"{label}: stdout")
+        own = par_pids(pids)
+        equal(sorted(own), ran, f"{label}: fakes that wrote their PID")
+        check(all(pid == process.pid for pid in own.values()),
+              f"{label}: a fake ran in another process than the wrapper's {process.pid}")
+        if args[0] == "--jobs":
+            equal(par_max_overlap(list(par_intervals(log).values())), 1,
+                  f"{label}: cases at the same time")
+    # An invalid --jobs is refused before a case runs; the half that holds before the runner.
+    log = case.root / "invalid.log"
+    for value in ("0", "5", "x"):
+        wrapper = par_wrapper(case, [("a", "pass", 0.1)], log=log, name="invalid.py")
+        done = par_run(wrapper, ["--jobs", value], case.root / "invalid-tmp")
+        check(done.code == 2, f"--jobs {value}: exit {done.code}, want 2")
+    check(not log.exists(), "a fake wrote to the log for --jobs 0, 5 or x")
+
+
+def case_parallel_failure(case: Case) -> None:
+    """AC-4: with --jobs 4, a Failed, a ValueError, a silent exit 3 and a silent exit 0 are
+    each reported at their place in the order, the other fakes are ok, and the exit is 1."""
+    wrapper = par_wrapper(case, [
+        ("fail", "failed", 0.0), ("value", "value", 0.0),
+        ("x3", "exit3", 0.0), ("x0", "exit0", 0.0),
+        ("ok1", "pass", 0.1), ("ok2", "pass", 0.1),
+    ])
+    done = par_run(wrapper, ["--jobs", "4"], case.root / "failure-tmp")
+    check(done.code == 1, f"--jobs 4: exit {done.code}, want 1: {last_line(done.err)}")
+    equal(done.out.splitlines(), [
+        "fail: FAILED boom",
+        "value: FAILED ValueError: boom",
+        "x3: FAILED exit 3",
+        "x0: FAILED exit 0",
+        "ok1: ok",
+        "ok2: ok",
+        "mutant early-hidden: ok",
+        "cases: 7; failed: 4",
+    ], "stdout")
+
+
+def case_parallel_hang(case: Case) -> None:
+    """AC-5: a fake blocked in Case.call on a process that never ends is reported by name at
+    the ceiling, the process it started is no longer alive, and the run's temporary folder is
+    empty. Section 5: the same for a harness that runs its session in a session of its own; it
+    is asked to stop, so that it ends the session itself."""
+    log = case.root / "hang.log"
+    pids = case.root / "hang.pids"
+    folder = case.root / "hang-tmp"
+    wrapper = par_wrapper(case, [("hang", "hang-call", 0.0), ("sess", "hang-session", 0.0)],
+                          log=log, pids=pids, timeout=1.5)
+    try:
+        done = par_run(wrapper, ["--jobs", "4"], folder)
+        check(done.code == 1, f"--jobs 4: exit {done.code}, want 1: {last_line(done.err)}")
+        equal(done.out.splitlines(), [
+            "hang: FAILED did not finish within 1.5 s",
+            "sess: FAILED did not finish within 1.5 s",
+            "mutant early-hidden: ok",
+            "cases: 3; failed: 2",
+        ], "stdout")
+        recorded = par_pids(pids)
+        equal(sorted(recorded), ["hang-child", "sess-harness", "sess-session"],
+              "processes that wrote their PID")
+        left = par_gone(recorded)
+        equal(left, [], "processes of the hang still alive")
+        left = sorted(path.name for path in folder.iterdir())
+        equal(left, [], "left in the temporary folder of the run")
+    finally:
+        par_kill(par_pids(pids))
+
+
+def case_parallel_interrupt(case: Case) -> None:
+    """AC-6: SIGTERM to a run with --jobs 4 whose fakes hang ends it with 143, after every
+    process is gone and the run's temporary folder is removed. SIGHUP ends the run the same
+    way. The same when the signal lands in the window of J-9 (the run sends itself SIGTERM
+    inside its first start of a case child, before that start returns to the pool), and when a
+    second signal lands as the cleanup begins."""
+    hanging = [(name, "hang-sleep", 0.0) for name in "abcd"]
+    for scenario, fakes, on_spawn, second, number in (
+            ("sigterm", hanging, False, False, signal.SIGTERM),
+            ("sighup", hanging, False, False, signal.SIGHUP),
+            ("on-spawn", hanging[:3], True, False, None),
+            ("second-signal", hanging, False, True, signal.SIGTERM)):
+        log = case.root / (scenario + ".log")
+        pids = case.root / (scenario + ".pids")
+        folder = case.root / (scenario + "-tmp")
+        wrapper = par_wrapper(case, fakes, log=log, pids=pids, name=scenario + ".py",
+                              signal_on_spawn=on_spawn, second_signal=second)
+        process = par_start(wrapper, ["--jobs", "4"], folder)
+        try:
+            if number is not None:
+                deadline = time.monotonic() + 10
+                while (len(par_pids(pids)) < len(fakes) and time.monotonic() < deadline
+                       and process.poll() is None):
+                    time.sleep(0.05)
+                if process.poll() is None:
+                    check(par_pids(pids), f"{scenario}: no fake wrote its PID")
+                    os.kill(process.pid, number)
+            done = par_done(process, wrapper)
+            # A second signal is handled after the cleanup: the run ends by it or by the first
+            # one. What must hold is what is left behind.
+            wanted = ((128 + number, -number) if second else (128 + (number or signal.SIGTERM),))
+            check(done.code in wanted, f"{scenario}: exit {done.code}, want one of {wanted}")
+            recorded = par_pids(pids)
+            check(recorded, f"{scenario}: no fake wrote its PID")
+            left = par_gone(recorded)
+            equal(left, [], f"{scenario}: processes of the run still alive")
+            left = sorted(path.name for path in folder.iterdir())
+            equal(left, [], f"{scenario}: left in the temporary folder of the run")
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=10)
+            par_kill(par_pids(pids))
+
+
+def case_parallel_start_fails(case: Case) -> None:
+    """Section 5: a start that fails with OSError ends the run with that error, after the
+    children already running are gone and the run's temporary folder is removed."""
+    pids = case.root / "start-fails.pids"
+    folder = case.root / "start-fails-tmp"
+    wrapper = par_wrapper(case, [(name, "hang-sleep", 0.0) for name in "ab"]
+                          + [(name, "pass", 0.0) for name in "cd"], pids=pids,
+                          name="start-fails.py", fail_start=3)
+    process = par_start(wrapper, ["--jobs", "4"], folder)
+    try:
+        done = par_done(process, wrapper)
+        check(done.code not in (0, None), f"a failed start: exit {done.code}, want an error")
+        check("OSError" in done.err and "cases:" not in done.out,
+              "a failed start: the error is not named, or a summary was printed: "
+              + last_line(done.err))
+        recorded = par_pids(pids)
+        equal(sorted(recorded), ["a", "b"], "fakes that started")
+        left = par_gone(recorded)
+        equal(left, [], "processes of the run still alive")
+        left = sorted(path.name for path in folder.iterdir())
+        equal(left, [], "left in the temporary folder of the run")
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=10)
+        par_kill(par_pids(pids))
+
+
+def case_parallel_skipped(case: Case) -> None:
+    """Section 5: a case that skips passes in the pool as it does in one process. Its line is
+    kept and it is not a failure (a case skips, for example, when the suite runs as root)."""
+    wrapper = par_wrapper(case, [("skip", "skipped", 0.0), ("ok", "pass", 0.05)])
+    done = par_run(wrapper, ["--jobs", "4"], case.root / "skipped-tmp")
+    check(done.code == 0, f"--jobs 4: exit {done.code}, want 0: {last_line(done.err)}")
+    equal(done.out.splitlines(), [
+        "skip: skipped (not here)",
+        "ok: ok",
+        "mutant early-hidden: ok",
+        "cases: 3; failed: 0",
+    ], "stdout")
+
+
+def case_interrupted_start(case: Case) -> None:
+    """Section 5, Case.call: a signal that lands while the harness is being started does not
+    lose it. The harness is asked to stop, so that it ends the session it started; and in the
+    pool the line of a child that prints none carries its cause."""
+    folder = case.root / "start-window-tmp"
+    for label, stem, args in (("in one process", "start-window-1", ["--only", "win"]),
+                              ("in the pool", "start-window-2", ["--jobs", "4"])):
+        pids = case.root / (stem + ".pids")
+        wrapper = par_wrapper(case, [("win", "start-window", 0.0)], pids=pids,
+                              name=stem + ".py")
+        try:
+            done = par_run(wrapper, args, folder)
+            if args[0] == "--only":
+                equal(done.code, -signal.SIGINT, f"{label}: exit")
+            else:
+                equal(done.code, 1, f"{label}: exit")
+                lines = done.out.splitlines()
+                equal(lines[:1], ["win: FAILED exit -2: KeyboardInterrupt"], f"{label}: the line")
+                equal(lines[1:], ["mutant early-hidden: ok", "cases: 2; failed: 1"],
+                      f"{label}: the rest")
+            recorded = par_pids(pids)
+            equal(sorted(recorded), ["win-harness", "win-session"],
+                  f"{label}: processes that wrote their PID")
+            left = par_gone(recorded)
+            equal(left, [], f"{label}: the harness outlived the case")
+            left = sorted(path.name for path in folder.iterdir())
+            equal(left, [], f"{label}: left in the temporary folder of the run")
+        finally:
+            par_kill(par_pids(pids))
+
+
+def case_parallel_removed_cwd(case: Case) -> None:
+    """Section 5: the folder a run was started in can be gone by the time the pool starts its
+    cases; they still run."""
+    start = case.root / "removed-cwd"
+    start.mkdir()
+    wrapper = par_wrapper(case, [("a", "pass", 0.05), ("b", "pass", 0.05)],
+                          name="removed-cwd.py", removed_cwd=True)
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(wrapper), "--jobs", "4"], cwd=str(start),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
+            env=par_env(case.root / "removed-cwd-tmp"))
+        removed = not start.exists()
+    finally:
+        if start.exists():
+            start.rmdir()
+    check(removed, "the run did not remove the folder it was started in")
+    err = done.stderr.decode("utf-8", errors="replace")
+    check(done.returncode == 0, f"--jobs 4 from a removed folder: exit {done.returncode}, "
+          f"want 0: {last_line(err)}")
+    equal(done.stdout.decode("utf-8", errors="replace").splitlines(), [
+        "a: ok", "b: ok", "mutant early-hidden: ok", "cases: 3; failed: 0",
+    ], "stdout")
+
+
+def case_call_ceiling(case: Case) -> None:
+    """Section 5, Case.call: a harness that runs past BENCH_TIMEOUT_S with a session of its own
+    is asked to stop, so that it ends the session itself; nothing outlives the call."""
+    pids = case.root / "call-ceiling.pids"
+    wrapper = par_wrapper(case, [("late", "timeout-session", 0.0)], pids=pids,
+                          name="call-ceiling.py", bench_timeout=1)
+    try:
+        done = par_run(wrapper, ["--only", "late"], case.root / "call-ceiling-tmp")
+        check(done.code == 0, f"exit {done.code}, want 0: {last_line(done.err)}")
+        equal(done.out.splitlines(), ["late: ok", "cases: 1; failed: 0"], "stdout")
+        equal(sorted(par_pids(pids)), ["late-harness", "late-session"],
+              "processes that wrote their PID")
+        left = par_gone(par_pids(pids))
+        equal(left, [], "processes of the call still alive")
+    finally:
+        par_kill(par_pids(pids))
+
+
+def case_end_group(case: Case) -> None:
+    """Section 5, _end: a leader that ends at once on the signal, with a member of its group
+    that ignores it. The group is gone and the leader is reaped when _end returns."""
+    pids = case.root / "end-group.pids"
+    wrapper = par_wrapper(case, [("grp", "end-member", 0.0)], pids=pids, name="end-group.py")
+    try:
+        done = par_run(wrapper, ["--only", "grp"], case.root / "end-group-tmp")
+        check(done.code == 0, f"exit {done.code}, want 0: {last_line(done.err)}")
+        equal(done.out.splitlines(), ["grp: ok", "cases: 1; failed: 0"], "stdout")
+        equal(sorted(par_pids(pids)), ["grp-leader", "grp-member"],
+              "processes that wrote their PID")
+        left = par_gone(par_pids(pids))
+        equal(left, [], "processes of the group still alive")
+    finally:
+        par_kill(par_pids(pids))
+
+
+def case_call_restore_window(case: Case) -> None:
+    """Section 5, Case.call: a signal that lands right after the handlers of its start window
+    are restored does not lose the harness, which has a session of its own by then."""
+    pids = case.root / "restore-window.pids"
+    wrapper = par_wrapper(case, [("win", "restore-window", 0.0)], pids=pids,
+                          name="restore-window.py")
+    try:
+        done = par_run(wrapper, ["--only", "win"], case.root / "restore-window-tmp")
+        check(done.code == 0, f"exit {done.code}, want 0: {last_line(done.err)}")
+        equal(done.out.splitlines(), ["win: ok", "cases: 1; failed: 0"], "stdout")
+        equal(sorted(par_pids(pids)), ["win-harness", "win-session"],
+              "processes that wrote their PID")
+        left = par_gone(par_pids(pids))
+        equal(left, [], "processes of the call still alive")
+    finally:
+        par_kill(par_pids(pids))
+
+
 def case_unreadable_folders(case: Case) -> None:
     if os.geteuid() == 0:
         raise Skipped("root can read any folder")
@@ -1723,8 +2514,7 @@ def case_batch_interrupted(case: Case) -> None:
     process = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, cwd=str(case.root),
-        env=case.environment("cost:0.42,hang", None), start_new_session=True,
-        preexec_fn=default_signals)
+        env=case.environment("cost:0.42,hang", None), start_new_session=True)
     try:
         ready = case.stub / "ready"
         deadline = time.monotonic() + 10
@@ -3376,6 +4166,19 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("import-quiet", case_import_quiet),
     ("selftest-options", case_selftest_options),
     ("lint-files", case_lint_files),
+    ("parallel-concurrency", case_parallel_concurrency),
+    ("parallel-order", case_parallel_order),
+    ("parallel-jobs", case_parallel_jobs),
+    ("parallel-failure", case_parallel_failure),
+    ("parallel-hang", case_parallel_hang),
+    ("parallel-interrupt", case_parallel_interrupt),
+    ("parallel-start-fails", case_parallel_start_fails),
+    ("parallel-skipped", case_parallel_skipped),
+    ("interrupted-start", case_interrupted_start),
+    ("parallel-removed-cwd", case_parallel_removed_cwd),
+    ("call-ceiling", case_call_ceiling),
+    ("end-group", case_end_group),
+    ("call-restore-window", case_call_restore_window),
     ("unreadable-folders", case_unreadable_folders),
     ("report-write-fails", case_report_write_fails),
     ("batch-budgets", case_batch_budgets),
@@ -3479,19 +4282,207 @@ def mutant(bench: Path) -> bool:
     return detail is None
 
 
+# -- the pool: the cases side by side (card O-12) ---------------------------------------------
+
+class Interrupted(Exception):
+    """A signal ended a run with 2..4 jobs; `number` is the signal number."""
+
+    def __init__(self, number: int) -> None:
+        super().__init__(number)
+        self.number = number
+
+
+def _interrupted(number: int, frame: object) -> None:
+    """The handler of SIGTERM and SIGINT during a pooled run."""
+    raise Interrupted(number)
+
+
+def case_command(bench: Path, name: str) -> List[str]:
+    """The interpreter and arguments that run `name` as one case: this program again."""
+    return [sys.executable, "-I", "-B", str(Path(sys.argv[0]).resolve()),
+            "--bench", str(bench), "--only", name]
+
+
+def _start_child(bench: Path, name: str, folder: str) -> subprocess.Popen:
+    """Start `name` in its own session and interpreter. Its stdout and stderr go to files of
+    the run's folder (never to pipes), and its TMPDIR is that folder (J-5)."""
+    env = dict(os.environ)
+    env["TMPDIR"] = folder
+    with open(os.path.join(folder, name + ".out"), "wb") as out, \
+            open(os.path.join(folder, name + ".err"), "wb") as err:
+        return subprocess.Popen(
+            case_command(bench, name), stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+            env=env, start_new_session=True)
+
+
+def _end(process: subprocess.Popen, number: int) -> None:
+    """End a process that leads its own session: `number` to its group, up to CHILD_GRACE_S for
+    it to end what it started, then SIGKILL to whatever is left of the group, and reap it. The
+    group is gone when this returns. A signal that arrives while the group is being ended stays
+    pending until it is done. A group that no longer exists is not an error."""
+    blocked = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+    try:
+        try:
+            os.killpg(process.pid, number)
+        except ProcessLookupError:
+            pass        # the group ended before the signal
+        try:
+            process.wait(timeout=CHILD_GRACE_S)
+        except subprocess.TimeoutExpired:
+            pass        # it takes longer than the grace: it is killed below
+        try:
+            os.killpg(process.pid, signal.SIGKILL)  # a member that ignores `number`, the leader too
+        except ProcessLookupError:
+            pass        # the group ended with its leader
+        process.wait()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+def _stop(process: subprocess.Popen) -> None:
+    """End a case child with SIGINT to its group, so that its `finally` blocks run."""
+    _end(process, signal.SIGINT)
+
+
+def _last_line(folder: str, name: str) -> str:
+    """The last line a child wrote to stderr: the cause, for a child that printed no line."""
+    try:
+        with open(os.path.join(folder, name + ".err"), "rb") as handle:
+            text = handle.read(65536).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = [line for line in text.splitlines() if line.strip()]
+    return clip(lines[-1], 160) if lines else ""
+
+
+def _record(folder: str, name: str, code: int) -> Tuple[str, bool]:
+    """The line of a child that exited `code`, and whether it passed (J-4): its own first
+    `<name>: ` line when it is kept (`ok` or `skipped` with exit 0, `FAILED` with another exit),
+    else `FAILED exit <code>` followed by the last line of its stderr."""
+    prefix = name + ": "
+    text = ""
+    try:
+        with open(os.path.join(folder, name + ".out"), "rb") as handle:
+            text = handle.read(65536).decode("utf-8", errors="replace")
+    except OSError:
+        pass        # a child that left no output: the line below names its exit
+    line = next((candidate for candidate in text.splitlines() if candidate.startswith(prefix)),
+                "")
+    if code == 0 and (line == prefix + "ok" or line.startswith(prefix + "skipped (")):
+        return line, True
+    if line.startswith(prefix + "FAILED") and code != 0:
+        return line, False
+    cause = _last_line(folder, name)
+    return prefix + "FAILED exit " + str(code) + (": " + cause if cause else ""), False
+
+
+def _write_err(folder: str, name: str) -> None:
+    """The stderr of a failed child, on the parent's stderr: a diagnostic, on which no rule of
+    section 5 depends."""
+    try:
+        with open(os.path.join(folder, name + ".err"), "rb") as handle:
+            sys.stderr.flush()
+            sys.stderr.buffer.write(handle.read(65536))
+            sys.stderr.buffer.flush()
+    except OSError:
+        pass        # no diagnostic is better than a failed run
+
+
+def run_cases(cases: List[Tuple[str, Callable[[Case], None]]], bench: Path,
+              jobs: int) -> List[bool]:
+    """Run each case in its own interpreter, at most `jobs` at a time, and print each line in
+    the order of `cases`. Return a pass flag per case. On a signal: kill every child, remove the
+    run's temporary folder, raise Interrupted."""
+    folder = tempfile.mkdtemp(prefix=POOL_PREFIX)
+    lines: Dict[str, str] = {}
+    passed: Dict[str, bool] = {}
+    running: Dict[str, Tuple[subprocess.Popen, float]] = {}
+    next_index = 0
+    blocked = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def start_next() -> None:
+        nonlocal next_index
+        name = cases[next_index][0]
+        next_index += 1
+        # J-9: from before the child is started until it is recorded, a signal is only pending,
+        # so it can never land between the two and lose the child.
+        signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+        try:
+            running[name] = (_start_child(bench, name, folder), time.monotonic())
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, blocked)
+
+    previous = {
+        signal.SIGTERM: signal.signal(signal.SIGTERM, _interrupted),
+        signal.SIGINT: signal.signal(signal.SIGINT, _interrupted),
+        signal.SIGHUP: signal.signal(signal.SIGHUP, _interrupted),
+    }
+    try:
+        while next_index < len(cases) or running:
+            while next_index < len(cases) and len(running) < jobs:
+                start_next()
+            for name, (process, started) in list(running.items()):
+                code = process.poll()
+                if code is not None:
+                    lines[name], passed[name] = _record(folder, name, code)
+                    del running[name]
+                elif time.monotonic() - started >= CASE_TIMEOUT_S:
+                    _stop(process)
+                    lines[name] = f"{name}: FAILED did not finish within {CASE_TIMEOUT_S} s"
+                    passed[name] = False
+                    del running[name]
+            time.sleep(0.05)
+        # Every child is done: the lines come in the order of `cases`, whatever order they ended
+        # in, and the stderr of a failed one follows its line. Still inside the try: the folder
+        # is read here, and a signal that lands now finds no child to lose.
+        for name, _ in cases:
+            print(lines[name], flush=True)
+            if not passed[name]:
+                _write_err(folder, name)
+    finally:
+        # On every exit, a signal included, no child outlives the run: a child that cannot be
+        # started (OSError) must not leave the ones already running behind either. The cleanup
+        # itself is not interrupted: a second signal stays pending until it is done.
+        signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+        try:
+            for _, (process, _) in running.items():
+                _stop(process)
+            for number in previous:
+                signal.signal(number, previous[number])
+            unlock(folder)
+            shutil.rmtree(folder, ignore_errors=True)
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, blocked)
+    return [passed[name] for name, _ in cases]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Offline self-test of bench/bench.py.",
                                      allow_abbrev=False)
     parser.add_argument("--bench", default=str(HERE / "bench.py"))
     parser.add_argument("--only", choices=[name for name, _ in CASES])
+    parser.add_argument("--jobs", type=int, choices=range(1, JOBS_MAX + 1))
     options = parser.parse_args()
     bench = Path(options.bench).resolve()
     if not bench.is_file():
         parser.error("--bench is not a file")
-    results = [run_case(name, function, bench) for name, function in CASES
-               if options.only in (None, name)]
-    if options.only is None:
-        results.append(mutant(bench))
+    default_signals()
+    # A pooled child inherits the signals that the pool blocks while it is started (J-9):
+    # clear the mask here, where every child starts, or it and its own children would not answer
+    # to a signal. For a run without the pool this changes nothing.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+    selected = [(name, function) for name, function in CASES if options.only in (None, name)]
+    jobs = DEFAULT_JOBS if options.jobs is None else options.jobs
+    if options.only is not None or jobs == 1:
+        results = [run_case(name, function, bench) for name, function in selected]
+        if options.only is None:
+            results.append(mutant(bench))
+    else:
+        try:
+            results = run_cases(selected, bench, jobs) + [mutant(bench)]
+        except Interrupted as stop:
+            return 128 + stop.number
     failed = results.count(False)
     print(f"cases: {len(results)}; failed: {failed}")
     return 1 if failed else 0
