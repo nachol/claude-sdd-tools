@@ -123,7 +123,7 @@ After delivery a person approves the estimate, runs the pilot (3 tasks, 1 run pe
 | O-11 | The pilot's runs can be diagnosed, and the workflow arm finds its base | `run --keep-run-folder` leaves the run folder and prints its path; the workspace of an arm with `entry` has `origin/main` and `origin/HEAD` with no remote | O-02 | delivered | High |
 | O-12 | Lint stays fast while the self-test grows | The self-test runs its cases side by side, at most four at a time: every case and the mutant take under 25 s on the delivery machine, a measurement and not a check inside the suite (57 s before), and print the same lines in the same order; a failing or a hanging case is still reported by name, and the cases can still be asked for one after another | O-08 | delivered | Medium |
 
-O-08 to O-04 and O-11 make the pilot runnable: a probe on one task (2026-12-27) showed that the arms start and that the workflow arm finishes a tick. O-12 gives the self-test room for the cases of O-05 to O-07. Those three are built now; what they produce is used after the pilot and the baseline that the person runs (§1.2).
+O-08, O-09, O-10, O-02 to O-04 and O-11 make the pilot runnable: a probe on one task (2026-12-27) showed that the arms start and that the workflow arm finishes a tick. O-12 gives the self-test room for the cases of O-05 to O-07. Those three are built now; what they produce is used after the pilot and the baseline that the person runs (§1.2).
 
 ### 4.1 Requirements Traceability
 
