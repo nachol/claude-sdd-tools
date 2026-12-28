@@ -6622,6 +6622,7 @@ BENCH_CASES: Tuple[str, ...] = (
     "parallel-concurrency", "parallel-order", "parallel-jobs", "parallel-failure",
     "parallel-hang", "parallel-interrupt", "parallel-start-fails", "parallel-skipped",
     "interrupted-start", "parallel-removed-cwd", "call-ceiling", "end-group",
+    "call-restore-window",
 )
 BENCH_MUTANT = "mutant early-hidden"
 

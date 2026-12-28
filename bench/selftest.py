@@ -330,17 +330,18 @@ class Case:
             deferred = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
             earlier = ({number: signal.signal(number, note) for number in deferred}
                        if threading.current_thread() is threading.main_thread() else {})
+            process: Optional[subprocess.Popen] = None
             try:
-                process = subprocess.Popen(
-                    self.bench_command(args, bench, cli), stdin=source, stdout=out, stderr=err,
-                    cwd=str(self.root), env=full, start_new_session=True)
-            finally:
-                for number, handler in earlier.items():
-                    signal.signal(number, handler)
-            if noted:
-                _end(process, signal.SIGTERM)
-                os.kill(os.getpid(), noted[0])      # ends this process as the signal would have
-            try:
+                try:
+                    process = subprocess.Popen(
+                        self.bench_command(args, bench, cli), stdin=source, stdout=out,
+                        stderr=err, cwd=str(self.root), env=full, start_new_session=True)
+                finally:
+                    for number, handler in earlier.items():
+                        signal.signal(number, handler)
+                if noted:
+                    _end(process, signal.SIGTERM)
+                    os.kill(os.getpid(), noted[0])      # ends this process as the signal would have
                 code: Optional[int] = process.wait(timeout=BENCH_TIMEOUT_S)
             except subprocess.TimeoutExpired:
                 # Over its ceiling: stopped like every process the self-test ends (J-11), so that
@@ -348,9 +349,12 @@ class Case:
                 _end(process, signal.SIGTERM)
                 code = None
             except BaseException:
-                # The wait was interrupted (a ceiling or a signal): the harness must not outlive
-                # the case. The exception goes on: it is what ends the case.
-                _end(process, signal.SIGTERM)
+                # The start, the restore of the handlers or the wait was interrupted: the harness
+                # must not outlive the case. The exception goes on: it is what ends the case. A
+                # signal that lands while the harness is being stopped stays pending until _end
+                # is done, and then raises here, with nothing left behind.
+                if process is not None:
+                    _end(process, signal.SIGTERM)
                 raise
         return Done(code, paths[1].read_text(encoding="utf-8", errors="replace"),
                     paths[2].read_text(encoding="utf-8", errors="replace"))
@@ -1643,6 +1647,33 @@ def make(name, kind, delay):
             session_script(name)
             case.call(["--session"], bench=SESSION_SCRIPT)
             return
+        if kind == "restore-window":
+            # SIGINT lands right after Case.call restores the SIGINT handler of its start window:
+            # the harness, which has a session of its own by then, must not outlive the call.
+            session_script(name)
+            _signal = signal.signal
+
+            def _restored(number, handler):
+                earlier = _signal(number, handler)
+                if number == signal.SIGINT and handler is signal.default_int_handler:
+                    deadline = time.time() + 10
+                    while (name + "-session" not in bench.par_pids(Path(PIDS))
+                           and time.time() < deadline):
+                        time.sleep(0.02)
+                    os.kill(os.getpid(), signal.SIGINT)
+                return earlier
+
+            signal.signal = _restored
+            try:
+                case.call(["--session"], bench=SESSION_SCRIPT)
+            except KeyboardInterrupt:
+                pass
+            else:
+                raise bench.Failed("restore window: the signal did not land")
+            left = bench.par_gone(bench.par_pids(Path(PIDS)))
+            if left:
+                raise bench.Failed("restore window: still alive %r" % left)
+            return
         if kind == "timeout-session":
             # The harness runs past BENCH_TIMEOUT_S with a session of its own: Case.call asks it
             # to stop, and it ends the session. Nothing may outlive the call.
@@ -2220,6 +2251,24 @@ def case_end_group(case: Case) -> None:
               "processes that wrote their PID")
         left = par_gone(par_pids(pids))
         equal(left, [], "processes of the group still alive")
+    finally:
+        par_kill(par_pids(pids))
+
+
+def case_call_restore_window(case: Case) -> None:
+    """Section 5, Case.call: a signal that lands right after the handlers of its start window
+    are restored does not lose the harness, which has a session of its own by then."""
+    pids = case.root / "restore-window.pids"
+    wrapper = par_wrapper(case, [("win", "restore-window", 0.0)], pids=pids,
+                          name="restore-window.py")
+    try:
+        done = par_run(wrapper, ["--only", "win"], case.root / "restore-window-tmp")
+        check(done.code == 0, f"exit {done.code}, want 0: {last_line(done.err)}")
+        equal(done.out.splitlines(), ["win: ok", "cases: 1; failed: 0"], "stdout")
+        equal(sorted(par_pids(pids)), ["win-harness", "win-session"],
+              "processes that wrote their PID")
+        left = par_gone(par_pids(pids))
+        equal(left, [], "processes of the call still alive")
     finally:
         par_kill(par_pids(pids))
 
@@ -4129,6 +4178,7 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("parallel-removed-cwd", case_parallel_removed_cwd),
     ("call-ceiling", case_call_ceiling),
     ("end-group", case_end_group),
+    ("call-restore-window", case_call_restore_window),
     ("unreadable-folders", case_unreadable_folders),
     ("report-write-fails", case_report_write_fails),
     ("batch-budgets", case_batch_budgets),
@@ -4268,20 +4318,26 @@ def _start_child(bench: Path, name: str, folder: str) -> subprocess.Popen:
 def _end(process: subprocess.Popen, number: int) -> None:
     """End a process that leads its own session: `number` to its group, up to CHILD_GRACE_S for
     it to end what it started, then SIGKILL to whatever is left of the group, and reap it. The
-    group is gone when this returns. A group that no longer exists is not an error."""
+    group is gone when this returns. A signal that arrives while the group is being ended stays
+    pending until it is done. A group that no longer exists is not an error."""
+    blocked = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
     try:
-        os.killpg(process.pid, number)
-    except ProcessLookupError:
-        pass        # the group ended before the signal
-    try:
-        process.wait(timeout=CHILD_GRACE_S)
-    except subprocess.TimeoutExpired:
-        pass        # it takes longer than the grace: it is killed below
-    try:
-        os.killpg(process.pid, signal.SIGKILL)      # a member that ignores `number`, the leader too
-    except ProcessLookupError:
-        pass        # the group ended with its leader
-    process.wait()
+        try:
+            os.killpg(process.pid, number)
+        except ProcessLookupError:
+            pass        # the group ended before the signal
+        try:
+            process.wait(timeout=CHILD_GRACE_S)
+        except subprocess.TimeoutExpired:
+            pass        # it takes longer than the grace: it is killed below
+        try:
+            os.killpg(process.pid, signal.SIGKILL)  # a member that ignores `number`, the leader too
+        except ProcessLookupError:
+            pass        # the group ended with its leader
+        process.wait()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def _stop(process: subprocess.Popen) -> None:
