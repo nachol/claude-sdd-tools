@@ -25,14 +25,14 @@ Three cases of section 5 are not acceptance criteria: `fix-passes-read` (every f
 
 **In:**
 - `bench/bench.py` — the result key `fix_passes` and `read_fix_passes` (5.1); the `parse_result` validation (5.1); the Arms section of `render_report`, `arm_figures`, `cost_per_accepted` and `verdict` (5.2, 5.3); `route_class` and the `Routes` cell (5.5, added at Scoped Review: map D-40).
-- test-agent, before Step 1 — the cases named in section 2 (`route-classes` before Step 4) and `fix-passes-read`, `arm-figures-table` and `verdict-table`, with their names in `BENCH_CASES` of `scripts/lint_plugin.py`; `fix_passes` in `RESULT_KEYS`, `make_result`, `two_results`, `one_result`, `case_run_result`, `case_arms_argv`, `case_workflow_run` and `case_result_values`; the report tail in `check_report`, `case_report`, `case_report_counts`, `case_report_record_only` and `case_privacy`; a stub scenario that writes a usage log with `fix-pass` lines (5.4).
+- test-agent, before Step 1 — the cases named in section 2 (`route-classes` before Step 4) and `fix-passes-read`, `arm-figures-table` and `verdict-table`, with their names in `BENCH_CASES` of `scripts/lint_plugin.py`; `fix_passes` in `RESULT_KEYS`, `make_result`, `two_results`, `one_result`, `case_run_result`, `case_arms_argv` and `case_workflow_run` (the value rules are pinned by `result-fix-passes`); the report tail in `check_report`, `case_report`, `case_report_counts`, `case_report_record_only` and `case_privacy`; a stub scenario that writes a usage log with `fix-pass` lines (5.4).
 - docs-agent — the README Benchmark section (the Arms section, the fixed rule and its reference arm, `fix_passes`).
 
 **Out:** any automatic decision (the verdict is text only, §2.4); a per-run `Route` column and a verdict that depends on a route class; statistics beyond counts, sums, medians and ranges (§2.4); a per-run `fix_passes` column (the figure is per arm); O-06's review figures.
 
 **Applies from the map:** A-8, A-9 (fields are an allow list; free text is not stored; only the count of the usage log is kept), §2.1, §2.2 (every run is listed; the self-test stays in time), §2.4, §2.5, SC-5. The report rules of O-08 5.3, O-09 5.3 and O-10 5.4 stay, except the Arms section this card adds; the result of O-02 5.3 gains the key of 5.1. The loop's fix passes are its `fix-pass` stages (`references/usage-log.md`).
 
-**Self-test time:** the suite uses about 24 s of 60 (O-12). The new cases run in process; `fix-passes` starts three stub sessions. All stay within §2.2.
+**Self-test time:** the suite uses about 24 s of 60 (O-12). The new cases run in process; `fix-passes` starts four stub sessions (the fourth with a usage log over the bound). All stay within §2.2.
 
 ## 4. Just-in-time Decisions
 
@@ -245,5 +245,7 @@ Step 2 went past its Done-when: the red `arms-figures` case asserts whole rows o
 - The mean of the middle two is taken in `Decimal` inside `arm_figures`, because a float mean printed 2.3 for walls 0.1 and 4.6; the Arms loop runs under a wide `localcontext`, so a `wall_s` of 1e30 cannot raise in `render_report`.
 - 5.1 follows Step 1 ("invalid UTF-8 replaced"), where it first said "is UTF-8 JSON".
 - One test defect was fixed by the deliver thread: a duplicated keyword in the setup of `verdict-table`.
+
+**Beyond the card (gate step 3, non-failing, not changed):** a hand-made result whose `wall_s` is an integer prints its Wall range without a decimal (`12.0 (12 to 12)`), because only the median is quantized; a result the harness writes always carries a one-decimal float.
 
 **Learnings:** a rule on raw float quotients gives equal cells opposite verdicts: a verdict has to compare the figures the report prints. A red case that asserts a whole table row pulls a later step's logic into the earlier step. A red run stops at its first failure, so a defect further down a test shows only when the assertions before it pass. Every parsed `wall_s` has one decimal, so the mean of two is exact in `Decimal`. A count that comes from a workspace file needs the bound of its reader in `parse_result`, or a hand-made result file breaks `report`. A deferral that lives in another outcome's row, card and decision is missed by the card writer: it belongs in the row of the outcome that takes it. The suite takes 25.7 s for 130 cases, past the 25 s figure of O-12 and well under the limit of NFR 2.2. Not covered through `run`: an unreadable usage log (`fix-passes-read` covers it in process).
