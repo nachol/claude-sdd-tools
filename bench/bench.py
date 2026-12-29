@@ -65,7 +65,8 @@ GIT_TIMEOUT_S = 60
 RESULT_MAX_BYTES = 65536
 MAX_RUNS = 20
 ENTRY_ITEM = "BENCH-1"     # the one item of the backlog of an arm with `entry`
-REFERENCE_ARM = "current"  # the arm whose cost per accepted task `verdict` compares with
+REFERENCE_ARM = "current"  # the reference arm of the rule; it is never judged
+VARIANT_ARM = "variant"    # the arm `verdict` judges (O-14); the reference is never judged
 BACKLOG_LINE = r"(?m)^(## |id:|status:|\s*depends[_-]on\s*:)"      # used with re.search
 ROUTES = ("SDD", "ODD", "unknown")
 UNIT_STATUSES = ("ready", "triaged", "in-progress", "in-review", "done", "blocked",
@@ -1781,15 +1782,28 @@ def cost_per_accepted(figures: Dict[str, object]) -> Optional[float]:
     return figures["cost_sum"] / figures["accepted"]
 
 
-def verdict(figures: Dict[str, object], reference: Optional[float]) -> str:
-    """The verdict of 5.3 of card O-05: `keep`, `reject`, or `no data (<reason>)` with the
-    first fixed reason that applies. The costs are compared as the two-decimal cells of the
-    report, never as the quotients behind them.
+def _cost_cell(cost: float) -> Decimal:
+    """The two-decimal cost cell of the Arms section (5.2 of card O-05), exactly the figure
+    `"%.2f"` prints: `Decimal("%.2f" % cost)`, never a quantized cell of its own.
 
-    Validates:  figures -> from arm_figures; reference -> cost_per_accepted of the reference arm
+    Validates:  cost -> a float figure of the Arms section
     Fails with: never fails
-    Invariants: returns only `keep`, `reject` or `no data (<reason>)`, the reason one of 5.3; a
-                verdict follows the two-decimal cells of the report
+    Invariants: pure; exactly the two-decimal cell `"%.2f"` prints, `Decimal("%.2f" % cost)`
+    """
+    return Decimal("%.2f" % cost)
+
+
+def cost_condition(figures: Dict[str, object],
+                   reference: Optional[Dict[str, object]]) -> Optional[str]:
+    """Condition 1 of 5.1 for the variant: None when its cost per accepted task is at least 20%
+    below the reference's on the printed cells; `reject` when it is above; a `no data (<reason>)`
+    text otherwise. The reasons name the variant's delivery figures and the reference's cost.
+
+    Validates:  figures -> from arm_figures; reference -> from arm_figures or None
+    Fails with: never fails
+    Invariants: pure; None, `reject`, or a `no data` reason of the first four of 5.1, in that
+                order; the comparison is on the printed two-decimal cells against
+                `* Decimal("0.8")`
     """
     if figures["counted"] == 0:
         return "no data (no counted run)"
@@ -1798,23 +1812,106 @@ def verdict(figures: Dict[str, object], reference: Optional[float]) -> str:
     cost = cost_per_accepted(figures)
     if cost is None:
         return "no data (a cost is unknown)"
-    if reference is None:
+    if reference is None or cost_per_accepted(reference) is None:
         return "no data (the reference arm has no cost per accepted task)"
-    # The cells the report prints: 0.1 + 0.2 over 2 is above 0.15 as a float, and equal in print.
-    return "reject" if round(cost, 2) > round(reference, 2) else "keep"
+    return (None if _cost_cell(cost) <= _cost_cell(cost_per_accepted(reference))
+            * Decimal("0.8") else "reject")
+
+
+def hidden_condition(figures: Dict[str, object],
+                     reference: Optional[Dict[str, object]]) -> Optional[str]:
+    """Condition 2 of 5.1 for the variant: None when it passes not fewer hidden tests than the
+    reference; `reject` when fewer; a `no data (<reason>)` text when a figure is unknown.
+
+    Validates:  figures -> from arm_figures; reference -> from arm_figures or None
+    Fails with: never fails
+    Invariants: pure; None, `reject`, or `no data (a hidden-tests figure is missing)`
+    """
+    if reference is None or figures["hidden_passed"] is None or reference["hidden_passed"] is None:
+        return "no data (a hidden-tests figure is missing)"
+    if figures["hidden_passed"] < reference["hidden_passed"]:
+        return "reject"
+    return None
+
+
+def seeded_condition(review_results: List[Dict[str, object]]) -> Optional[str]:
+    """Condition 3 of 5.1 over the results of `kind` `diff`: None when the variant misses no
+    seeded bug the reference catches in at least 2 of its counted runs; `reject` when it misses
+    one; a `no data (<reason>)` text otherwise, `no data (a seeded review figure is missing)` when
+    a counted run of either arm on a seeded diff was not reviewed.
+
+    Validates:  review_results -> parse_result values of kind diff (the caller guarantees)
+    Fails with: never fails
+    Invariants: pure; reads the counted review runs only (O-13 J-6) for the catch counts, and all
+                review results of the reference for the seeded-diff set; a counted run that was not
+                reviewed makes its arm's sample on the diff incomplete and the diff returns
+                `no data (a seeded review figure is missing)`, never a constraint and never
+                `reject`; returns None, `reject` or one of the last three reasons of 5.1
+    """
+    diffs = [result for result in review_results if result["kind"] == "diff"]
+    reference = [result for result in diffs if result["arm"] == REFERENCE_ARM]
+    variant = [result for result in diffs if result["arm"] == VARIANT_ARM]
+    seeded = sorted({str(result["task"]) for result in reference if result["seeded_total"] > 0})
+    if not seeded:
+        return "no data (no seeded data)"
+    for diff in seeded:
+        ref_counted = [result for result in reference
+                       if result["task"] == diff and _counted(result) == "yes"]
+        var_counted = [result for result in variant
+                       if result["task"] == diff and _counted(result) == "yes"]
+        # A counted run that was not reviewed makes the arm's sample on the diff incomplete:
+        # the diff is `no data`, never a constraint and never `reject`, for both arms.
+        if any(result["seeded_caught"] is None for result in ref_counted) or \
+                any(result["seeded_caught"] is None for result in var_counted):
+            return "no data (a seeded review figure is missing)"
+        if len(ref_counted) < 3 or len(var_counted) < 3:
+            return "no data (fewer than 3 counted runs)"
+        bugs = {bug for result in ref_counted for bug in (result["seeded_caught"] or ())}
+        for bug in sorted(bugs):
+            # A bug constrains when the reference catches it in at least 2 of its counted runs.
+            if sum(1 for result in ref_counted if bug in (result["seeded_caught"] or ())) >= 2 \
+                    and not any(bug in (result["seeded_caught"] or ()) for result in var_counted):
+                return "reject"
+    return None
+
+
+def verdict(arm: str, figures: Dict[str, object],
+            reference: Optional[Dict[str, object]],
+            review_results: List[Dict[str, object]]) -> str:
+    """The Verdict cell of an arm (5.1): `baseline` for the reference arm, the rule's verdict for
+    the variant arm, `n/a` for any other arm.
+
+    Validates:  arm -> an arm id; figures and reference -> from arm_figures; review_results ->
+                parse_result values (the caller guarantees)
+    Fails with: never fails
+    Invariants: pure; returns only the fixed texts of 5.1; `current` is never judged (its cell is
+                always `baseline`); an arm other than `variant` always gets `n/a`; the variant's
+                cell follows the three conditions in order, comparing the cells the report prints
+    """
+    if arm == REFERENCE_ARM:
+        return "baseline"
+    if arm != VARIANT_ARM:
+        return "n/a"
+    outcome = cost_condition(figures, reference)
+    if outcome is None:
+        outcome = hidden_condition(figures, reference)
+    if outcome is None:
+        outcome = seeded_condition(review_results)
+    return "keep" if outcome is None else outcome
 
 
 def render_report(results: List[Dict[str, object]], built: str,
                   records: Sequence[Tuple[str, Dict[str, object]]] = ()) -> str:
-    """Return the report of 5.3, with the changes of 5.4 of card O-10 and the Arms section of
-    5.2 of card O-05: one row per result, and per run of a record that has no result file, in
-    the order of `run`; then one row per record; then one row per arm.
+    """Return the report of 5.3, with the changes of 5.4 of card O-10, the Arms section of 5.2
+    of card O-05 and the Verdict cells of 5.1 of card O-14: one row per result, and per run of
+    a record that has no result file, in the order of `run`; then one row per record; then one
+    row per arm.
 
     Validates:  none — internal, results come from parse_result and records from parse_record
     Fails with: never fails for parsed results and records
-    Invariants: pure; the run rows and the Batches rows of O-08 to O-10 stay; the Arms section
-                follows them, one row per arm of the results in the order of the arm ids; the
-                verdict changes no row and no count
+    Invariants: pure; the run rows, the Batches rows and the Reviews section stay; the Arms
+                section keeps its O-05 figures and names the Verdict cells of 5.1; the verdict
+                changes no row and no count
     """
     by_run = {str(result["run"]): result for result in results}
     cut: Set[str] = set()
@@ -1880,7 +1977,7 @@ def render_report(results: List[Dict[str, object]], built: str,
     ]
     figures = arm_figures([result for result in results if result["kind"] == "task"])
     reference = figures.get(REFERENCE_ARM)
-    ref_cost = None if reference is None else cost_per_accepted(reference)
+    review_results = [result for result in results if result["kind"] == "diff"]
     reviews = review_figures(results)
     with localcontext() as context:
         # The Wall cells are rounded in Decimal, as O-04 rounds: a wall is a float without an
@@ -1907,7 +2004,7 @@ def render_report(results: List[Dict[str, object]], built: str,
                                           for name in sorted(routes)) or "none")
             lines.append("| " + " | ".join((
                 arm, runs, str(arm_fig["accepted"]), hidden, cost_cell, wall, fix, routes_cell,
-                verdict(arm_fig, ref_cost))) + " |")
+                verdict(arm, arm_fig, reference, review_results))) + " |")
         if reviews:
             lines += [
                 "",
