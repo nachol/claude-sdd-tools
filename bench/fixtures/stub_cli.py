@@ -16,7 +16,9 @@ with the code marked export-ignore; `branch-lost-blob` deletes the git object of
 `unit` commits correct code on `agent/BENCH-1`, leaves wrong code on `main` and writes an SDD
 unit `blocked` in state.json; the committed code rewrites that file when imported. `unit-fixpass`
 is `unit` and writes next to it a `.agentic-backlog/usage.jsonl` with two `fix-pass` lines for
-BENCH-1, which the committed code empties when imported (card O-05).
+BENCH-1, which the committed code empties when imported (card O-05). `review` reads the findings
+of a review session from <dir>/findings.txt and puts the text in the `result` of its last result
+event, for the harness to read (card O-13, 5.4).
 """
 import hashlib
 import json
@@ -159,7 +161,8 @@ def main():
         if not stop_wanted:
             time.sleep(SLEEP_S)
         return 0
-    solution.write_text(WRONG_CODE if scenario == "wrong" else reference, encoding="utf-8")
+    if scenario != "review":
+        solution.write_text(WRONG_CODE if scenario == "wrong" else reference, encoding="utf-8")
     emit({"type": "system", "subtype": "init"})
 
     if scenario == "pass":
@@ -371,6 +374,11 @@ def main():
         result(0.11)
     elif scenario == "no-is-error":
         emit({"type": "result", "subtype": "success", "total_cost_usd": 0.26, "modelUsage": {}})
+    elif scenario == "review":
+        # A review session: writes no code; the final result event's `result` text is the
+        # file of findings the case placed (card O-13, 5.4).
+        text = (state / "findings.txt").read_text(encoding="utf-8")
+        result(0.11, result=text)
     else:
         print("stub: unknown scenario", file=sys.stderr)
         return 64
