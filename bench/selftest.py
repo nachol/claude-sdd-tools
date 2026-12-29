@@ -583,14 +583,22 @@ _TENTH = Decimal("0.1")
 
 
 def counted_result(result: Dict[str, Any]) -> bool:
-    """A result that counts (O-10 5.4): clean and with a checked deliverable."""
+    """A result that counts (O-10 5.4): clean and with a checked deliverable; for a review result
+    (kind `diff`) the deliverable is null, so only `contamination` decides (O-13 5.2)."""
     return result["contamination"] == "clean" and result["deliverable"] != "not checked"
 
 
-def _two_decimals(value: float) -> Decimal:
-    """The two-decimal cell of a figure (5.2), from Decimal on the shortest text of the float: the
-    figure a person reads, rounded half up. Never the float arithmetic of the harness."""
-    return Decimal(repr(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
+REFERENCE_ARM = "current"   # the reference arm of the rule (O-14 5.1); it is never judged
+VARIANT_ARM = "variant"     # the arm `verdict` judges (O-14 5.1)
+
+
+def _cost_cell(value: float) -> Decimal:
+    """The two-decimal cost cell of the Arms section (O-14 5.1/5.4): exactly the printed cell,
+    `Decimal("%.2f" % value)`. A non-dyadic half-cent cost like 0.405 prints 0.41 (its float is
+    above the exact half), where the quantize cell `Decimal(repr(0.405)).quantize(_CENT)` is
+    0.40; the card rules 5.2/J-2/5.4 pin the `"%.2f"` cell (the D-40 bug family). Supersedes
+    `_two_decimals` (ROUND_HALF_UP) for the cost cells."""
+    return Decimal("%.2f" % value)
 
 
 def _arm_median(walls: List[float]) -> Decimal:
@@ -627,27 +635,92 @@ def _cost_per_accepted(results: List[Dict[str, Any]]) -> Optional[float]:
     return sum(result["cost_usd"] for result in counted) / accepted
 
 
-def _rule_verdict(cost: Optional[float], counted: int, accepted: int,
-                  reference: Optional[float]) -> str:
-    """The fixed rule of 5.3 by hand, from the two-decimal cells the report prints: keep when the
-    cost per accepted task is not above the reference's, reject when it strictly is. The
-    comparison is Decimal on the cells, so this oracle cannot repeat a float comparison."""
-    if counted == 0:
+def _arm_figures(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The figures of 5.2 by hand over the counted runs: the parts the oracle `_rule_verdict`
+    reads (`counted`, `accepted`, `cost_sum`, `hidden_passed`)."""
+    counted = [result for result in results if counted_result(result)]
+    return {
+        "counted": len(counted),
+        "accepted": sum(1 for result in counted if result["accepted"]),
+        "cost_sum": (None if not counted or any(result["cost_usd"] is None for result in counted)
+                     else sum(result["cost_usd"] for result in counted)),
+        "hidden_passed": (None if any(result["hidden_passed"] is None for result in counted)
+                          else sum(result["hidden_passed"] for result in counted)),
+    }
+
+
+def _cost_from_figures(figures: Dict[str, Any]) -> Optional[float]:
+    """The cost per accepted task of an arm's figures; None when there is no accepted run or an
+    unknown cost."""
+    if figures["accepted"] == 0 or figures["cost_sum"] is None:
+        return None
+    return figures["cost_sum"] / figures["accepted"]
+
+
+def _seeded_verdict(review_results: List[Dict[str, Any]]) -> Optional[str]:
+    """The seeded condition of 5.1 by hand over the results of `kind` `diff`: None when the
+    variant misses no seeded bug the reference catches in at least 2 of its counted runs on a
+    seeded diff; a fixed `no data` or `reject` text otherwise. A diff has seeded data when a
+    review result of `current` on it (counted or not) has `seeded_total` above 0; a counted run
+    that was not reviewed makes that diff `no data (a seeded review figure is missing)`, never a
+    constraint and never `reject`."""
+    reference = [result for result in review_results if result["arm"] == REFERENCE_ARM]
+    variant = [result for result in review_results if result["arm"] == VARIANT_ARM]
+    seeded = sorted({str(result["task"]) for result in reference
+                     if result["seeded_total"] > 0})
+    if not seeded:
+        return "no data (no seeded data)"
+    for diff in seeded:
+        ref_counted = [result for result in reference if result["task"] == diff
+                       and counted_result(result)]
+        var_counted = [result for result in variant if result["task"] == diff
+                       and counted_result(result)]
+        # A counted run that was not reviewed makes the arm's sample on the diff incomplete.
+        if any(result["seeded_caught"] is None for result in ref_counted) or \
+                any(result["seeded_caught"] is None for result in var_counted):
+            return "no data (a seeded review figure is missing)"
+        if len(ref_counted) < 3 or len(var_counted) < 3:
+            return "no data (fewer than 3 counted runs)"
+        bugs = {bug for result in ref_counted for bug in (result["seeded_caught"] or ())}
+        for bug in sorted(bugs):
+            if sum(1 for result in ref_counted if bug in result["seeded_caught"]) >= 2 \
+                    and not any(bug in result["seeded_caught"] for result in var_counted):
+                return "reject"
+    return None
+
+
+def _rule_verdict(arm: str, figures: Dict[str, Any], reference: Optional[Dict[str, Any]],
+                  review_results: List[Dict[str, Any]]) -> str:
+    """The expected Verdict cell of 5.1 by hand: `baseline` for the reference arm, `n/a` for any
+    arm other than `variant`, and for `variant` the three conditions of 5.1 in the item's order,
+    the cost cells as `Decimal("%.2f" % v)` (the exact printed cells), never the float
+    quotients."""
+    if arm == REFERENCE_ARM:
+        return "baseline"
+    if arm != VARIANT_ARM:
+        return "n/a"
+    # Condition 1 — the cost per accepted task.
+    if figures["counted"] == 0:
         return "no data (no counted run)"
-    if accepted == 0:
+    if figures["accepted"] == 0:
         return "no data (no accepted run)"
+    cost = _cost_from_figures(figures)
     if cost is None:
         return "no data (a cost is unknown)"
-    if reference is None:
+    if reference is None or _cost_from_figures(reference) is None:
         return "no data (the reference arm has no cost per accepted task)"
-    return "reject" if _two_decimals(cost) > _two_decimals(reference) else "keep"
-
-
-def _arms_verdict(results: List[Dict[str, Any]], reference: Optional[float]) -> str:
-    """The verdict of 5.3 for one arm: keep, reject or no data with the first fixed reason."""
-    counted = [result for result in results if counted_result(result)]
-    accepted = sum(1 for result in counted if result["accepted"])
-    return _rule_verdict(_cost_per_accepted(results), len(counted), accepted, reference)
+    if _cost_cell(cost) > _cost_cell(_cost_from_figures(reference)) * Decimal("0.8"):
+        return "reject"
+    # Condition 2 — the hidden tests.
+    if figures["hidden_passed"] is None or reference["hidden_passed"] is None:
+        return "no data (a hidden-tests figure is missing)"
+    if figures["hidden_passed"] < reference["hidden_passed"]:
+        return "reject"
+    # Condition 3 — the seeded bugs.
+    seeded = _seeded_verdict(review_results)
+    if seeded is not None:
+        return seeded
+    return "keep"
 
 
 def routes_cell(results: List[Dict[str, Any]]) -> str:
@@ -669,12 +742,17 @@ def routes_cell(results: List[Dict[str, Any]]) -> str:
 
 
 def arms_rows(results: List[Dict[str, Any]]) -> List[str]:
-    """The expected Arms rows of a report, one per arm in the order of the arm ids."""
+    """The expected Arms rows of a report, one per arm of the delivery results in the order of
+    the arm ids; the Verdict cell comes from `_rule_verdict` (O-14 5.1) over the counted review
+    results, so a case whose results hold a `variant` result passes the full results (delivery
+    and review) and the rule can be judged."""
+    task_results = [result for result in results if result["kind"] == "task"]
+    review_results = [result for result in results if result["kind"] == "diff"]
     by_arm: Dict[str, List[Dict[str, Any]]] = {}
-    for result in results:
+    for result in task_results:
         by_arm.setdefault(str(result["arm"]), []).append(result)
-    reference = by_arm.get("current")
-    ref_cost = None if reference is None else _cost_per_accepted(reference)
+    reference = by_arm.get(REFERENCE_ARM)
+    reference_figures = None if reference is None else _arm_figures(reference)
     rows = []
     for arm in sorted(by_arm):
         arm_results = by_arm[arm]
@@ -701,7 +779,8 @@ def arms_rows(results: List[Dict[str, Any]]) -> List[str]:
             fix = str(sum(result["fix_passes"] for result in counted))
         rows.append("| " + " | ".join((
             arm, runs, str(accepted), hidden, cost_cell, wall, fix, routes_cell(arm_results),
-            _arms_verdict(arm_results, ref_cost))) + " |")
+            _rule_verdict(arm, _arm_figures(arm_results), reference_figures,
+                          review_results))) + " |")
     return rows
 
 
@@ -3649,113 +3728,266 @@ def case_arms_figures(case: Case) -> None:
     check("## Arms" in lines, "the report has no Arms section")
     equal(lines[lines.index("## Arms"):], [
         "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
-        "| current | 2 | 2 | 4/4 | 0.40 | 7.0 (6.0 to 8.0) | 3 | SDD/in-review: 2 | keep |",
-        "| plain | 2 | 1 | 3/4 | no data | 7.0 (4.0 to 10.0) | no data | none "
-        "| no data (a cost is unknown) |",
+        "| current | 2 | 2 | 4/4 | 0.40 | 7.0 (6.0 to 8.0) | 3 | SDD/in-review: 2 | baseline |",
+        "| plain | 2 | 1 | 3/4 | no data | 7.0 (4.0 to 10.0) | no data | none | n/a |",
     ], "Arms section")
 
 
 def case_decision_rule(case: Case) -> None:
-    """AC-2: the fixed rule gives reject for an arm above `current` and keep for the rest, and
-    the verdict changes no run row and no count."""
+    """AC-7: `report` over deliveries and reviews where the three conditions of 5.1 hold for
+    `variant`: the written Arms section shows `variant` `keep`, `current` `baseline`, `plain`
+    `n/a`, the O-05 figures and the Reviews section are unchanged, the oracle agrees, and the
+    written report holds none of `significan`, `confiden`, `probab`, `statistic`; `variant` is
+    `reject` when each of the three conditions fails."""
     bench = harness(case, "render_report")
+    unit = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
+            "accepted": True, "fix_passes": 1, "route": "SDD", "unit_status": "in-review"}
+    plain_delivery = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
+                      "accepted": True, "fix_passes": None, "route": None, "unit_status": None}
     results = [
-        make_result("20260101T000000Z-000000b1", arm="current",
-                    contamination="clean", deliverable="workspace",
-                    hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
-                    route="SDD", unit_status="in-review"),
-        make_result("20260102T000000Z-000000b2", arm="plain",
-                    contamination="clean", deliverable="workspace",
-                    hidden_passed=2, accepted=True, cost_usd=0.30, wall_s=8.0),
-        make_result("20260103T000000Z-000000b3", arm="variant",
-                    contamination="clean", deliverable="workspace",
-                    hidden_passed=2, accepted=True, cost_usd=0.50, wall_s=7.0, fix_passes=1,
-                    route="SDD", unit_status="in-review"),
+        make_result("20260101T000000Z-000000b1", arm="current", cost_usd=0.50, wall_s=6.0, **unit),
+        make_result("20260102T000000Z-000000b2", arm="current", cost_usd=0.50, wall_s=8.0, **unit),
+        make_result("20260103T000000Z-000000b3", arm="current", cost_usd=0.50, wall_s=10.0,
+                    **unit),
+        make_result("20260104T000000Z-000000b4", arm="variant", cost_usd=0.30, wall_s=5.0, **unit),
+        make_result("20260105T000000Z-000000b5", arm="variant", cost_usd=0.30, wall_s=6.0, **unit),
+        make_result("20260106T000000Z-000000b6", arm="variant", cost_usd=0.30, wall_s=7.0, **unit),
+        make_result("20260107T000000Z-000000b7", arm="plain", cost_usd=0.60, wall_s=8.0,
+                    **plain_delivery),
     ]
-    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
-    check("## Arms" in lines, "the report has no Arms section")
+    # The reviews: `current` catches b1 in all three counted runs and b2 in one, so only b1
+    # constrains the variant, which catches it in all three: the seeded condition holds.
+    results += [
+        make_review_result("20260108T000000Z-000000b8", "diff-1", 3, ("b1", "b2"), 1,
+                           arm="current", contamination="clean"),
+        make_review_result("20260109T000000Z-000000b9", "diff-1", 3, ("b1",), 2,
+                           arm="current", contamination="clean"),
+        make_review_result("20260110T000000Z-000000ba", "diff-1", 3, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260111T000000Z-000000bb", "diff-1", 3, ("b1",), 1,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260112T000000Z-000000bc", "diff-1", 3, ("b1", "b2"), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260113T000000Z-000000bd", "diff-1", 3, ("b1",), 2,
+                           arm="variant", contamination="clean"),
+    ]
+    for result in results:
+        write(case.results / (result["run"] + ".json"), json.dumps(result))
+    out = case.root / "decision-rule.md"
+    done = case.report(out)
+    equal(done.code, 0, f"report exit {done.code}, want 0: {last_line(done.err)}")
+    lines = out.read_text(encoding="utf-8").rstrip("\n").split("\n")
     end = lines.index("## Arms")
     equal([line for line in lines if line.startswith("- Runs:")],
-          ["- Runs: 3 (counted: 3; not checked: 0)"], "Runs line")
+          ["- Runs: 13 (counted: 13; not checked: 0)"], "Runs line")
     equal([line for line in lines[:end] if line.startswith("| 2")],
           sorted(run_row(result) for result in results), "run rows")
     equal(lines[end:], [
         "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
-        "| current | 1 | 1 | 2/2 | 0.40 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | keep |",
-        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | keep |",
-        "| variant | 1 | 1 | 2/2 | 0.50 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | reject |",
-    ], "Arms section")
+        "| current | 3 | 3 | 6/6 | 0.50 | 8.0 (6.0 to 10.0) | 3 | SDD/in-review: 3 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.60 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
+        "| variant | 3 | 3 | 6/6 | 0.30 | 6.0 (5.0 to 7.0) | 3 | SDD/in-review: 3 | keep |",
+        "", "## Reviews", "", "| Arm | Review runs | Seeded caught | False positives |",
+        "|---|---|---|---|",
+        "| current | 3 | 4/9 | 3 |",
+        "| variant | 3 | 4/9 | 3 |",
+    ], "Arms and Reviews sections of the written report")
+    written = out.read_text(encoding="utf-8")
+    for word in ("significan", "confiden", "probab", "statistic"):
+        check(word not in written, f"the written report holds {word!r}")
+    equal(arms_rows(results), [
+        "| current | 3 | 3 | 6/6 | 0.50 | 8.0 (6.0 to 10.0) | 3 | SDD/in-review: 3 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.60 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
+        "| variant | 3 | 3 | 6/6 | 0.30 | 6.0 (5.0 to 7.0) | 3 | SDD/in-review: 3 | keep |",
+    ], "the oracle agrees with the written Arms rows")
+
+    def arms_of(results: List[Dict[str, Any]]) -> List[str]:
+        lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+        check("## Arms" in lines, "the report has no Arms section")
+        return lines[lines.index("## Arms"):]
+
+    # The cost condition fails: 0.60 is strictly above 80% of 0.50 on the printed cells.
+    cost = [
+        make_result("20260114T000000Z-000000be", arm="current", cost_usd=0.50, wall_s=9.0,
+                    **unit),
+        make_result("20260115T000000Z-000000bf", arm="variant", cost_usd=0.60, wall_s=7.0,
+                    **unit),
+        make_result("20260116T000000Z-000000c0", arm="plain", cost_usd=0.30, wall_s=8.0,
+                    **plain_delivery),
+    ]
+    equal(arms_of(cost), [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.50 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
+        "| variant | 1 | 1 | 2/2 | 0.60 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | reject |",
+    ], "Arms section when the cost condition fails")
+    # The hidden condition fails: the variant passes fewer hidden tests than the reference.
+    hidden = [
+        make_result("20260117T000000Z-000000c1", arm="current", cost_usd=0.50, wall_s=9.0,
+                    **unit),
+        make_result("20260118T000000Z-000000c2", arm="variant", cost_usd=0.30, wall_s=7.0,
+                    **dict(unit, hidden_passed=1)),
+        make_result("20260119T000000Z-000000c3", arm="plain", cost_usd=0.30, wall_s=8.0,
+                    **plain_delivery),
+    ]
+    equal(arms_of(hidden), [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.50 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
+        "| variant | 1 | 1 | 1/2 | 0.30 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | reject |",
+    ], "Arms section when the hidden condition fails")
+    # The seeded condition fails: the variant misses a bug `current` catches in at least 2 of its
+    # counted runs.
+    seeded = [
+        make_result("20260120T000000Z-000000c4", arm="current", cost_usd=0.50, wall_s=9.0,
+                    **unit),
+        make_result("20260121T000000Z-000000c5", arm="variant", cost_usd=0.30, wall_s=7.0,
+                    **unit),
+        make_result("20260122T000000Z-000000c6", arm="plain", cost_usd=0.30, wall_s=8.0,
+                    **plain_delivery),
+        make_review_result("20260123T000000Z-000000c7", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260124T000000Z-000000c8", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260125T000000Z-000000c9", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260126T000000Z-000000ca", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260127T000000Z-000000cb", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260128T000000Z-000000cc", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    equal(arms_of(seeded), [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.50 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
+        "| variant | 1 | 1 | 2/2 | 0.30 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | reject |",
+        "", "## Reviews", "", "| Arm | Review runs | Seeded caught | False positives |",
+        "|---|---|---|---|",
+        "| current | 3 | 3/3 | 0 |",
+        "| variant | 3 | 0/3 | 0 |",
+    ], "Arms and Reviews sections when the seeded condition fails")
 
 
 def case_decision_no_data(case: Case) -> None:
-    """AC-3 (failure path): each missing figure has its fixed reason, the exit is 0 and the
-    report is written."""
+    """AC-6 (failure path): the verdict names the FIRST condition it cannot evaluate, before any
+    later one; a `reject` comes only when every earlier condition holds; the verdict is always one
+    of the fixed texts of 5.1; the written report carries the first-condition reasons."""
     bench = harness(case, "render_report")
+    unit = {"deliverable": "workspace", "hidden_passed": 2,
+            "accepted": True, "fix_passes": 1, "route": "SDD", "unit_status": "in-review"}
     results = [
-        make_result("20260101T000000Z-000000c1", arm="current",
-                    contamination="clean", deliverable="workspace",
-                    hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
-                    route="SDD", unit_status="in-review"),
-        make_result("20260102T000000Z-000000c2", arm="nocount",
-                    contamination="contaminated", deliverable="workspace",
-                    hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
-                    route="SDD", unit_status="in-review"),
-        make_result("20260103T000000Z-000000c3", arm="noaccept",
-                    contamination="clean", deliverable="workspace",
-                    hidden_passed=1, accepted=False, cost_usd=0.30, wall_s=9.0, fix_passes=1,
-                    route="SDD", unit_status="in-review"),
-        make_result("20260104T000000Z-000000c4", arm="nocost",
-                    contamination="clean", deliverable="workspace",
-                    hidden_passed=2, accepted=True, cost_usd=None, wall_s=9.0, fix_passes=1,
-                    route="SDD", unit_status="in-review"),
-    ]
-    arms = [
-        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
-        "| current | 1 | 1 | 2/2 | 0.40 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | keep |",
-        "| noaccept | 1 | 0 | 1/2 | no data | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 "
-        "| no data (no accepted run) |",
-        "| nocost | 1 | 1 | 2/2 | no data | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 "
-        "| no data (a cost is unknown) |",
-        "| nocount | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
-        "| no data (no counted run) |",
+        make_result("20260101T000000Z-000000c1", arm="current", cost_usd=0.40, wall_s=9.0,
+                    contamination="clean", **unit),
+        make_result("20260102T000000Z-000000c2", arm="variant", cost_usd=0.40, wall_s=9.0,
+                    contamination="contaminated", **unit),
+        make_result("20260103T000000Z-000000c3", arm="plain", cost_usd=0.30, wall_s=8.0,
+                    contamination="clean", deliverable="workspace", hidden_passed=2,
+                    accepted=True, fix_passes=None, route=None, unit_status=None),
     ]
     lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
     check("## Arms" in lines, "the report has no Arms section")
-    equal(lines[lines.index("## Arms"):], arms, "Arms section")
-    # A report without a `current` result: the reference arm has no cost per accepted task.
-    plain = make_result("20260105T000000Z-000000c5", arm="plain",
-                        contamination="clean", deliverable="workspace",
-                        hidden_passed=2, accepted=True, cost_usd=0.30, wall_s=9.0)
-    lines = bench.render_report([plain], "2026-01-02").rstrip("\n").split("\n")
     equal(lines[lines.index("## Arms"):], [
         "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
-        "| plain | 1 | 1 | 2/2 | 0.30 | 9.0 (9.0 to 9.0) | no data | none "
-        "| no data (the reference arm has no cost per accepted task) |",
-    ], "Arms section without a current arm")
-    # A `current` result with zero counted runs beside arms that have data (T7): the reference
-    # arm has no cost per accepted task, so every arm with data says so, whatever its own cost
-    # (0.30 would be keep and 0.50 reject against a reference); `current` itself names its own
-    # missing figure first.
-    idle = make_result("20260106T000000Z-000000c6", arm="current",
-                       contamination="contaminated", deliverable="workspace",
-                       hidden_passed=2, accepted=True, cost_usd=0.40, wall_s=9.0, fix_passes=1,
-                       route="SDD", unit_status="in-review")
-    variant = make_result("20260107T000000Z-000000c7", arm="variant",
-                          contamination="clean", deliverable="workspace",
-                          hidden_passed=2, accepted=True, cost_usd=0.50, wall_s=9.0,
-                          fix_passes=1, route="SDD", unit_status="in-review")
-    lines = bench.render_report([idle, variant, plain], "2026-01-02").rstrip("\n").split("\n")
-    equal(lines[lines.index("## Arms"):], [
-        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
-        "| current | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
+        "| current | 1 | 1 | 2/2 | 0.40 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
+        "| variant | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
         "| no data (no counted run) |",
-        "| plain | 1 | 1 | 2/2 | 0.30 | 9.0 (9.0 to 9.0) | no data | none "
-        "| no data (the reference arm has no cost per accepted task) |",
-        "| variant | 1 | 1 | 2/2 | 0.50 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 "
-        "| no data (the reference arm has no cost per accepted task) |",
-    ], "Arms section beside a current arm with zero counted runs")
-    # The report command: exit 0 and the file written, with the verdicts of 5.3 and the numeric
-    # Fix passes cells (T7).
+    ], "Arms section with a variant that has no counted run")
+    fixed = {
+        "baseline", "n/a", "keep", "reject",
+        "no data (no counted run)", "no data (no accepted run)", "no data (a cost is unknown)",
+        "no data (the reference arm has no cost per accepted task)",
+        "no data (a hidden-tests figure is missing)", "no data (a seeded review figure is missing)",
+        "no data (no seeded data)", "no data (fewer than 3 counted runs)",
+    }
+
+    def figures(counted: int, accepted: int, cost_sum: Optional[float],
+                hidden_passed: Optional[int]) -> Dict[str, object]:
+        return {"counted": counted, "accepted": accepted, "cost_sum": cost_sum,
+                "hidden_passed": hidden_passed}
+
+    reference = figures(2, 2, 1.00, 4)          # 0.50 per accepted task, 4 hidden passed
+    unreviewed = [
+        make_review_result("20260104T000000Z-000000c4", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260105T000000Z-000000c5", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260106T000000Z-000000c6", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260107T000000Z-000000c7", "diff-1", 2, None, None,
+                           arm="variant", contamination="clean"),
+    ]
+    few = [
+        make_review_result("20260108T000000Z-000000c8", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260109T000000Z-000000c9", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260110T000000Z-000000ca", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260111T000000Z-000000cb", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260112T000000Z-000000cc", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    seed_reject = [
+        make_review_result("20260113T000000Z-000000cd", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260114T000000Z-000000ce", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260115T000000Z-000000cf", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260116T000000Z-000000d0", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260117T000000Z-000000d1", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260118T000000Z-000000d2", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    seed_keep = [
+        make_review_result("20260119T000000Z-000000d3", "diff-1", 2, ("b1", "b2"), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260120T000000Z-000000d4", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260121T000000Z-000000d5", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260122T000000Z-000000d6", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260123T000000Z-000000d7", "diff-1", 2, ("b1", "b2"), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260124T000000Z-000000d8", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    rows = [
+        ("no counted run", figures(0, 0, 0, 0), reference, [], "no data (no counted run)"),
+        ("no accepted run", figures(2, 0, 2.0, 4), reference, [],
+         "no data (no accepted run)"),
+        ("a cost is unknown", figures(2, 1, None, 4), reference, [],
+         "no data (a cost is unknown)"),
+        ("a reference without a cost", figures(1, 1, 0.30, 4), figures(1, 0, 0.0, 0), [],
+         "no data (the reference arm has no cost per accepted task)"),
+        ("a hidden figure is missing", figures(1, 1, 0.30, None), reference, [],
+         "no data (a hidden-tests figure is missing)"),
+        ("no seeded data", figures(1, 1, 0.30, 4), reference, [],
+         "no data (no seeded data)"),
+        ("a seeded review figure is missing", figures(1, 1, 0.30, 4), reference, unreviewed,
+         "no data (a seeded review figure is missing)"),
+        ("fewer than 3 counted runs", figures(1, 1, 0.30, 4), reference, few,
+         "no data (fewer than 3 counted runs)"),
+        # `reject` only when every earlier condition holds.
+        ("the cost condition fails", figures(1, 1, 0.60, 4), reference, [], "reject"),
+        ("the hidden condition fails", figures(1, 1, 0.30, 2), reference, [], "reject"),
+        ("the seeded condition fails", figures(1, 1, 0.30, 4), reference, seed_reject,
+         "reject"),
+        ("keep when all three hold", figures(1, 1, 0.30, 4), reference, seed_keep, "keep"),
+    ]
+    for what, variant_figures, ref, reviews, expected in rows:
+        check(expected in fixed, f"self-test setup: {expected!r} is not a fixed verdict")
+        equal(bench.verdict(VARIANT_ARM, variant_figures, ref, reviews), expected, what)
+        equal(_rule_verdict(VARIANT_ARM, variant_figures, ref, reviews), expected,
+              f"oracle of: {what}")
+    # The written report: exit 0, the file written, the first-condition reason in the text.
     for result in results:
         write(case.results / (result["run"] + ".json"), json.dumps(result))
     out = case.root / "no-data.md"
@@ -3763,20 +3995,17 @@ def case_decision_no_data(case: Case) -> None:
     equal(done.code, 0, "report exit")
     check(out.is_file(), "no report file")
     written = out.read_text(encoding="utf-8")
-    for reason in ("no counted run", "no accepted run", "a cost is unknown"):
-        check(reason in written, f"the written report has no verdict {reason!r}")
+    check("no data (no counted run)" in written,
+          "the written report has no first-condition verdict")
     written_lines = written.rstrip("\n").split("\n")
     check("## Arms" in written_lines, "the written report has no Arms section")
-    equal(written_lines[written_lines.index("## Arms"):], arms,
-          "the Arms section of the written report")
-    # The same for a report without a `current` result.
-    case.results = case.root / "no-reference"
-    write(case.results / (plain["run"] + ".json"), json.dumps(plain))
-    out = case.root / "no-reference.md"
-    done = case.report(out)
-    equal(done.code, 0, "report exit without a current arm")
-    check("the reference arm has no cost per accepted task" in out.read_text(encoding="utf-8"),
-          "the written report has no reference-arm verdict")
+    equal(written_lines[written_lines.index("## Arms"):], [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.40 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
+        "| variant | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
+        "| no data (no counted run) |",
+    ], "the Arms section of the written report")
 
 
 def case_arm_figures_table(case: Case) -> None:
@@ -3897,18 +4126,17 @@ def case_arm_figures_table(case: Case) -> None:
     lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
     equal(lines[lines.index("## Arms"):], [
         "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
-        "| current | 2 | 2 | 4/4 | 0.75 | 7.0 (6.0 to 8.0) | 2 | SDD/in-review: 2 | keep |",
-        "| four | 4 | 4 | 8/8 | 0.69 | 7.5 (4.0 to 10.0) | 10 | SDD/in-review: 4 | keep |",
-        "| half | 2 | 2 | 4/4 | 0.75 | 1.5 (1.0 to 2.0) | 2 | SDD/in-review: 2 | keep |",
-        "| high | 1 | 1 | 2/2 | 1.00 | 5.0 (5.0 to 5.0) | 0 | SDD/in-review: 1 | reject |",
-        "| mixed | 1 of 3 | 1 | 2/2 | 0.50 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | keep |",
-        "| noentry | 1 | 1 | 2/2 | 0.75 | 1.0 (1.0 to 1.0) | no data | none | keep |",
-        "| none | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data | no data (no counted run) |",
-        "| odd | 3 | 2 | no data | no data | 8.0 (4.0 to 10.0) | 4 | SDD/in-review: 3 "
-        "| no data (a cost is unknown) |",
-        "| tie15 | 2 | 2 | 4/4 | 0.75 | 1.2 (1.1 to 1.2) | 2 | SDD/in-review: 2 | keep |",
+        "| current | 2 | 2 | 4/4 | 0.75 | 7.0 (6.0 to 8.0) | 2 | SDD/in-review: 2 | baseline |",
+        "| four | 4 | 4 | 8/8 | 0.69 | 7.5 (4.0 to 10.0) | 10 | SDD/in-review: 4 | n/a |",
+        "| half | 2 | 2 | 4/4 | 0.75 | 1.5 (1.0 to 2.0) | 2 | SDD/in-review: 2 | n/a |",
+        "| high | 1 | 1 | 2/2 | 1.00 | 5.0 (5.0 to 5.0) | 0 | SDD/in-review: 1 | n/a |",
+        "| mixed | 1 of 3 | 1 | 2/2 | 0.50 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | n/a |",
+        "| noentry | 1 | 1 | 2/2 | 0.75 | 1.0 (1.0 to 1.0) | no data | none | n/a |",
+        "| none | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data | n/a |",
+        "| odd | 3 | 2 | no data | no data | 8.0 (4.0 to 10.0) | 4 | SDD/in-review: 3 | n/a |",
+        "| tie15 | 2 | 2 | 4/4 | 0.75 | 1.2 (1.1 to 1.2) | 2 | SDD/in-review: 2 | n/a |",
         "| tie25 | 2 | 2 | 4/4 | 0.75 | 1.3 (1.2 to 1.3) | 1 | ODD/triaged: 1; SDD/blocked: 1 "
-        "| keep |",
+        "| n/a |",
     ], "Arms section")
     equal(json.dumps(results, sort_keys=True), before, "results after render_report")
 
@@ -3987,10 +4215,9 @@ def case_route_classes(case: Case) -> None:
     arms = [
         "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
         "| current | 4 of 5 | 3 | 7/8 | 0.60 | 7.5 (6.0 to 9.0) | 4 "
-        "| ODD/triaged: 1; SDD/blocked: 1; SDD/in-review: 2 | keep |",
-        "| nocount | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data "
-        "| no data (no counted run) |",
-        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | keep |",
+        "| ODD/triaged: 1; SDD/blocked: 1; SDD/in-review: 2 | baseline |",
+        "| nocount | 0 of 1 | 0 | 0/0 | no data | no data | 0 | no data | n/a |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | no data | none | n/a |",
     ]
     lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
     check("## Arms" in lines, "the report has no Arms section")
@@ -4020,100 +4247,408 @@ def case_route_classes(case: Case) -> None:
 
 
 def case_verdict_table(case: Case) -> None:
-    """5.3, the defensive contract of verdict: the four fixed reasons in their order, the first
-    one named when several apply; reject only strictly above the reference at two decimals — the
-    cells the report prints — and keep when the cells are equal or below, whatever the float
-    quotients are (Scoped Review, map D-40); the verdict is always one of the six fixed texts,
-    and the call never fails. The oracle is `_rule_verdict`: Decimal on the two-decimal cells,
-    never the float arithmetic of the harness (T1)."""
-    bench = harness(case, "verdict", "cost_per_accepted", "arm_figures", "render_report")
+    """AC-1 and the defensive contract of verdict (5.1): the reference arm is always `baseline`
+    and every arm other than `variant` is `n/a`; `variant` gets the three-condition rule — the
+    first fixed reason of the condition it cannot evaluate, `reject` when a condition fails and
+    every earlier one holds, `keep` when all three hold; the verdict is always one of the fixed
+    texts of 5.1, and the call never fails. The oracle is `_rule_verdict`, by hand, the cost cells
+    as `Decimal("%.2f" % v)` (the exact printed cells), never the float quotients."""
+    bench = harness(case, "verdict", "render_report")
     fixed = {
-        "keep", "reject", "no data (no counted run)", "no data (no accepted run)",
-        "no data (a cost is unknown)", "no data (the reference arm has no cost per accepted task)",
+        "baseline", "n/a", "keep", "reject",
+        "no data (no counted run)", "no data (no accepted run)", "no data (a cost is unknown)",
+        "no data (the reference arm has no cost per accepted task)",
+        "no data (a hidden-tests figure is missing)", "no data (a seeded review figure is missing)",
+        "no data (no seeded data)", "no data (fewer than 3 counted runs)",
     }
+    # End to end first: the Arms section names the cells of 5.1, so the old cost-only cell of
+    # `current` fails here, on the report, before the new signature is needed.
+    unit = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
+            "hidden_total": 2, "accepted": True, "fix_passes": 1, "route": "SDD",
+            "unit_status": "in-review"}
+    results = [
+        make_result("20260101T000000Z-000000d1", arm="current", cost_usd=0.50, wall_s=9.0,
+                    **unit),
+        make_result("20260102T000000Z-000000d2", arm="variant", cost_usd=0.30, wall_s=7.0,
+                    **unit),
+        make_result("20260103T000000Z-000000d3", arm="plain", cost_usd=0.30, wall_s=8.0,
+                    **unit),
+        make_review_result("20260104T000000Z-000000d4", "diff-1", 2, ("b1", "b2"), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260105T000000Z-000000d5", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260106T000000Z-000000d6", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260107T000000Z-000000d7", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260108T000000Z-000000d8", "diff-1", 2, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260109T000000Z-000000d9", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
+    check("## Arms" in lines, "the report has no Arms section")
+    equal(lines[lines.index("## Arms"):], [
+        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+        "| current | 1 | 1 | 2/2 | 0.50 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | 1 | SDD/in-review: 1 | n/a |",
+        "| variant | 1 | 1 | 2/2 | 0.30 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | keep |",
+        "", "## Reviews", "", "| Arm | Review runs | Seeded caught | False positives |",
+        "|---|---|---|---|",
+        "| current | 3 | 4/6 | 0 |",
+        "| variant | 3 | 2/6 | 0 |",
+    ], "Arms and Reviews sections of the report")
+    equal(arms_rows(results), [
+        "| current | 1 | 1 | 2/2 | 0.50 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | baseline |",
+        "| plain | 1 | 1 | 2/2 | 0.30 | 8.0 (8.0 to 8.0) | 1 | SDD/in-review: 1 | n/a |",
+        "| variant | 1 | 1 | 2/2 | 0.30 | 7.0 (7.0 to 7.0) | 1 | SDD/in-review: 1 | keep |",
+    ], "the oracle agrees with the Arms rows")
+
+    def figures(counted: int, accepted: int, cost_sum: Optional[float],
+                hidden_passed: int = 2) -> Dict[str, object]:
+        return {"counted": counted, "accepted": accepted, "cost_sum": cost_sum,
+                "hidden_passed": hidden_passed}
+
+    reference = figures(2, 2, 1.00, 4)          # 0.50 per accepted task, 4 hidden passed
+    unreviewed = [
+        make_review_result("20260110T000000Z-000000da", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260111T000000Z-000000db", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260112T000000Z-000000dc", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260113T000000Z-000000dd", "diff-1", 2, None, None,
+                           arm="variant", contamination="clean"),
+    ]
+    few = [
+        make_review_result("20260114T000000Z-000000de", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260115T000000Z-000000df", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260116T000000Z-000000e0", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260117T000000Z-000000e1", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260118T000000Z-000000e2", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    seed_reject = [
+        make_review_result("20260119T000000Z-000000e3", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260120T000000Z-000000e4", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260121T000000Z-000000e5", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260122T000000Z-000000e6", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260123T000000Z-000000e7", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260124T000000Z-000000e8", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    seed_keep = [
+        make_review_result("20260125T000000Z-000000e9", "diff-1", 2, ("b1", "b2"), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260126T000000Z-000000ea", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260127T000000Z-000000eb", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260128T000000Z-000000ec", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260129T000000Z-000000ed", "diff-1", 2, ("b1", "b2"), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260130T000000Z-000000ee", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    rows = [
+        ("the reference arm", "current", figures(2, 2, 1.5), reference, [], "baseline"),
+        ("an arm other than the variant", "plain", figures(1, 1, 0.30), reference, [], "n/a"),
+        ("no counted run", "variant", figures(0, 0, 0), reference, [],
+         "no data (no counted run)"),
+        ("no accepted run", "variant", figures(2, 0, 2.0), reference, [],
+         "no data (no accepted run)"),
+        ("an unknown cost", "variant", figures(2, 1, None), reference, [],
+         "no data (a cost is unknown)"),
+        ("no reference", "variant", figures(1, 1, 0.40), None, [],
+         "no data (the reference arm has no cost per accepted task)"),
+        ("above the reference at two decimals", "variant", figures(1, 1, 0.60), reference, [],
+         "reject"),
+        ("a hidden figure is missing", "variant", figures(1, 1, 0.30, None), reference, [],
+         "no data (a hidden-tests figure is missing)"),
+        ("fewer hidden tests", "variant", figures(1, 1, 0.30, 1), reference, [], "reject"),
+        ("no seeded data", "variant", figures(1, 1, 0.30, 4), reference, [],
+         "no data (no seeded data)"),
+        ("a seeded review figure is missing", "variant", figures(1, 1, 0.30, 4), reference,
+         unreviewed, "no data (a seeded review figure is missing)"),
+        ("fewer than 3 counted runs", "variant", figures(1, 1, 0.30, 4), reference, few,
+         "no data (fewer than 3 counted runs)"),
+        ("the seeded condition fails", "variant", figures(1, 1, 0.30, 4), reference,
+         seed_reject, "reject"),
+        ("the boundary of the cost condition", "variant", figures(1, 1, 0.40, 4), reference,
+         seed_keep, "keep"),
+        ("keep when all three hold", "variant", figures(1, 1, 0.30, 4), reference, seed_keep,
+         "keep"),
+    ]
+    for what, arm, variant_figures, ref, reviews, expected in rows:
+        check(expected in fixed, f"self-test setup: {expected!r} is not a fixed verdict")
+        equal(bench.verdict(arm, variant_figures, ref, reviews), expected, what)
+        equal(_rule_verdict(arm, variant_figures, ref, reviews), expected, f"oracle of: {what}")
+    # The reference arm is never judged: `current` is `baseline` whatever its figures and the
+    # review results say.
+    equal(bench.verdict("current", figures(2, 2, 1.5), figures(2, 2, 1.5), []),
+          "baseline", "the reference arm against itself")
+    equal(bench.verdict("current", figures(0, 0, 0), None, []),
+          "baseline", "the reference arm without figures")
+
+
+def case_cost_condition(case: Case) -> None:
+    """AC-2: the cost condition of 5.1 compares the printed two-decimal cells against
+    `* Decimal("0.8")`, the boundary included; `reject` when strictly above; the four fixed
+    reasons in their order. The comparison is on the cells, never the float quotients."""
+    bench = harness(case, "cost_condition", "_cost_cell")
 
     def figures(counted: int, accepted: int, cost_sum: Optional[float]) -> Dict[str, object]:
         return {"counted": counted, "accepted": accepted, "cost_sum": cost_sum}
 
-    def oracle(arm_figures_in: Dict[str, object], reference: Optional[float]) -> str:
-        cost_sum = arm_figures_in["cost_sum"]
-        cost = (None if arm_figures_in["accepted"] == 0 or cost_sum is None
-                else cost_sum / arm_figures_in["accepted"])
-        return _rule_verdict(cost, arm_figures_in["counted"], arm_figures_in["accepted"],
-                             reference)
-
-    # The sums are the float sums that arm_figures makes of cost_usd values written by hand:
-    # 0.1 + 0.2 is above 0.30 in a float, so the raw quotient is above the reference while the
-    # two-decimal cells are equal.
-    rows: List[Tuple[str, Dict[str, object], Optional[float], str]] = [
-        ("no counted run", figures(0, 0, 0), None, "no data (no counted run)"),
-        ("no counted run and no reference", figures(0, 0, 0), 0.75, "no data (no counted run)"),
-        ("no accepted run and no reference", figures(2, 0, 2.0), None, "no data (no accepted run)"),
-        ("no accepted run and an unknown cost", figures(2, 0, None), 0.75,
-         "no data (no accepted run)"),
-        ("an unknown cost and no reference", figures(2, 1, None), None,
-         "no data (a cost is unknown)"),
-        ("an unknown cost", figures(2, 1, None), 0.75, "no data (a cost is unknown)"),
-        ("no reference", figures(2, 1, 1.5), None,
+    reference = figures(2, 2, 1.00)             # 0.50 per accepted task
+    rows = [
+        ("at the boundary: 0.40 is exactly 80% of 0.50", figures(1, 1, 0.40), reference, None),
+        # The D-40 regression (card 5.4): 0.405 is a non-dyadic half-cent cost. Its cell is
+        # Decimal("%.2f" % 0.405) == 0.41, strictly above the 0.40 boundary, so it rejects;
+        # the quantize cell Decimal(repr(0.405)).quantize(_CENT) == 0.40 would keep it.
+        ("0.405 prints 0.41 and rejects", figures(1, 1, 0.405), reference, "reject"),
+        ("below: 0.30 is 60% of 0.50", figures(1, 1, 0.30), reference, None),
+        # The printed cells decide: 0.4000001 prints 0.40, so it is at the boundary, where the
+        # float quotient is above it.
+        ("a hair above, the cell at the boundary", figures(1, 1, 0.4000001), reference, None),
+        ("equal to the reference", figures(1, 1, 0.50), reference, "reject"),
+        ("above", figures(1, 1, 0.60), reference, "reject"),
+        ("no counted run", figures(0, 0, 0), reference, "no data (no counted run)"),
+        ("no accepted run", figures(2, 0, 2.0), reference, "no data (no accepted run)"),
+        ("an unknown cost", figures(2, 1, None), reference, "no data (a cost is unknown)"),
+        ("no reference", figures(1, 1, 0.40), None,
          "no data (the reference arm has no cost per accepted task)"),
-        ("equal to the reference", figures(1, 1, 0.75), 0.75, "keep"),
-        ("equal after the division", figures(2, 2, 1.5), 0.75, "keep"),
-        ("below the reference", figures(2, 2, 1.4), 0.75, "keep"),
-        ("a hair below the reference", figures(1, 1, 0.7499999), 0.75, "keep"),
-        # Equal at two decimals: both cells are 0.75, so keep.
-        ("a hair above the reference, equal at two decimals", figures(1, 1, 0.7500001), 0.75,
-         "keep"),
-        ("above the reference at two decimals", figures(1, 1, 0.755), 0.75, "reject"),
-        ("above the reference by less than half a cent", figures(1, 1, 0.754), 0.75, "keep"),
-        ("above the reference", figures(2, 2, 1.6), 0.75, "reject"),
-        # A decimal tie reached by different sums: the cells are equal, so keep.
-        ("a decimal tie: two runs at 0.10 and 0.20 against 0.15", figures(2, 2, 0.1 + 0.2), 0.15,
-         "keep"),
-        ("a decimal tie: three runs at 0.40 against 0.40", figures(3, 3, 0.4 + 0.4 + 0.4), 0.4,
-         "keep"),
-        ("a decimal tie: runs at 0.32 and 1.62 against 0.97", figures(2, 2, 0.32 + 1.62), 0.97,
-         "keep"),
-        ("no cost, a reference without one", figures(1, 1, 0.0), 0.0, "keep"),
-        ("no cost, below the reference", figures(1, 1, 0.0), 0.01, "keep"),
-        ("above a reference without cost", figures(1, 1, 0.01), 0.0, "reject"),
+        ("a reference without a cost", figures(1, 1, 0.40), figures(1, 0, 0.0),
+         "no data (the reference arm has no cost per accepted task)"),
     ]
-    for what, arm_figures_in, reference, expected in rows:
-        check(expected in fixed, f"self-test setup: {expected!r} is not a fixed verdict")
-        equal(bench.verdict(arm_figures_in, reference), expected, what)
-        # The oracle agrees with the hand-written verdict of every row, the old ones included.
-        equal(oracle(arm_figures_in, reference), expected, f"oracle of: {what}")
-    # The reference arm against its own cost per accepted task: equal, so keep.
-    equal(bench.verdict(figures(2, 2, 1.5), bench.cost_per_accepted(figures(2, 2, 1.5))),
-          "keep", "the reference arm")
-    # End to end (T1): two arms whose cells print the same figure get the same verdict. `current`
-    # is the reference with one run at 0.15; `same` has two runs at 0.10 and 0.20, a float sum
-    # above 0.30. By hand: (0.10 + 0.20) / 2 = 0.15, the cell of the reference, so keep.
-    counted = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
-               "accepted": True, "fix_passes": 1, "route": "SDD", "unit_status": "in-review"}
-    results = [
-        make_result("20260101T000000Z-000000d1", arm="same", cost_usd=0.10, wall_s=8.0, **counted),
-        make_result("20260102T000000Z-000000d2", arm="current", cost_usd=0.15, wall_s=9.0,
-                    **counted),
-        make_result("20260103T000000Z-000000d3", arm="same", cost_usd=0.20, wall_s=9.0,
-                    **dict(counted, fix_passes=0)),
+    for what, variant_figures, ref, expected in rows:
+        equal(bench.cost_condition(variant_figures, ref), expected, what)
+    # The printed cell: exactly the figure `"%.2f"` prints. 0.1 + 0.2 is a float above 0.30
+    # whose cell is 0.30, and 0.156 rounds up to 0.16.
+    equal(bench._cost_cell(0.1 + 0.2), Decimal("0.3"), "_cost_cell of 0.1 + 0.2")
+    equal(bench._cost_cell(0.156), Decimal("0.16"), "_cost_cell of 0.156")
+    # D-40: the non-dyadic half-cent 0.405 prints 0.41 (its float is above the exact half), not
+    # the quantize-half-even 0.40 of Decimal(repr(0.405)).quantize(_CENT).
+    equal(bench._cost_cell(0.405), Decimal("0.41"), "_cost_cell of 0.405")
+
+
+def case_hidden_condition(case: Case) -> None:
+    """AC-3: the hidden condition of 5.1 holds when the variant passes not fewer hidden tests
+    than the reference; `reject` when fewer; `no data (a hidden-tests figure is missing)` when
+    either arm's Hidden tests cell is `no data`."""
+    bench = harness(case, "hidden_condition")
+
+    def figures(hidden_passed: Optional[int]) -> Dict[str, object]:
+        return {"counted": 1, "accepted": 1, "cost_sum": 0.4, "hidden_passed": hidden_passed}
+
+    reference = figures(4)
+    rows = [
+        ("equal", figures(4), None),
+        ("more", figures(5), None),
+        ("fewer", figures(3), "reject"),
+        ("an unknown figure of the variant", figures(None),
+         "no data (a hidden-tests figure is missing)"),
     ]
-    arms = [
-        "## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
-        "| current | 1 | 1 | 2/2 | 0.15 | 9.0 (9.0 to 9.0) | 1 | SDD/in-review: 1 | keep |",
-        "| same | 2 | 2 | 4/4 | 0.15 | 8.5 (8.0 to 9.0) | 1 | SDD/in-review: 2 | keep |",
+    for what, variant_figures, expected in rows:
+        equal(bench.hidden_condition(variant_figures, reference), expected, what)
+    equal(bench.hidden_condition(figures(4), None), "no data (a hidden-tests figure is missing)",
+          "no reference")
+    equal(bench.hidden_condition(figures(4), figures(None)),
+          "no data (a hidden-tests figure is missing)", "an unknown figure of the reference")
+
+
+def case_seeded_rule(case: Case) -> None:
+    """AC-4 (failure path): the seeded condition reads the `seeded_caught` ids of the counted
+    review runs, grouped by (`task` the diff id, line id); a bug `current` catches in at least 2
+    of its counted runs must appear in the `seeded_caught` of at least 1 of the `variant`'s
+    counted runs on that diff, else `reject`; a contaminated run is not counted; a counted run
+    that was not reviewed makes the diff `no data (a seeded review figure is missing)`, never a
+    constraint and never `reject`."""
+    bench = harness(case, "seeded_condition")
+
+    def check_case(review_results: List[Dict[str, Any]], expected: Optional[str],
+                   what: str) -> None:
+        equal(bench.seeded_condition(review_results), expected, what)
+        equal(_seeded_verdict(review_results), expected, f"oracle of: {what}")
+
+    # A counted run of the variant that was not reviewed on a seeded diff: `no data (a seeded
+    # review figure is missing)`, never a constraint and never `reject`. First, so a rule that
+    # reads an unreviewed run as an empty catch fails here.
+    unreviewed = [
+        make_review_result("20260101T000000Z-00000001", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260102T000000Z-00000002", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260103T000000Z-00000003", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260104T000000Z-00000004", "diff-1", 1, None, None,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260105T000000Z-00000005", "diff-1", 1, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260106T000000Z-00000006", "diff-1", 1, ("b1",), 0,
+                           arm="variant", contamination="clean"),
     ]
-    lines = bench.render_report(results, "2026-01-02").rstrip("\n").split("\n")
-    check("## Arms" in lines, "the report has no Arms section")
-    equal(lines[lines.index("## Arms"):], arms, "Arms section of two arms with the same cell")
-    # The same through the report command: the cells of the written report decide.
-    for result in results:
-        write(case.results / (result["run"] + ".json"), json.dumps(result))
-    out = case.root / "same-cell.md"
-    done = case.report(out)
-    equal(done.code, 0, "report exit")
-    written = out.read_text(encoding="utf-8").rstrip("\n").split("\n")
-    check("## Arms" in written, "the written report has no Arms section")
-    equal(written[written.index("## Arms"):], arms, "the Arms section of the written report")
+    check_case(unreviewed, "no data (a seeded review figure is missing)",
+               "a counted run of the variant that was not reviewed")
+    # The variant catches every constraining bug: pass.
+    keep = [
+        make_review_result("20260107T000000Z-00000007", "diff-1", 2, ("b1", "b2"), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260108T000000Z-00000008", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260109T000000Z-00000009", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260110T000000Z-0000000a", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260111T000000Z-0000000b", "diff-1", 2, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260112T000000Z-0000000c", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(keep, None, "the variant catches every constraining bug")
+    # The variant misses a constraining bug: reject.
+    reject = [
+        make_review_result("20260113T000000Z-0000000d", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260114T000000Z-0000000e", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260115T000000Z-0000000f", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260116T000000Z-00000010", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260117T000000Z-00000011", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260118T000000Z-00000012", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(reject, "reject", "the variant misses a constraining bug")
+    # The asymmetric reading: a bug `current` catches in exactly 2 of its counted runs still
+    # constrains, and `b2` (caught in 1) does not.
+    asymmetric = [
+        make_review_result("20260119T000000Z-00000013", "diff-1", 2, ("b1", "b2"), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260120T000000Z-00000014", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260121T000000Z-00000015", "diff-1", 2, ("b2",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260122T000000Z-00000016", "diff-1", 2, ("b2",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260123T000000Z-00000017", "diff-1", 2, ("b2",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260124T000000Z-00000018", "diff-1", 2, ("b2",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(asymmetric, "reject", "a bug caught in 2 of 3 counted runs of `current`")
+    # A contaminated run is not counted: the variant's contaminated run that catches the bug does
+    # not save it.
+    contaminated = [
+        make_review_result("20260125T000000Z-00000019", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260126T000000Z-0000001a", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260127T000000Z-0000001b", "diff-1", 1, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260128T000000Z-0000001c", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260129T000000Z-0000001d", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260130T000000Z-0000001e", "diff-1", 1, (), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260131T000000Z-0000001f", "diff-1", 1, ("b1",), 0,
+                           arm="variant", contamination="contaminated"),
+    ]
+    check_case(contaminated, "reject", "a contaminated run is not counted")
+
+
+def case_seeded_no_data(case: Case) -> None:
+    """AC-5 (failure path): the seeded condition returns `no data (no seeded data)`, then `no data
+    (a seeded review figure is missing)`, then `no data (fewer than 3 counted runs)`, in that
+    order, and a seeded diff the reference has review results on but no counted run is named,
+    never silently skipped."""
+    bench = harness(case, "seeded_condition")
+
+    def check_case(review_results: List[Dict[str, Any]], expected: str, what: str) -> None:
+        equal(bench.seeded_condition(review_results), expected, what)
+        equal(_seeded_verdict(review_results), expected, f"oracle of: {what}")
+
+    check_case([], "no data (no seeded data)", "no review result")
+    no_seeded = [
+        make_review_result("20260101T000000Z-00000001", "diff-1", 0, (), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260102T000000Z-00000002", "diff-1", 0, (), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(no_seeded, "no data (no seeded data)", "a diff without seeded data")
+    # A counted run that was not reviewed on a seeded diff: the missing figure comes before the
+    # smaller sample.
+    unreviewed = [
+        make_review_result("20260103T000000Z-00000003", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260104T000000Z-00000004", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260105T000000Z-00000005", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260106T000000Z-00000006", "diff-1", 2, None, None,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260107T000000Z-00000007", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260108T000000Z-00000008", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(unreviewed, "no data (a seeded review figure is missing)",
+               "a counted run that was not reviewed on a seeded diff")
+    # Fewer than 3 counted runs on a seeded diff.
+    few = [
+        make_review_result("20260109T000000Z-00000009", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260110T000000Z-0000000a", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="clean"),
+        make_review_result("20260111T000000Z-0000000b", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260112T000000Z-0000000c", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260113T000000Z-0000000d", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(few, "no data (fewer than 3 counted runs)", "fewer than 3 counted runs")
+    # A seeded diff the reference has review results on but no counted run: named, not skipped.
+    no_counted_ref = [
+        make_review_result("20260114T000000Z-0000000e", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="contaminated"),
+        make_review_result("20260115T000000Z-0000000f", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="contaminated"),
+        make_review_result("20260116T000000Z-00000010", "diff-1", 2, ("b1",), 0,
+                           arm="current", contamination="contaminated"),
+        make_review_result("20260117T000000Z-00000011", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260118T000000Z-00000012", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260119T000000Z-00000013", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(no_counted_ref, "no data (fewer than 3 counted runs)",
+               "a seeded diff the reference has no counted run on is named, not skipped")
+    # The reason order: a missing figure before fewer than 3 counted runs.
+    both = [
+        make_review_result("20260120T000000Z-00000014", "diff-1", 2, None, None,
+                           arm="current", contamination="clean"),
+        make_review_result("20260121T000000Z-00000015", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+        make_review_result("20260122T000000Z-00000016", "diff-1", 2, ("b1",), 0,
+                           arm="variant", contamination="clean"),
+    ]
+    check_case(both, "no data (a seeded review figure is missing)",
+               "a missing figure before fewer than 3 counted runs")
 
 
 def case_result_fix_passes(case: Case) -> None:
@@ -5839,8 +6374,9 @@ def case_review_report(case: Case) -> None:
     """AC-5: `report` over two deliveries and two reviews of `current`, one delivery and two
     reviews of `plain` (one review contaminated), and a not-reviewed review of `variant`: every
     run is one row, the Arms section holds the delivery figures over the delivery results with the
-    verdicts of O-05 5.3, the Reviews section follows with the figures computed by hand, and a
-    report without a review result has no Reviews section."""
+    verdicts of 5.1 (`baseline` for `current`, `n/a` for the other arms), the Reviews section
+    follows with the figures computed by hand, and a report without a review result has no Reviews
+    section."""
     delivery = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
                 "accepted": True, "fix_passes": 1, "route": "SDD", "unit_status": "in-review"}
     plain_delivery = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
@@ -6549,6 +7085,10 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("arm-figures-table", case_arm_figures_table),
     ("route-classes", case_route_classes),
     ("verdict-table", case_verdict_table),
+    ("cost-condition", case_cost_condition),
+    ("hidden-condition", case_hidden_condition),
+    ("seeded-rule", case_seeded_rule),
+    ("seeded-no-data", case_seeded_no_data),
     ("arms-argv", case_arms_argv),
     ("shipped-arms", case_shipped_arms),
     ("workflow-run", case_workflow_run),

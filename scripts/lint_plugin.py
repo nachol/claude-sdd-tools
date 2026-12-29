@@ -6620,6 +6620,7 @@ BENCH_CASES: Tuple[str, ...] = (
     "reject-plugin-ref", "reject-entry", "check-shipped", "check-no-node", "check-failures",
     "run-no-node", "result-fix-passes", "arms-figures", "decision-rule", "decision-no-data",
     "arm-figures-table", "route-classes", "verdict-table",
+    "cost-condition", "hidden-condition", "seeded-rule", "seeded-no-data",
     "estimate", "estimate-no-price", "estimate-rejects", "run-asks-estimate",
     "review-run", "findings-table", "reject-diff", "result-review-values", "review-report",
     "diff-lines", "review-prompt", "review-figures-table", "diffs-shipped",
