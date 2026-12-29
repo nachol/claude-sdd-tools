@@ -1,6 +1,7 @@
 ---
 name: outcome-agent
 description: Writes ONE outcome card — the just-in-time spec and plan for a single vertical slice of an ODD outcome map. Delegated by the `odd-deliver` and `agentic-odd-deliver` skills; replaces plan-agent in the ODD flow. USE THIS AGENT to turn one backlog outcome from `map.md` into a card with executable acceptance criteria, a scoped contract (including its defensive contract), and 1–5 steps that implement-agent can execute unchanged. It does NOT implement, does NOT write tests, and does NOT plan other outcomes. Examples: <example>Context: odd-deliver selected O-02 from the map and needs its card. assistant: 'I'll use the outcome-agent agent to write the card for O-02 against the map's runway and conventions.' <commentary>One outcome needs a just-in-time card; outcome-agent writes exactly that card and nothing else.</commentary></example> <example>Context: An outcome looks too large for a single slice. user: 'Prepare the card for O-04 (tenant admin dashboard).' assistant: 'I'll use the outcome-agent agent; if O-04 needs more than 5 steps or 7 acceptance criteria it will return a split proposal instead of a card.' <commentary>The split rule keeps outcomes small; outcome-agent proposes the split and the invoking skill applies it to the map.</commentary></example>
+tools: Read, Write, Edit, Glob, Grep, Bash
 model: opus
 color: cyan
 ---

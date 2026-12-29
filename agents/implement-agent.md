@@ -1,6 +1,7 @@
 ---
 name: implement-agent
 description: Executes ONE step or phase of an already-crystallized implementation plan, faithfully and without scope creep. Delegated by the `implement` skill after a plan-agent plan exists; pairs with test-agent (tests) and review-agent (review). USE THIS AGENT to turn a single, well-specified plan step into correct, production-quality code — it does NOT design, does NOT write tests, and does NOT commit. Examples: <example>Context: The implement skill is executing a plan and reaches Phase 3 (schema). assistant: 'I'll use the implement-agent agent to implement Phase 3 exactly as the plan specifies, then hand off to test-agent.' <commentary>A single crystallized phase needs faithful implementation; implement-agent builds it and verifies Done-when, leaving tests to test-agent.</commentary></example> <example>Context: A plan step defines an interface and its implementation with exact signatures. user: 'Implement step 7.3 (circuit breaker).' assistant: 'I'll use the implement-agent agent to implement step 7.3 to the exact signatures and Done-when in the plan.' <commentary>The step is fully specified; implement-agent implements it verbatim without adding abstractions the plan does not call for.</commentary></example>
+tools: Read, Write, Edit, Glob, Grep, Bash
 model: sonnet
 color: green
 ---

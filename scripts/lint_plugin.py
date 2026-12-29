@@ -4,7 +4,7 @@
 Checks, with the standard library only:
   1. .claude-plugin/plugin.json parses and has name + semver version.
   2. Every skills/*/SKILL.md and agents/*.md has YAML frontmatter with the
-     required keys (skills: name, description; agents: name, description, model)
+     required keys (skills: name, description; agents: name, description, model, tools)
      and an agent's `name` matches its file name (a skill's name may differ from
      its folder, e.g. spec-implement is invoked as `implement`).
   3. Agent `tools:` lists only known tool names; `omitClaudeMd` is a boolean.
@@ -227,6 +227,28 @@ def check_manifest(root: Path) -> str | None:
     return str(version)
 
 
+def _agent_tools_messages(fields: Dict[str, str]) -> List[str]:
+    """Tools-rule messages for one agent's parsed frontmatter fields.
+
+    A missing `tools` key returns ["frontmatter has no tools"]. Otherwise each
+    entry of the comma-separated list (with optional surrounding brackets, exactly
+    as the pre-existing check parsed it) that is neither a KNOWN_TOOLS name nor an
+    `mcp__`-prefixed tool returns "unknown tool in tools: <tool!r>".
+
+    Validates:  fields -> a flat frontmatter map (name -> raw value); "tools" (when
+                present) -> a comma-separated string of tool names, optional brackets
+    Fails with: never fails (rule violations are returned as messages)
+    Invariants: stateless; the returned message strings are stable (asserted by the self-test)
+    """
+    if "tools" not in fields:
+        return ["frontmatter has no tools"]
+    return [
+        f"unknown tool in tools: {tool!r}"
+        for tool in [t.strip() for t in fields["tools"].strip("[]").split(",") if t.strip()]
+        if tool not in KNOWN_TOOLS and not tool.startswith("mcp__")
+    ]
+
+
 def check_frontmatter(root: Path) -> None:
     for skill in sorted((root / "skills").glob("*/SKILL.md")):
         fm = parse_frontmatter(skill.read_text(encoding="utf-8"))
@@ -248,12 +270,62 @@ def check_frontmatter(root: Path) -> None:
                 report(agent, 1, f"frontmatter has no {key}", root)
         if fields.get("name") and fields["name"] != agent.stem:
             report(agent, 1, f"name {fields['name']!r} != file {agent.stem!r}", root)
-        if "tools" in fields:
-            for tool in [t.strip() for t in fields["tools"].strip("[]").split(",") if t.strip()]:
-                if tool not in KNOWN_TOOLS and not tool.startswith("mcp__"):
-                    report(agent, 1, f"unknown tool in tools: {tool!r}", root)
+        for message in _agent_tools_messages(fields):
+            report(agent, 1, message, root)
         if "omitClaudeMd" in fields and fields["omitClaudeMd"] not in ("true", "false"):
             report(agent, 1, f"omitClaudeMd must be true|false, got {fields['omitClaudeMd']!r}", root)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            self_tests = _selftest_agent_tools(Path(tmp))
+    except OSError as error:
+        self_tests = [f"temporary directory unavailable: {error}"]
+    for failure in self_tests:
+        report(root / "scripts" / "lint_plugin.py", 1, f"agent tools self-test {failure}", root)
+
+
+def _selftest_agent_tools(tmp: Path) -> List[str]:
+    """Synthetic-tree self-test of the agent tools rule.
+
+    Writes agents/<stem>.md files under `tmp` and asserts `_agent_tools_messages`
+    on each parsed frontmatter. Returns one failure text per case
+    ("<id>: findings <found>, expected <expected>"); an exception inside a case
+    becomes "<id>: exception <error>"; [] when all pass.
+
+    Validates:  none — internal, tmp owned by the caller (a TemporaryDirectory)
+    Fails with: never raises (an exception inside a case becomes a failure text)
+    Invariants: writes only under `tmp`; never mutates the module `problems` list
+    """
+    # (case id, frontmatter body, expected _agent_tools_messages)
+    cases = [
+        ("F-baseline", "name: F-baseline\ndescription: d\nmodel: m\ntools: Read, Bash\n", []),
+        ("F-mcp", "name: F-mcp\ndescription: d\nmodel: m\ntools: Read, mcp__example_x\n", []),
+        ("F-brackets", "name: F-brackets\ndescription: d\nmodel: m\ntools: [Read, Bash]\n", []),
+        ("F-brackets-mcp", "name: F-brackets-mcp\ndescription: d\nmodel: m\ntools: [Read, mcp__example_x]\n", []),
+        ("F-empty-tools", "name: F-empty-tools\ndescription: d\nmodel: m\ntools:\n", []),
+        ("F-blank-entries", "name: F-blank-entries\ndescription: d\nmodel: m\ntools: Read, , Bash\n", []),
+        ("F-duplicate-tool", "name: F-duplicate-tool\ndescription: d\nmodel: m\ntools: Read, Read\n", []),
+        ("F-missing-tools", "name: F-missing-tools\ndescription: d\nmodel: m\n", ["frontmatter has no tools"]),
+        ("F-unknown-tool", "name: F-unknown-tool\ndescription: d\nmodel: m\ntools: Read, Nope\n",
+         ["unknown tool in tools: 'Nope'"]),
+        ("F-unknown-mcp-none", "name: F-unknown-mcp-none\ndescription: d\nmodel: m\ntools: Read, mcp-x\n",
+         ["unknown tool in tools: 'mcp-x'"]),
+    ]
+    failures: List[str] = []
+    agents = tmp / "agents"
+    for case_id, body, expected in cases:
+        try:
+            agents.mkdir(parents=True, exist_ok=True)
+            agent = agents / f"{case_id}.md"
+            agent.write_text(f"---\n{body}---\n", encoding="utf-8")
+            parsed = parse_frontmatter(agent.read_text(encoding="utf-8"))
+            if parsed is None:
+                raise ValueError("unparseable frontmatter")
+            found = _agent_tools_messages(parsed[0])
+            if found != expected:
+                failures.append(f"{case_id}: findings {found!r}, expected {expected!r}")
+        except Exception as error:  # a broken case must fail the self-test, not the lint
+            failures.append(f"{case_id}: exception {error}")
+    return failures
 
 
 def markdown_files(root: Path) -> list[Path]:

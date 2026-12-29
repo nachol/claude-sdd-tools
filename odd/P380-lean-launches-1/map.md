@@ -74,20 +74,23 @@ Every agent under `agents/` declares exactly the tools its own flows use, and th
 
 | ID | Outcome | Acceptance (one line) | Depends on | Status | Risk |
 |----|---------|-----------------------|------------|--------|------|
-| O-01 | The lint requires a `tools` line on every agent and rejects a missing or an unknown one | A self-test of the lint is red before the rule exists and green after; the three agents that already declare pass; the lint reports a missing `tools` line and an unknown tool name | — | pending | Low |
-| O-02 | The five tool-less agents declare the tools their flows use | Every agent has a `tools` line justified by its own flows; the lint passes; every existing lint contract and eval smoke case passes unchanged | O-01 | pending | Medium |
+| O-01 | The lint requires a `tools` line on every agent and rejects a missing or an unknown one, and all eight agents declare the tools their flows use | A self-test of the lint is red before the rule exists and green after; the lint reports a missing `tools` line and an unknown tool name; every agent declares its flow-derived tools; the lint passes; every existing lint contract and eval smoke case passes unchanged | — | delivered | Medium |
+| O-02 | The five tool-less agents declare the tools their flows use (merged into O-01) | Delivered by O-01: a two-slice cut deadlocks the gate — O-01 alone leaves the repo lint red, so O-01 could not merge and O-02 (dependent) never started | O-01 | dropped | Medium |
 
 ### 4.1 Requirements Traceability
 
 | Requirement of the item | Covered by |
 |-------------------------|------------|
 | Lint requires a `tools` line on every agent and rejects a missing or unknown one | O-01 |
-| Each of the five agents declares the tools it uses | O-02 |
-| Preserve every existing check and eval smoke case | O-01, O-02 |
+| Each of the five agents declares the tools it uses | O-01 |
+| Preserve every existing check and eval smoke case | O-01 |
 
 ## 5. Learnings Log
 
-_None yet._
+| Date | Outcome | Learning | Map change |
+|------|---------|----------|------------|
+| 2026-12-29 | O-01 | A two-slice cut (rule, then declarations) deadlocks the quality gate: the rule alone leaves the real-repo lint red, so the first outcome can never merge and the second never starts. The rule and the declarations must ship in one slice. | O-01 covers both; O-02 dropped |
+| 2026-12-29 | O-01 | Additive test cases added at Green silently drifted the card's stated case list; the card now names the full delivered set so the governing artifact stays the source of truth. | none |
 
 ## 6. Decision Log
 
@@ -97,6 +100,9 @@ _None yet._
 | D-2 | 2 | Which runway decisions must the map freeze? | Only the derivation rule of the tool lists (A-1); the lists themselves are deferred to the card | from-evidence | Frontmatter is cheap to reverse; the card reads the flows with the code in front of it |
 | D-3 | 3 | How is the goal sliced? | O-01 (lint requires the tools line, self-tested red first) then O-02 (the five declarations). The five are NOT split further: one discipline, one passing criterion | advisor-reviewed | The advisor confirmed the two-outcome cut and rejected splitting the five declarations; it required each list to be derived from the agent's actual tool calls and the broader list kept when in doubt |
 | D-4 | 2 | Must each declaration be justified? | Yes: the map requires each declared set to cover every tool call of the agent's own flows, verified against them; a denied call mid-delivery is the failure to avoid | advisor-reviewed | The advisor's condition for deferring the lists safely |
+| D-5 | deliver/O-01 | O-01 alone cannot pass its own gate: the rule makes the real-repo lint red, and O-02 (dependent) never starts — a deadlock | Merge O-01 and O-02 into one outcome that ships the rule and all eight declarations together; O-02 dropped as delivered by O-01 | advisor-reviewed | The advisor confirmed the merge: S-sized single slice, one passing criterion, consistent with the item and the gate |
+| D-6 | deliver/O-01 | Gate 1 — approve the O-01 card? | Approved with two edits: AC-6 names the full 8-path changed set (six implementation files + map.md + the card) and its red phase is recorded as Given-not-yet-true; Step 2 Done-when aligned to the same set | advisor-reviewed | The advisor challenged AC-6 (the map/card land in the same end-of-unit commit) and codified the AC-5 integration-property handling; no other concerns raised |
+| D-7 | deliver/O-01 | Gate 2 — which backlog changes to apply? | O-02 dropped (delivered by O-01); no other outcome changes; no runway/north-star changes | advisor-reviewed | The advisor confirmed the three proposed changes and that no requirement remains unmet; the next eligible item is the sibling P380-lean-launches-2, a separate backlog item |
 
 ## 7. Open Questions for the Requester
 
