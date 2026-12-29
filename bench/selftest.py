@@ -4252,8 +4252,7 @@ def case_verdict_table(case: Case) -> None:
     first fixed reason of the condition it cannot evaluate, `reject` when a condition fails and
     every earlier one holds, `keep` when all three hold; the verdict is always one of the fixed
     texts of 5.1, and the call never fails. The oracle is `_rule_verdict`, by hand, the cost cells
-    as `Decimal(repr(round(v, 2)))` (the printed cells, round half even), never the float
-    quotients."""
+    as `Decimal("%.2f" % v)` (the exact printed cells), never the float quotients."""
     bench = harness(case, "verdict", "render_report")
     fixed = {
         "baseline", "n/a", "keep", "reject",
