@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-morse",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["heldout_morse_encode.py", "heldout_morse_decode.py"]
+}
