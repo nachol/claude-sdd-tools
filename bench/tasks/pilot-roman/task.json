@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-roman",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["heldout_roman_values.py", "heldout_roman_errors.py"]
+}

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-token",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["heldout_token_sign.py", "heldout_token_verify.py"]
+}

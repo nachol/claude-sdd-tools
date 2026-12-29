@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-schedule",
+  "test_command": ["node", "--test", "{file}"],
+  "hidden_tests": ["heldout_schedule_merge.mjs", "heldout_schedule_slot.mjs"]
+}

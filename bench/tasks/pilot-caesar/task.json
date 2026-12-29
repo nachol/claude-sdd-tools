@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-caesar",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["heldout_caesar_text.py", "heldout_caesar_errors.py"]
+}

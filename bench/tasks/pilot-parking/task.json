@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-parking",
+  "test_command": ["python3", "-B", "-m", "unittest", "{file}"],
+  "hidden_tests": ["heldout_parking_fee.py", "heldout_parking_errors.py"]
+}

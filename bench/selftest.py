@@ -5294,6 +5294,22 @@ def case_reject_entry(case: Case) -> None:
 
 SHIPPED_TASKS = HERE / "tasks"
 NODE_SKIP = "skipped (node not found)"
+# The shipped set of card O-07 5.3: the three pilot tasks and the seven new ones.
+SHIPPED_TASK_IDS = (
+    "pilot-spans", "pilot-caesar", "pilot-fraction", "pilot-roman",          # 4 small
+    "pilot-ledger", "pilot-morse", "pilot-parking", "pilot-schedule",        # 4 medium
+    "pilot-holds", "pilot-token",                                            # 2 contract or security
+)
+# The three JavaScript tasks: their line is `ok` when this process finds node, else NODE_SKIP.
+SHIPPED_NODE_TASKS = frozenset(("pilot-fraction", "pilot-ledger", "pilot-schedule"))
+# J-3: the composition is pinned by this table, not by a `size` field in task.json.
+SHIPPED_SIZES = {
+    "pilot-spans": "small", "pilot-caesar": "small", "pilot-fraction": "small",
+    "pilot-roman": "small",
+    "pilot-ledger": "medium", "pilot-morse": "medium", "pilot-parking": "medium",
+    "pilot-schedule": "medium",
+    "pilot-holds": "contract-or-security", "pilot-token": "contract-or-security",
+}
 NODE_TEST = """import test from "node:test";
 import assert from "node:assert/strict";
 import { double } from "../double.mjs";
@@ -5343,10 +5359,52 @@ def case_check_shipped(case: Case) -> None:
     lines = check_lines(case, case.call(["check"], env={"PATH": path}), 0)
     check(tree_state(SHIPPED_TASKS) == before, "check changed the tasks folder")
     ledger = "ok" if shutil.which("node") else NODE_SKIP
-    for want in ("pilot-holds: ok", "pilot-ledger: " + ledger, "pilot-spans: ok"):
+    for name in SHIPPED_TASK_IDS:
+        want = name + ": " + (ledger if name in SHIPPED_NODE_TASKS else "ok")
         check(want in lines, f"no line {want!r} in {lines}")
     ids = [line.partition(": ")[0] for line in lines]
-    equal(ids, sorted(set(ids)), "ids of the lines")
+    equal(ids, sorted(SHIPPED_TASK_IDS), "ids of the lines")
+
+
+def case_shipped_tasks(case: Case) -> None:
+    # AC-2: in-process, the shipped tasks are read by the harness itself (card O-07 5.4).
+    bench = harness(case)
+    loaded: Dict[str, Any] = {}
+    for path in sorted(SHIPPED_TASKS.iterdir()):
+        if path.is_dir():
+            loaded[path.name] = bench.load_task(SHIPPED_TASKS, path.name)
+    equal(set(loaded), set(SHIPPED_TASK_IDS), "shipped task ids")
+    node = {name for name, task in loaded.items() if task.test_command[0] == "node"}
+    equal(node, set(SHIPPED_NODE_TASKS), "the node tasks")
+    equal(len(node), 3, "number of node tasks")
+    python = [name for name, task in loaded.items() if task.test_command[0] == "python3"]
+    equal(len(python), 7, "number of python3 tasks")
+    sizes = [SHIPPED_SIZES[name] for name in loaded]
+    equal(sizes.count("small"), 4, "small tasks")
+    equal(sizes.count("medium"), 4, "medium tasks")
+    equal(sizes.count("contract-or-security"), 2, "contract or security tasks")
+
+
+def case_shipped_failures(case: Case) -> None:
+    # AC-3: one new Python task is checked alone, and its failure path is real (card O-07 5.4).
+    source = SHIPPED_TASKS / "pilot-roman"
+    check(source.is_dir(), "the shipped task pilot-roman is missing")
+    env = {"PATH": str(case.sandbox()) + os.pathsep + os.environ.get("PATH", os.defpath)}
+    tasks = case.root / "tasks"
+    shutil.copytree(str(source), str(tasks / "pilot-roman"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    before = tree_state(tasks)
+    done = case.call(["check", "--tasks-dir", str(tasks)], env=env)
+    equal(check_lines(case, done, 0), ["pilot-roman: ok"], "untouched copy")
+    check(tree_state(tasks) == before, "check changed the one-task folder")
+    # start/ replaced by reference/: every hidden test now passes on start/.
+    shutil.rmtree(str(tasks / "pilot-roman" / "start"))
+    shutil.copytree(str(source / "reference"), str(tasks / "pilot-roman" / "start"))
+    before = tree_state(tasks)
+    done = case.call(["check", "--tasks-dir", str(tasks)], env=env)
+    lines = check_lines(case, done, 1)
+    equal(lines, ["pilot-roman: FAILED a hidden test passes on start/"], "failure line")
+    check(tree_state(tasks) == before, "check changed the one-task folder")
 
 
 def case_check_no_node(case: Case) -> None:
@@ -7098,6 +7156,8 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("reject-plugin-ref", case_reject_plugin_ref),
     ("reject-entry", case_reject_entry),
     ("check-shipped", case_check_shipped),
+    ("shipped-tasks", case_shipped_tasks),
+    ("shipped-failures", case_shipped_failures),
     ("check-no-node", case_check_no_node),
     ("check-failures", case_check_failures),
     ("run-no-node", case_run_no_node),

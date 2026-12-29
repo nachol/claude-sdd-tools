@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "pilot-fraction",
+  "test_command": ["node", "--test", "{file}"],
+  "hidden_tests": ["heldout_fraction_reduce.mjs", "heldout_fraction_errors.mjs"]
+}
