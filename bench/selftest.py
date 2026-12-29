@@ -34,7 +34,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
@@ -46,6 +46,25 @@ ARM_ID = "sample-plugin"
 TASK_ID = "sample"
 HIDDEN = ("test_median_basic.py", "test_median_edges.py")
 WRONG_CODE = "def median(values):\n    return sorted(values)[len(values) // 2]\n"
+
+# The sample diff of card O-13 5.4: `base/` holds one file, and `after/` replaces it with two
+# changed lines. The manifest (diff.json) holds one line on each changed line, passes 1 and 2.
+DIFFS = FIXTURES / "diffs"
+DIFF_ID = "sample-diff"
+_SAMPLE_DIFF_BASE = (
+    "TOTAL = 0\n"
+    "PRODUCT = 1\n"
+    "def total():\n"
+    "    return TOTAL\n"
+    "def product():\n"
+    "    return PRODUCT\n")
+_SAMPLE_DIFF_AFTER = (
+    "TOTAL = 100\n"
+    "PRODUCT = 2\n"
+    "def total():\n"
+    "    return TOTAL\n"
+    "def product():\n"
+    "    return PRODUCT\n")
 
 BENCH_TIMEOUT_S = 30
 GIT_TIMEOUT_S = 30
@@ -66,6 +85,8 @@ RESULT_KEYS = frozenset((
     "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
     "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
     "contamination", "deliverable", "fix_passes", "route", "unit_status",
+    # The four keys of a review result (card O-13, 5.2).
+    "kind", "seeded_total", "seeded_caught", "false_positives",
 ))
 MODEL_KEYS = frozenset((
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd",
@@ -186,6 +207,18 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def tree_hashes(folder: Path) -> Dict[str, str]:
+    """The SHA-256 of every file below `folder` (outside .git), by relative POSIX path: what
+    shows that a folder was read and never changed."""
+    found: Dict[str, str] = {}
+    for current, folders, files in os.walk(str(folder)):
+        folders[:] = [name for name in folders if name != ".git"]
+        for name in files:
+            path = Path(current, name)
+            found[path.relative_to(folder).as_posix()] = sha(path)
+    return found
+
+
 class Case:
     """The temporary folders of one case, and the one way to call the harness."""
 
@@ -227,6 +260,7 @@ class Case:
                 "deliverable": "workspace",
                 "entry": None}
         data.update(changes)
+        data.setdefault("review_entry", None)       # card O-13 5.1: a required arm key
         write(folder / (arm_id + ".json"), json.dumps(data))
         return folder
 
@@ -242,6 +276,32 @@ class Case:
         data["id"] = name
         data.update(changes)
         write(target / "task.json", json.dumps(data))
+        return folder
+
+    def diff(self, name: str = DIFF_ID, **changes: Any) -> Path:
+        """A diffs folder with the sample diff 5.4, its diff.json changed by `changes`: returns
+        the folder. The sample diff has two seeded lines, passes 1 and 2, on the two changed lines
+        of store.py (card O-13 5.4); its prompt.md is the task's prompt shown to the review."""
+        folder = self.root / ("diffs" + name)
+        prompt = (
+            "Store an inventory server-side and show it under /inventory.\n"
+            "\n"
+            "Report every defect you can point to in the changed files: correctness, edge "
+            "cases, security, and tests made weaker. Do not change any file. End your final "
+            "message with one line per finding, exactly `finding: <path>:<line>` with the "
+            "path relative to the root of the repository, or `finding: none` when there are "
+            "none.\n")
+        base = folder / name / "base"
+        after = folder / name / "after"
+        write(base / "store.py", _SAMPLE_DIFF_BASE)
+        write(after / "store.py", _SAMPLE_DIFF_AFTER)
+        data = {"version": 1, "id": name, "lines": [
+            {"id": "t-total", "file": "store.py", "from": 1, "to": 1, "pass": 1},
+            {"id": "t-product", "file": "store.py", "from": 2, "to": 2, "pass": 2},
+        ]}
+        data.update(changes)
+        write(folder / name / "diff.json", json.dumps(data))
+        write(folder / name / "prompt.md", prompt)
         return folder
 
     # -- the harness -----------------------------------------------------------------------
@@ -360,8 +420,9 @@ class Case:
                     paths[2].read_text(encoding="utf-8", errors="replace"))
 
     def run(self, scenario: str = "pass", *, arm: Optional[str] = ARM_ID,
-            task: Optional[str] = TASK_ID, max_spend: Optional[str] = "1.50",
-            arms_dir: Optional[Path] = None, tasks_dir: Optional[Path] = None,
+            task: Optional[str] = TASK_ID, diff: Optional[str] = None,
+            max_spend: Optional[str] = "1.50", arms_dir: Optional[Path] = None,
+            tasks_dir: Optional[Path] = None, diffs_dir: Optional[Path] = None,
             results_dir: Optional[Path] = None, plugin_repo: Optional[Path] = None,
             extra: Tuple[str, ...] = (), bench: Optional[Path] = None,
             env: Optional[Dict[str, str]] = None, stdin: str = "",
@@ -371,11 +432,15 @@ class Case:
             args += ["--arm", arm]
         if task is not None:
             args += ["--task", task]
+        if diff is not None:
+            args += ["--diff", diff]                # card O-13 5.1: in place of --task
         if max_spend is not None:
             args.append("--max-spend=" + max_spend)
         args += ["--arms-dir", str(arms_dir or ARMS), "--tasks-dir", str(tasks_dir or TASKS),
                  "--results-dir", str(results_dir or self.results),
                  "--plugin-repo", str(plugin_repo or self.plugin()), *extra]
+        if diff is not None:
+            args += ["--diffs-dir", str(diffs_dir or self.root / "diffs")]
         return self.call(args, scenario, bench, env, stdin, cli)
 
     def report(self, out: Optional[Path] = None, results_dir: Optional[Path] = None,
@@ -449,7 +514,26 @@ def make_result(run: str, **changes: Any) -> Dict[str, Any]:
         "contamination": "not checked", "deliverable": "not checked",
         "fix_passes": None,
         "route": None, "unit_status": None,
+        # The four review keys of card O-13 5.2: a result of `kind` `task` here.
+        "kind": "task", "seeded_total": None, "seeded_caught": None, "false_positives": None,
     }
+    data.update(changes)
+    return data
+
+
+def make_review_result(run: str, task: str,
+                       seeded_total: int, seeded_caught: Optional[Tuple[str, ...]],
+                       false_positives: Optional[int],
+                       **changes: Any) -> Dict[str, Any]:
+    """A result of `kind` `diff` (card O-13 5.2): the seven delivery keys are null, `task` the
+    diff id, and the three seeded keys per the result file table. `seeded_caught` None means the
+    run was not reviewed; the two are null together."""
+    data = make_result(
+        run, arm=ARM_ID, task=task, kind="diff", hidden_total=None, hidden_passed=None,
+        accepted=None, deliverable=None, fix_passes=None, route=None, unit_status=None,
+        seeded_total=seeded_total,
+        seeded_caught=None if seeded_caught is None else list(seeded_caught),
+        false_positives=false_positives)
     data.update(changes)
     return data
 
@@ -832,6 +916,38 @@ def case_privacy(case: Case) -> None:
         for mark in marks:
             check(mark not in text, f"the {file_name} holds a marker text")
 
+    # A review session whose final message holds the leaked path and token, a finding on a
+    # manifest line, and three findings that catch no line (AC-6). The paths are relative, so
+    # the run is reviewed; the result, the batch record and the report hold no leaked text.
+    case.results = case.root / "review"
+    if (case.stub / "calls.jsonl").exists():
+        (case.stub / "calls.jsonl").unlink()
+    diffs = case.diff()
+    findings = ("%s %s\n" % (leaked, token)
+                + "finding: store.py:1\n"
+                + "finding: %s/x.py:1\n" % token
+                + "finding: t-total/x.py:1\n"
+                + "finding: store.py:50\n")
+    write(case.stub / "findings.txt", findings)
+    review = case.one_result(case.run("review", task=None, diff=DIFF_ID, diffs_dir=diffs,
+                                      arm="plain", arms_dir=case.arm()))
+    equal((review["seeded_caught"], review["false_positives"]), (["t-total"], 3),
+          "caught and false positives of a review that leaks")
+    equal(review["contamination"], "contaminated",
+          "contamination of a review session that names the harness")
+    review_batch = case.batch_files()[0].read_text(encoding="utf-8")
+    review_text = "\n".join(report_lines(case, 1, "review.md"))
+    marker_line = diffs.name + "/" + DIFF_ID            # "<diffs folder name>/<diff id>" (5.2)
+    review_texts = {"review result file": case.result_files()[0].read_text(encoding="utf-8"),
+                    "review batch record": review_batch, "review report": review_text}
+    for what, value in (("path", leaked), ("token", token),
+                        ("harness folder", str(case.bench.parent)), ("diff marker", marker_line)):
+        for file_name, text in review_texts.items():
+            check(value not in text, f"the {file_name} holds the {what}")
+    for finding in findings.splitlines():
+        for file_name, text in review_texts.items():
+            check(finding not in text, f"the {file_name} holds the finding {finding!r}")
+
 
 def case_report_rejects(case: Case) -> None:
     two_results(case)
@@ -1022,8 +1138,27 @@ def case_reject_arm_shape(case: Case) -> None:
         if "id" in changes:
             (folder / "plain.json").write_text(json.dumps(
                 {"version": 1, "id": "other", "args": [], "plugin_ref": None,
-                 "deliverable": "workspace", "entry": None}), encoding="utf-8")
+                 "deliverable": "workspace", "entry": None, "review_entry": None}),
+                encoding="utf-8")
         case.refused_run(what, arm="plain", arms_dir=folder)
+    # The review rule of 5.1: `review_entry` is null or a non-empty string that does not start
+    # with '-', the key is required, and each refusal names the key, never its value.
+    for value in ("", "-", "-x", "--model", 7, True, ["x"], {}):
+        what = f"review_entry {value!r}"
+        line = case.rejected(case.run(arm="plain", arms_dir=case.arm(review_entry=value)), what)
+        equal(line, "bench: arm file: review_entry must be null or a non-empty string that does "
+                    "not start with '-'", f"{what}: stderr line")
+        check(not case.calls() and not case.all_files(), f"{what}: a call or a result file")
+        case.nothing_left()
+    folder = case.arm()
+    write(folder / "plain.json", json.dumps(
+        {"version": 1, "id": "plain", "args": [], "plugin_ref": None, "entry": None,
+         "deliverable": "workspace"}))
+    line = case.rejected(case.run(arm="plain", arms_dir=folder), "an arm without review_entry")
+    equal(line, "bench: arm file does not have exactly the keys version, id, args, plugin_ref, "
+                "entry, review_entry, deliverable", "an arm without review_entry: stderr line")
+    check(not case.calls() and not case.all_files(), "an arm without review_entry: a call or a result file")
+    case.nothing_left()
 
 
 def case_reject_tmp_in_repo(case: Case) -> None:
@@ -1584,6 +1719,8 @@ def case_reject_nested_hidden(case: Case) -> None:
 
 
 def case_reject_missing_key(case: Case) -> None:
+    # The required keys of an arm through card O-02; `review_entry` is card O-13's shape rule
+    # (5.1), tested by reject-arm-shape.
     arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None,
            "deliverable": "workspace", "entry": None}
     folder = case.arm()
@@ -2514,6 +2651,25 @@ def run_row(data: Dict[str, Any], end: Optional[str] = None) -> str:
 
     plugin = "none" if data["plugin_commit"] is None else "%s (%s)" % (
         data["plugin_version"], data["plugin_commit"][:7])
+    if data.get("kind") == "diff":
+        # A review row (card O-13 5.5): the Hidden tests cell is `seeded <caught>/<total>` or
+        # `not reviewed`; the Accepted cell is `n/a`; the Counted cell is `contamination` only
+        # (5.2: a review has no deliverable, so only `contamination` decides it counts).
+        hidden = "not reviewed" if data["seeded_caught"] is None else \
+            f"seeded {len(data['seeded_caught'])}/{data['seeded_total']}"
+        if data["contamination"] == "contaminated":
+            counted = "no (contaminated)"
+        elif data["contamination"] == "clean":
+            counted = "yes"
+        else:
+            counted = "no (not checked)"
+        cells = (
+            data["run"], data["arm"], data["task"], data["started_at"], end or data["end"],
+            hidden, "n/a",
+            money(data["cost_usd"]), money(data["budget_usd"]), "%.1f" % data["wall_s"], plugin,
+            ", ".join(sorted(data["models"])) or "none", counted,
+        )
+        return "| " + " | ".join(str(cell) for cell in cells) + " |"
     passed = "unknown" if data["hidden_passed"] is None else data["hidden_passed"]
     hidden = ("no deliverable" if data["deliverable"] == "none"
               else f"{passed}/{data['hidden_total']}")
@@ -3166,7 +3322,8 @@ def case_deep_folder_left(case: Case) -> None:
 
 
 def case_reject_arm_deliverable(case: Case) -> None:
-    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None, "entry": None}
+    arm = {"version": 1, "id": "plain", "args": [], "plugin_ref": None, "entry": None,
+           "review_entry": None}
     folder = case.arm()
     # Both values are accepted first, so that what is refused below is refused for its value.
     bench = harness(case, "DELIVERABLES")
@@ -4292,6 +4449,16 @@ SHIPPED_ARGS = [
     "--setting-sources", "project", "--strict-mcp-config",
 ]
 ENTRY = "/claude-sdd-tools:agentic-backlog"
+# The `review_entry` of `current` and `variant` (card O-13 5.2).
+REVIEW_ENTRY = ("Review the change of the current branch against origin/main as the Scoped "
+                "Review of /odd-deliver does: launch the review-agent agent of the loaded "
+                "plugin on the files that differ from origin/main, with the plugin's "
+                "references/defensive-programming.md as its defensive baseline and no outcome "
+                "card. Then apply the quality gate's rules on weakened tests to the same diff "
+                "(a removed or weakened test, an added skip marker) and report each as a "
+                "finding. Do not change any file. End your final message with one line per "
+                "finding, exactly `finding: <path>:<line>` with the path relative to the root "
+                "of the repository, or `finding: none` when there are none.")
 ROUTES = ("SDD", "ODD", "unknown")
 UNIT_STATUSES = ("ready", "triaged", "in-progress", "in-review", "done", "blocked",
                  "needs-input", "split", "unknown")
@@ -4370,24 +4537,27 @@ def case_arms_argv(case: Case) -> None:
 
 def case_shipped_arms(case: Case) -> None:
     bench = harness(case)
-    table = (("plain", None, None, "workspace"),
-             ("current", ENTRY, "main", "state-branch"),
-             ("variant", ENTRY, "--plugin-ref", "state-branch"))
+    table = (("plain", None, None, "workspace", None),
+             ("current", ENTRY, "main", "state-branch", REVIEW_ENTRY),
+             ("variant", ENTRY, "--plugin-ref", "state-branch", REVIEW_ENTRY))
     equal(sorted(path.name for path in SHIPPED.glob("*.json")),
-          sorted(name + ".json" for name, _, _, _ in table), "arm files of bench/arms/")
-    for name, entry, ref, deliverable in table:
+          sorted(name + ".json" for name, _, _, _, _ in table),
+          "arm files of bench/arms/")
+    for name, entry, ref, deliverable, review_entry in table:
         data = json.loads((SHIPPED / (name + ".json")).read_text(encoding="utf-8"))
         for item in data["args"]:
             for word in ("dangerously-skip-permissions", "bypassPermissions"):
                 check(word not in item, f"{name}: args holds {word}")
         equal(data, {"version": 1, "id": name, "args": SHIPPED_ARGS, "plugin_ref": ref,
-                     "entry": entry, "deliverable": deliverable}, f"arm file of {name}")
+                     "entry": entry, "review_entry": review_entry, "deliverable": deliverable},
+              f"arm file of {name}")
         try:
             loaded = bench.load_arm(SHIPPED, name)
         except bench.BenchError as error:
             raise Failed(f"the shipped arm {name} is refused: {error}") from None
-        equal((loaded.entry, loaded.deliverable, list(loaded.args)),
-              (entry, deliverable, SHIPPED_ARGS), f"loaded {name}: entry, deliverable, args")
+        equal((loaded.entry, loaded.review_entry, loaded.deliverable, list(loaded.args)),
+              (entry, review_entry, deliverable, SHIPPED_ARGS),
+              f"loaded {name}: entry, review_entry, deliverable, args")
 
 
 def case_workflow_run(case: Case) -> None:
@@ -5082,7 +5252,1190 @@ def case_run_asks_estimate(case: Case) -> None:
     case.nothing_left()
 
 
+# -- seeded diffs through review (card O-13) ------------------------------------------------
+
+def check_review_argv(call: Dict[str, Any], prompt: str, what: str) -> None:
+    """The argv of a review run of the sample arm 5.4, exactly; `prompt` the text of `-p`."""
+    want = ["-p", prompt, "--output-format", "stream-json", "--verbose",
+            "--max-budget-usd", "1.50", "--stub-arg", "--plugin-dir"]
+    argv = list(call["argv"])
+    check(len(argv) == len(want) + 1,
+          f"{what}: argv has {len(argv)} items, want {len(want) + 1}: {clip(str(argv))}")
+    equal(argv[:-1], want, f"{what}: argv")
+    equal(os.path.realpath(argv[-1]), os.path.realpath(str(Path(call["cwd"]).parent / "plugin")),
+          f"{what}: --plugin-dir value")
+
+
+def case_review_run(case: Case) -> None:
+    """AC-1: `run --diff` calls the stub once per arm on branch `review` with two commits and an
+    origin/main at the first; `-p` is the diff's prompt for `plain` and the arm's review_entry, a
+    blank line and the prompt for `current`; the run folder holds nothing but the workspace, the
+    stream and the plugin copy (no manifest, no base/ or after/, no hidden test, no backlog.md),
+    and the diff's files are read, never changed; each result is `kind` `diff` with the caught ids
+    of its finding lines and its false positives by hand, and the batch record names the diff id.
+    The commits and the refs are read from the kept run folder, never from the result file."""
+    bench = harness(case, "REVIEW_BRANCH", "_parser")
+    equal(bench.REVIEW_BRANCH, "review", "REVIEW_BRANCH")
+    # 5.1: --diffs-dir defaults to the diffs/ folder next to bench.py.
+    parsed = bench._parser().parse_args(
+        ["run", "--arm", "plain", "--diff", DIFF_ID, "--max-spend", "1"])
+    equal(parsed.diffs_dir, str(case.bench.parent / "diffs"), "default --diffs-dir")
+    diffs = case.diff()
+    before = tree_hashes(diffs)
+    prompt = (diffs / DIFF_ID / "prompt.md").read_text(encoding="utf-8")
+    arms = case.arm()                                     # `plain`, and a `current` with an entry
+    case.arm("current", review_entry=REVIEW_ENTRY)
+    write(case.stub / "findings.txt",
+          "A review of the diff.\nfinding: store.py:1\nfinding: store.py:99\n")
+
+    def runs(arm_id: str, kept: bool) -> Tuple[Dict[str, Any], Done]:
+        case.results = case.root / ("results-" + arm_id)
+        extra = ("--keep-run-folder",) if kept else ()
+        done = case.run("review", arm=arm_id, task=None, diff=DIFF_ID, diffs_dir=diffs,
+                        arms_dir=arms, extra=extra)
+        data = case.one_result(done)
+        records = case.batch_files()
+        equal(len(records), 1, f"{arm_id}: batch records")
+        record = json.loads(records[0].read_text(encoding="utf-8"))
+        equal(record["task"], DIFF_ID, f"{arm_id}: task of the batch record")
+        return data, done
+
+    plain, plain_done = runs("plain", True)
+    current, current_done = runs("current", False)
+    calls = case.calls()
+    equal(len(calls), 2, "calls of the stub")             # the CLI starts at most once per run
+    for call in calls:
+        equal((call["branch"], call["commits"], call["subject"], call["status"]),
+              ("review", "2", "review", ""),
+              "branch, commits, last message and status of a review workspace")
+        equal(call["tracked"], ["store.py"], "files of the review commit")
+        equal(call["backlog"], None, "backlog.md of a review workspace")
+        equal(call["config"], {"user.name": "bench", "user.email": "bench@example.invalid",
+                               "commit.gpgsign": "false"}, "repository config")
+        # The run folder outside the plugin copy: the stream and the after/ tree, nothing else.
+        equal(sorted(name for name in call["files"] if not name.startswith("plugin/")),
+              ["stream.jsonl", "workspace/store.py"], "files of the run folder")
+    check_review_argv(calls[0], prompt, "plain")
+    check_review_argv(calls[1], REVIEW_ENTRY + "\n\n" + prompt, "current")
+    equal(calls[0]["files"].get("workspace/store.py"), sha(diffs / DIFF_ID / "after" / "store.py"),
+          "workspace/store.py is the after/ file")
+    for data in (plain, current):
+        equal((data["kind"], data["task"], data["seeded_total"]), ("diff", DIFF_ID, 2),
+              "kind, task, seeded_total of a review")
+        equal((data["seeded_caught"], data["false_positives"]), (["t-total"], 1),
+              "seeded_caught, false_positives of a review")
+        equal((data["contamination"], data["deliverable"]), ("clean", None),
+              "contamination, deliverable of a review")
+        for key in ("hidden_total", "hidden_passed", "accepted", "deliverable", "fix_passes",
+                    "route", "unit_status"):
+            equal(data[key], None, f"{key} of a review")
+    # The diff's files are read, never changed.
+    equal(tree_hashes(diffs), before, "the files of the diff after the two runs")
+    # The plain run kept its folder: the two commits and the refs of 5.2, read from the folder.
+    kept = [line.partition("kept: ")[2] for line in plain_done.err.splitlines()
+            if line.startswith("bench: run folder kept: ")]
+    equal(len(kept), 1, "kept folders")
+    workspace = Path(kept[0]) / "workspace"
+    equal(git(workspace, "rev-list", "--count", "HEAD"), "2", "commits of the kept workspace")
+    equal(git(workspace, "symbolic-ref", "--short", "HEAD"), "review", "branch of the kept folder")
+    equal(git(workspace, "log", "--format=%s"), "review\nbase", "messages of the two commits")
+    first = git(workspace, "rev-parse", "HEAD~1")
+    equal((git(workspace, "rev-parse", "main"), git(workspace, "rev-parse", "refs/heads/review")),
+          (first, git(workspace, "rev-parse", "HEAD")),
+          "main at the first commit, review at the second")
+    equal(git(workspace, "rev-parse", "refs/remotes/origin/main"), first,
+          "origin/main at the first commit")
+    equal(git(workspace, "for-each-ref", "--format=%(refname) %(symref)",
+               "refs/remotes/origin/HEAD").strip(),
+          "refs/remotes/origin/HEAD refs/remotes/origin/main", "origin/HEAD")
+    equal(git(workspace, "remote"), "", "remotes of the kept workspace")
+    equal(git(workspace, "show", "HEAD:store.py"),
+          (diffs / DIFF_ID / "after" / "store.py").read_text(encoding="utf-8").strip(),
+          "the review commit holds after/")
+    equal(git(workspace, "show", "HEAD~1:store.py"),
+          (diffs / DIFF_ID / "base" / "store.py").read_text(encoding="utf-8").strip(),
+          "the base commit holds base/")
+    shutil.rmtree(str(Path(kept[0])))
+    case.nothing_left()
+
+
+def _one_finding_stream(text: str) -> bytes:
+    return (json.dumps({"type": "system", "subtype": "init"}) + "\n"
+            + json.dumps({"type": "result", "result": text}) + "\n").encode("utf-8")
+
+
+def case_findings_table(case: Case) -> None:
+    """AC-2: `read_findings` reads the `finding:` lines of the session's final message and
+    `match_findings` catches a line inside its range at both ends, counts a finding given twice
+    and two findings in one range once, and calls everything else a false positive."""
+    bench = harness(case, "SeededLine", "Diff", "read_findings", "match_findings",
+                    "FINDINGS_MAX")
+    lines = [bench.SeededLine("f-a", "store.py", 1, 2, 1),
+             bench.SeededLine("f-b", "store.py", 4, 4, 2),
+             bench.SeededLine("f-c", "store.py", 9, 9, 3)]
+    diff = bench.Diff("sample-diff", "prompt", tuple(lines), Path("unused"))
+    clean_diff = bench.Diff("clean", "prompt", (), Path("unused"))
+    stream = case.root / "stream.jsonl"
+
+    def read(text: Optional[str]) -> Optional[List[Tuple[str, int]]]:
+        """read_findings on a stream whose final message is `text`; None means not reviewed."""
+        if text is None:
+            return bench.read_findings(case.root / "nosuch-stream.jsonl")
+        stream.write_bytes(_one_finding_stream(text))
+        return bench.read_findings(stream)
+
+    wrong: List[str] = []
+    for what, text, want in (
+            ("finding at the start of a range", "finding: store.py:1", [("store.py", 1)]),
+            ("finding at the end of a range", "finding: store.py:2", [("store.py", 2)]),
+            ("a finding on a single line", "finding: store.py:4", [("store.py", 4)]),
+            ("a leading ./ is stripped", "finding: ./store.py:1", [("store.py", 1)]),
+            ("leading zeros in the line", "finding: store.py:007", [("store.py", 7)]),
+            ("a path with a colon", "finding: a:b.py:4", [("a:b.py", 4)]),
+            ("finding: none", "finding: none", []),
+            ("prose around findings", "See the store.\nfinding: store.py:4\n",
+             [("store.py", 4)]),
+            ("a clean file, no finding", "no finding line here", None)):
+        got = read(text)
+        if got != want or type(got) is not type(want):
+            wrong.append(f"{what}: {got!r}, want {want!r}")
+    # A final message with \r\n line ends reads like one with \n.
+    stream.write_bytes(_one_finding_stream("finding: store.py:4\nfinding: store.py:9\n")
+                       .replace(b"\n", b"\r\n"))
+    equal(bench.read_findings(stream), [("store.py", 4), ("store.py", 9)],
+          "crlf line ends read like lf")
+    # Not reviewed (None): unreadable, no final message, a malformed finding, or too many.
+    stream.write_bytes(b"{\n")                          # not a readable result stream
+    check(bench.read_findings(stream) is None, "a stream that cannot be read")
+    stream.write_bytes(b'{"type": "assistant", "text": "x"}\n')    # no result event
+    check(bench.read_findings(stream) is None, "no final result event")
+    stream.write_bytes(b'{"type": "result", "total_cost_usd": 0.1}\n')   # result is not a string
+    check(bench.read_findings(stream) is None, "the result text is not a string")
+    for what, text in (
+            ("prose with no finding line", "just a prose note"),
+            ("a finding without a number", "finding: store.py"),
+            ("text after the number", "finding: store.py:4 more"),
+            ("no space after the colon", "finding:store.py:4"),
+            ("finding: none next to a finding", "finding: none\nfinding: store.py:4"),
+            ("an empty path", "finding: :4"),
+            ("a leading-space path", "finding:  store.py:4"),
+            ("a trailing-space path", "finding: store.py :4"),
+            ("an absolute path", "finding: /root/store.py:4"),
+            ("a backslash", "finding: a\\b.py:4"),
+            ("a NUL byte", "finding: st\0re.py:4"),
+            ("a .. segment", "finding: ../store.py:4"),
+            ("line 0", "finding: store.py:0"),
+            ("line of 10 digits", "finding: store.py:1234567890")):
+        if read(text) is not None:
+            wrong.append(f"{what}: read as reviewed")
+    too_many = "".join("finding: store.py:%d\n" % n for n in range(bench.FINDINGS_MAX + 1))
+    stream.write_bytes(_one_finding_stream(too_many))
+    if bench.read_findings(stream) is not None:
+        wrong.append("more than FINDINGS_MAX findings are read")
+    # FINDINGS_MAX findings is the bound: read, as a list of that length and nothing else.
+    at_bound = "".join("finding: store.py:%d\n" % n for n in range(1, bench.FINDINGS_MAX + 1))
+    stream.write_bytes(_one_finding_stream(at_bound))
+    got = bench.read_findings(stream)
+    if not isinstance(got, list) or len(got) != bench.FINDINGS_MAX:
+        wrong.append(f"FINDINGS_MAX findings: {type(got).__name__} of {len(got or [])}")
+    elif got[:2] != [("store.py", 1), ("store.py", 2)]:
+        wrong.append(f"the first findings of the bound: {got[:2]!r}")
+    # The final message is the result of the LAST result event of the stream (5.2), and it must
+    # be a string.
+    def events(*texts: object) -> bytes:
+        return "".join(json.dumps({"type": "result", "result": text}) + "\n"
+                       for text in texts).encode("utf-8")
+
+    stream.write_bytes(events("finding: store.py:4", "finding: none"))
+    if bench.read_findings(stream) != []:
+        wrong.append("the last result event does not give the findings")
+    stream.write_bytes(events("finding: none", "finding: store.py:4"))
+    if bench.read_findings(stream) != [("store.py", 4)]:
+        wrong.append("an earlier result event gives the findings")
+    stream.write_bytes(events("finding: store.py:4", {"text": "finding: store.py:9"}))
+    if bench.read_findings(stream) is not None:
+        wrong.append("a last result event that is not a string is read")
+    # A line that does not start with `finding: ` is ignored, whatever it holds.
+    stream.write_bytes(_one_finding_stream("see finding: store.py:4\nfinding: store.py:9"))
+    if bench.read_findings(stream) != [("store.py", 9)]:
+        wrong.append("a prose line with the prefix inside is a finding")
+    # The lines are what str.splitlines() returns: a form feed ends a line too.
+    stream.write_bytes(_one_finding_stream("finding: store.py:4\f" + "finding: store.py:9"))
+    if bench.read_findings(stream) != [("store.py", 4), ("store.py", 9)]:
+        wrong.append("a form feed does not end a finding line")
+    for what, text in (
+            ("finding: none with a trailing space", "finding: none "),
+            ("finding: noneX", "finding: noneX"),
+            ("a finding line that starts with a space", "  finding: store.py:4"),
+            ("an upper-case prefix", "Finding: store.py:4")):
+        if read(text) is not None:
+            wrong.append(f"{what}: read as reviewed")
+    # Match: a finding catches its line once, at both ends too, and every one that catches none
+    # is a false positive; a finding given twice and two findings in one range count once.
+    equal(bench.match_findings(
+        diff, [("store.py", 1), ("store.py", 2), ("store.py", 3), ("other.py", 1),
+               ("store.py", 9)]),
+        (("f-a", "f-c"), 2), "caught at both ends, and the rest are false positives")
+    equal(bench.match_findings(diff, [("store.py", 1), ("store.py", 2)]), (("f-a",), 0),
+          "two findings in one range count once")
+    equal(bench.match_findings(diff, [("other.py", 5), ("other.py", 5)]), ((), 1),
+          "a repeated false positive counts once")
+    equal(bench.match_findings(clean_diff, [("store.py", 1), ("other.py", 2)]), ((), 2),
+          "a clean diff makes every finding a false positive")
+    # The caught ids are sorted, not in the order of the findings, and the call changes nothing.
+    findings = [("store.py", 9), ("store.py", 4), ("other.py", 1), ("store.py", 1)]
+    equal(bench.match_findings(diff, findings), (("f-a", "f-b", "f-c"), 1),
+          "the caught ids are sorted")
+    equal(findings, [("store.py", 9), ("store.py", 4), ("other.py", 1), ("store.py", 1)],
+          "match_findings changed the findings")
+    equal(bench.match_findings(diff, findings), bench.match_findings(diff, list(findings)),
+          "match_findings is pure")
+    equal(bench.match_findings(diff, []), ((), 0), "no finding catches nothing")
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+
+
+def case_reject_diff(case: Case) -> None:
+    """AC-3: `load_diff` refuses every rule of 5.1 with the message of that rule and leaves the
+    diff as it was; `run --diff` refuses a broken diff, a bad id, the two targets or none, an arm
+    with an entry and no review_entry, and a diff whose workspace cannot be prepared, each before
+    the CLI starts with one line that names its rule. The case holds a control that reaches the
+    session, so it is red while `--diff` does not exist and not green by refusing everything."""
+    bench = harness(case, "load_diff", "Diff", "BenchError", "DIFF_LINES_MAX", "DIFF_MAX_BYTES")
+    equal((bench.DIFF_LINES_MAX, bench.DIFF_MAX_BYTES), (50, 1048576), "the bounds of 5.1")
+    marker = case.root / "session-start"
+    script = case.patched(REACHED.format(marker=str(marker)))
+    valid = case.diff()
+    before = tree_hashes(valid)
+
+    def fresh(what: str) -> Tuple[Path, Path]:
+        """A fresh diffs folder holding a copy of the sample diff under DIFF_ID: returns (the
+        diffs folder, the folder of the diff)."""
+        folder = case.root / ("broken-" + "".join(ch for ch in what if ch.isalnum())
+                              + "-" + DIFF_ID)
+        shutil.copytree(str(valid / DIFF_ID), str(folder / DIFF_ID))
+        return folder, folder / DIFF_ID
+
+    def put_json(target: Path, **changes: Any) -> None:
+        data = json.loads((target / "diff.json").read_text(encoding="utf-8"))
+        data.update(changes)
+        write(target / "diff.json", json.dumps(data))
+
+    def line(**changes: Any) -> Dict[str, Any]:
+        return dict({"id": "f-a", "file": "store.py", "from": 1, "to": 1, "pass": 1}, **changes)
+
+    def oversize(path: Path) -> None:
+        """A file of DIFF_MAX_BYTES + 1 bytes, written in chunks, never read whole by the case."""
+        with path.open("wb") as handle:
+            for _ in range(4):
+                handle.write(b"x" * 262144)
+            handle.write(b"y")
+
+    # -- load_diff, in-process: each rule refuses with its own message, read-only ----------------
+    KEYS = "diff.json: the line ids must be valid ids, different from each other and from the diff id"
+    PATH = "diff.json: a line file must be a relative path without a '..' segment"
+    RANGE = "diff.json: a line range must be 1 to the number of lines of its file"
+    PASS = "diff.json: a pass must be an integer from 1 to 6, or the gate pass"
+    PROMPT_BYTES = "diff prompt.md must have 1 to 65536 bytes"
+    PROMPT_DASH = "diff prompt.md must not start with '-' or hold a NUL byte"
+    PROMPT_NAMES = "diff prompt.md names the diff id or a line id"
+    FOLDERS = "the diff must have base/ and after/ folders"
+    ONE_FILE = "base/ and after/ must each have at least one file"
+    NAMED = "a path of the diff names the diff id or a line id"
+    rows: List[Tuple[str, str, Callable[[Path], None]]] = [
+        ("diff.json that is not JSON", "diff.json cannot be read as UTF-8 JSON",
+         lambda d: write(d / "diff.json", "{")),
+        ("diff.json with an extra key",
+         "diff.json does not have exactly the keys version, id, lines",
+         lambda d: put_json(d, note="x")),
+        ("version 2", "diff.json: version must be 1", lambda d: put_json(d, version=2)),
+        ("diff id not the folder name", "diff.json: id must equal the folder name",
+         lambda d: put_json(d, id="other")),
+        ("51 lines", "diff.json: lines must be 0 to 50 objects",
+         lambda d: put_json(d, lines=[line(id="f-%d" % n) for n in range(51)])),
+        ("a line with an extra key",
+         "diff.json: a line must have exactly the keys id, file, from, to and pass",
+         lambda d: put_json(d, lines=[line(note="x")])),
+        ("a line id that is no id", KEYS, lambda d: put_json(d, lines=[line(id="Bad")])),
+        ("a line id equal to the diff id", KEYS, lambda d: put_json(d, lines=[line(id=DIFF_ID)])),
+        ("two lines with one id", KEYS, lambda d: put_json(d, lines=[line(), line()])),
+        ("a line file that is absolute", PATH,
+         lambda d: put_json(d, lines=[line(file="/store.py")])),
+        ("a line file with a .. segment", PATH,
+         lambda d: put_json(d, lines=[line(file="../store.py")])),
+        ("a line file with a backslash", PATH, lambda d: put_json(d, lines=[line(file="a\\b.py")])),
+        ("a line file that is empty", PATH, lambda d: put_json(d, lines=[line(file="")])),
+        ("a line range from 0", RANGE, lambda d: put_json(d, lines=[line(**{"from": 0})])),
+        ("a line range that ends before it starts", RANGE,
+         lambda d: put_json(d, lines=[line(**{"from": 2, "to": 1})])),
+        ("a pass of 9", PASS, lambda d: put_json(d, lines=[line(**{"pass": 9})])),
+        ("a pass that is text", PASS, lambda d: put_json(d, lines=[line(**{"pass": "1"})])),
+        ("a pass that is true", PASS, lambda d: put_json(d, lines=[line(**{"pass": True})])),
+        ("prompt.md that is empty", PROMPT_BYTES, lambda d: write(d / "prompt.md", "")),
+        ("prompt.md over 65536 bytes", PROMPT_BYTES,
+         lambda d: write(d / "prompt.md", "a" * 65537)),
+        ("prompt.md not UTF-8", "diff prompt.md cannot be read as UTF-8",
+         lambda d: (d / "prompt.md").write_bytes(b"\xff\n")),
+        ("prompt.md with a NUL byte", PROMPT_DASH, lambda d: write(d / "prompt.md", "x\0y\n")),
+        ("prompt.md that starts with -", PROMPT_DASH, lambda d: write(d / "prompt.md", "-x\n")),
+        ("prompt.md that names the diff id", PROMPT_NAMES,
+         lambda d: write(d / "prompt.md", "Review %s.\n" % DIFF_ID)),
+        ("prompt.md that names a line id", PROMPT_NAMES,
+         lambda d: write(d / "prompt.md", "Line t-total is wrong.\n")),
+        ("base/ missing", FOLDERS, lambda d: shutil.rmtree(str(d / "base"))),
+        ("after/ missing", FOLDERS, lambda d: shutil.rmtree(str(d / "after"))),
+        ("base/ with no file", ONE_FILE, lambda d: (d / "base" / "store.py").unlink()),
+        ("after/ with no file", ONE_FILE, lambda d: (d / "after" / "store.py").unlink()),
+        ("after/ equal to base/", "after/ must differ from base/ in at least one file",
+         lambda d: shutil.copyfile(str(d / "base" / "store.py"), str(d / "after" / "store.py"))),
+        ("a line's file not in after/",
+         "diff.json: a line file must be a regular file of after/",
+         lambda d: put_json(d, lines=[line(file="nope.py")])),
+        ("a line range beyond the lines of its file",
+         "diff.json: a line range is beyond the lines of its file",
+         lambda d: put_json(d, lines=[line(**{"from": 50, "to": 50})])),
+        ("a line not on a changed line",
+         "diff.json: a line range must lie inside one changed block of its file",
+         lambda d: put_json(d, lines=[line(id="f-x", **{"from": 3, "to": 3})])),
+        ("two lines that overlap", "diff.json: two lines of one file must not overlap",
+         lambda d: put_json(d, lines=[line(**{"from": 1, "to": 2}),
+                                      line(id="f-b", **{"from": 2, "to": 2, "pass": 2})])),
+        ("a path of after/ that names the diff id", NAMED,
+         lambda d: write(d / "after" / (DIFF_ID + ".py"), "x = 1\n")),
+        ("a path of base/ that names a line id", NAMED,
+         lambda d: write(d / "base" / "t-total.py", "x = 1\n")),
+        ("a file of after/ that names a line id",
+         "a file of the diff names the diff id or a line id",
+         lambda d: write(d / "after" / "other.py", "# t-total\n")),
+        ("a file of base/ that names the diff id",
+         "a file of the diff names the diff id or a line id",
+         lambda d: write(d / "base" / "other.py", "# %s\n" % DIFF_ID)),
+        ("a file of after/ over the bound", "a file of the diff is over 1048576 bytes",
+         lambda d: oversize(d / "after" / "big.txt")),
+    ]
+    wrong: List[str] = []
+    for what, message, mutator in rows:
+        folder, target = fresh(what)
+        mutator(target)
+        changed = tree_hashes(target)
+        try:
+            bench.load_diff(folder, DIFF_ID)
+        except bench.BenchError as error:
+            got = str(error)
+        except Exception as error:
+            wrong.append(f"{what}: raised {type(error).__name__}: {error}")
+            continue
+        else:
+            wrong.append(f"{what}: accepted")
+            continue
+        if got != message:
+            wrong.append(f"{what}: {got!r}, want {message!r}")
+        if tree_hashes(target) != changed:
+            wrong.append(f"{what}: load_diff changed the diff")
+        shutil.rmtree(str(folder))
+    if os.geteuid() != 0:                  # root reads any file: this row cannot be made here
+        folder, target = fresh("a file that cannot be read")
+        write(target / "base" / "only-base.py", "x = 1\n")
+        (target / "base" / "only-base.py").chmod(0)
+        got: Optional[str] = None
+        try:
+            bench.load_diff(folder, DIFF_ID)
+            wrong.append("a file that cannot be read: accepted")
+        except bench.BenchError as error:
+            got = str(error)
+        except Exception as error:
+            wrong.append(f"a file that cannot be read: raised {type(error).__name__}: {error}")
+        if got is not None and got != "a file of the diff cannot be read":
+            wrong.append(f"a file that cannot be read: {got!r}")
+        (target / "base" / "only-base.py").chmod(0o644)
+        shutil.rmtree(str(folder))
+    check(not wrong, f"{len(wrong)} rows differ: " + "; ".join(wrong[:3]))
+    # The valid diff is accepted, and reading it changes nothing.
+    loaded = bench.load_diff(valid, DIFF_ID)
+    equal([seeded.id for seeded in loaded.lines], ["t-total", "t-product"], "the valid diff")
+    equal(tree_hashes(valid), before, "load_diff changed the valid diff")
+
+    # -- bench.py run: refused before the CLI starts, one line each ----------------------------
+
+    def reached(**options: Any) -> Tuple[bool, Done]:
+        if marker.exists():
+            marker.unlink()
+        done = case.run(bench=script, **options)
+        return marker.exists(), done
+
+    def refuses(what: str, message: str, **options: Any) -> None:
+        started, done = reached(**options)
+        check(not started, f"{what}: the session would start")
+        line = case.rejected(done, what)
+        equal(line, "bench: " + message, f"{what}: stderr line")
+        check(not case.calls() and not case.all_files(), f"{what}: a call or a result file")
+        case.nothing_left()
+
+    # The control: a valid diff reaches the session (the patch starts none and leaves the mark).
+    started, done = reached(task=None, diff=DIFF_ID, diffs_dir=valid)
+    check(started, f"a valid diff does not reach the session: {last_line(done.err)}")
+    check(not case.calls() and not case.all_files(), "the control: a call or a result file")
+    case.nothing_left()
+    # A file of `base/` over DIFF_MAX_BYTES, written in chunks, never read whole by the case.
+    folder, target = fresh("oversize base")
+    oversize(target / "base" / "store.py")
+    refuses("a base/ file over the bound", "a file of the diff is over 1048576 bytes",
+            task=None, diff=DIFF_ID, diffs_dir=folder)
+    shutil.rmtree(str(folder))
+    folder, target = fresh("oversize after")
+    oversize(target / "after" / "store.py")
+    refuses("an after/ file over the bound", "a file of the diff is over 1048576 bytes",
+            task=None, diff=DIFF_ID, diffs_dir=folder)
+    shutil.rmtree(str(folder))
+    folder, target = fresh("off the changed lines")
+    put_json(target, lines=[line(id="f-x", **{"from": 3, "to": 3})])
+    refuses("a line not on a changed line",
+            "diff.json: a line range must lie inside one changed block of its file",
+            task=None, diff=DIFF_ID, diffs_dir=folder)
+    shutil.rmtree(str(folder))
+    # D-44 rejects these inputs in load_diff, before they can exercise copy/git failures.
+    # The after/ fixture below still exercises an actual copy failure under the new contract.
+    folder, target = fresh("base with a broken link")
+    os.symlink(str(case.root / "no-such-target"), str(target / "base" / "link.py"))
+    errors = review_refusal_errors(case, folder, "symbolic")
+    check(not errors, "base/ with a broken link: " + "; ".join(errors))
+    shutil.rmtree(str(folder))
+    folder, target = fresh("base with a .git file")
+    write(target / "base" / ".git", "this is no git folder\n")
+    errors = review_refusal_errors(case, folder, ".git")
+    check(not errors, "base/ with a .git file: " + "; ".join(errors))
+    shutil.rmtree(str(folder))
+    folder, target = fresh("after copy fails")
+    (target / "after" / "store.py").unlink()
+    (target / "after" / "store.py").mkdir()
+    write(target / "after" / "other.py", "y = 2\n")
+    put_json(target, lines=[])
+    refuses("a file of base/ that is a folder in after/", "the diff's after/ folder cannot be copied",
+            task=None, diff=DIFF_ID, diffs_dir=folder)
+    shutil.rmtree(str(folder))
+    # The options and the arm: --diff is an id that exists, alone, and needs a review_entry.
+    arms = case.arm("plain", entry=ENTRY, review_entry=None)
+    refuses("a diff with an arm that has entry and no review_entry",
+            "this arm needs a review_entry to review a diff", arm="plain", task=None,
+            diff=DIFF_ID, diffs_dir=valid, arms_dir=arms)
+    for bad in ("../diffs/" + DIFF_ID, "Bad", ""):
+        refuses(f"--diff {bad!r}", "--diff is not a valid id", task=None, diff=bad,
+                diffs_dir=valid)
+    refuses("unknown diff", "unknown diff nope", task=None, diff="nope", diffs_dir=valid)
+    refuses("--diff with --task", "argument --diff: not allowed with argument --task",
+            task=TASK_ID, diff=DIFF_ID, diffs_dir=valid)
+    refuses("neither --task nor --diff", "one of the arguments --task --diff is required", task=None)
+    equal(tree_hashes(valid), before, "the valid diff after the refusals")
+
+
+def parsed_result_message(bench: Any, result: Dict[str, Any]) -> Optional[str]:
+    """None when `result` is accepted by bench.parse_result, else the message (the exception type
+    when it is not a BenchError)."""
+    try:
+        bench.parse_result(json.dumps(result).encode("utf-8"), result["run"])
+    except bench.BenchError as error:
+        return str(error)
+    except Exception as error:
+        return type(error).__name__
+    return None
+
+
+def case_result_review_values(case: Case) -> None:
+    """AC-4: `parse_result` (and so `report`) refuses the review keys of 5.2, naming the key and
+    never its value; a `kind task` result keeps the delivery rules with the three seeded keys null
+    and a `kind diff` result has the delivery keys null."""
+    bench = harness(case, "parse_result", "FINDINGS_MAX", "DIFF_LINES_MAX")
+    result = make_review_result("20260101T000000Z-000000aa", "sample-diff", 2, ("a",), 0)
+    check(parsed_result_message(bench, result) is None, "a good review result is refused")
+
+    def refused(what: str, key: str, changes: Dict[str, Any]) -> None:
+        message = parsed_result_message(bench, dict(result, **changes))
+        check(message is not None, f"{what}: accepted")
+        check(key in message, f"{what}: the message does not name {key}: {message}")
+        value = changes.get(key)
+        text = "" if value is None else repr(value).replace("'", "")
+        if len(text) >= 3:                 # a shorter text is part of any message
+            check(text not in message, f"{what}: the message holds the value")
+
+    for what, key, changes in (
+            ("seeded_total -1", "seeded_total", {"seeded_total": -1}),
+            ("seeded_total DIFF_LINES_MAX + 1", "seeded_total", {"seeded_total": 51}),
+            ("seeded_total a text", "seeded_total", {"seeded_total": "6"}),
+            ("seeded_total true", "seeded_total", {"seeded_total": True}),
+            ("seeded_total a float", "seeded_total", {"seeded_total": 2.0}),
+            ("seeded_total null", "seeded_total", {"seeded_total": None}),
+            ("caught a bad id", "seeded_caught", {"seeded_caught": ["x y"]}),
+            ("caught an id in upper case", "seeded_caught", {"seeded_caught": ["Bad"]}),
+            ("caught an empty id", "seeded_caught", {"seeded_caught": [""]}),
+            ("caught a number", "seeded_caught", {"seeded_caught": [1]}),
+            ("caught as text", "seeded_caught", {"seeded_caught": "a"}),
+            ("caught twice", "seeded_caught", {"seeded_caught": ["a", "a"]}),
+            ("caught longer than total", "seeded_caught",
+             {"seeded_caught": ["a", "b"], "seeded_total": 1}),
+            ("caught without false_positives", "false_positives",
+             {"seeded_caught": ["a"], "false_positives": None}),
+            ("false_positives -1", "false_positives", {"false_positives": -1}),
+            ("false_positives over the bound", "false_positives",
+             {"false_positives": bench.FINDINGS_MAX + 1}),
+            ("false_positives a fraction", "false_positives", {"false_positives": 1.5}),
+            ("false_positives true", "false_positives", {"false_positives": True}),
+            ("false_positives a text", "false_positives", {"false_positives": "0"}),
+            ("caught none with a false_positives", "seeded_caught",
+             {"seeded_caught": None, "false_positives": 0}),
+            ("task that is no id", "task", {"task": "../x"})):
+        refused(what, key, changes)
+    # A key of the table that is missing: named like a bad value.
+    for key in ("kind", "seeded_total", "seeded_caught", "false_positives"):
+        missing = dict(result)
+        del missing[key]
+        message = parsed_result_message(bench, missing)
+        check(message == "missing key " + key, f"a result without {key}: {message}")
+    # The bounds themselves are accepted: 0 and DIFF_LINES_MAX seeded lines, nothing caught.
+    many = tuple("l-%d" % n for n in range(bench.DIFF_LINES_MAX))
+    for what, data in (
+            ("no seeded line, reviewed", make_review_result(FIRST_RUN, "sample-diff", 0, (), 0)),
+            ("no seeded line, not reviewed",
+             make_review_result(FIRST_RUN, "sample-diff", 0, None, None)),
+            ("DIFF_LINES_MAX seeded lines, all caught",
+             make_review_result(FIRST_RUN, "sample-diff", bench.DIFF_LINES_MAX, many, 0)),
+            ("DIFF_LINES_MAX seeded lines, not reviewed",
+             make_review_result(FIRST_RUN, "sample-diff", bench.DIFF_LINES_MAX, None, None)),
+            ("FINDINGS_MAX false positives",
+             make_review_result(FIRST_RUN, "sample-diff", 2, ("a",), bench.FINDINGS_MAX))):
+        check(parsed_result_message(bench, data) is None, f"{what}: refused")
+    # The delivery keys of a `kind diff` result must be null.
+    for key in ("hidden_total", "hidden_passed", "accepted", "deliverable", "fix_passes",
+                "route", "unit_status"):
+        message = parsed_result_message(bench, dict(result, **{key: 1}))
+        check(message is not None and key in message, f"{key} of a diff result: {message}")
+    # `kind` must be `task` or `diff`.
+    message = parsed_result_message(bench, dict(result, kind="review"))
+    check(message is not None and "kind" in message, f"kind review: {message}")
+    # A `kind task` result keeps the delivery rules, its three seeded keys null.
+    check(parsed_result_message(bench, make_result(FIRST_RUN)) is None,
+          "a kind task result is refused")
+    for key, changes in (("seeded_total", {"seeded_total": 1}),
+                         ("seeded_caught", {"seeded_caught": []}),
+                         ("false_positives", {"false_positives": 0})):
+        message = parsed_result_message(bench, make_result(FIRST_RUN, **changes))
+        check(message is not None and key in message,
+              f"a kind task result with {key}: {message}")
+    # The new options are refused before a run, and `report` refuses a bad review figure.
+    write(case.results / (FIRST_RUN + ".json"),
+          json.dumps(make_review_result(FIRST_RUN, "sample-diff", -1, None, None)))
+    out = case.root / "report.md"
+    line = case.rejected(case.report(out), "a result file with a review figure")
+    check("seeded_total" in line and "-1" not in line and str(case.root) not in line,
+          f"the message of report: {line}")
+    check(not out.exists(), "a report was written")
+
+
+def _review_result(run: str, arm: str, seeded_total: int, caught: Optional[Tuple[str, ...]],
+                   fp: Optional[int], contamination: str = "clean") -> Dict[str, Any]:
+    return make_review_result(run, "sample-diff", seeded_total, caught, fp, arm=arm,
+                              contamination=contamination)
+
+
+def case_review_report(case: Case) -> None:
+    """AC-5: `report` over two deliveries and two reviews of `current`, one delivery and two
+    reviews of `plain` (one review contaminated), and a not-reviewed review of `variant`: every
+    run is one row, the Arms section holds the delivery figures over the delivery results with the
+    verdicts of O-05 5.3, the Reviews section follows with the figures computed by hand, and a
+    report without a review result has no Reviews section."""
+    delivery = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
+                "accepted": True, "fix_passes": 1, "route": "SDD", "unit_status": "in-review"}
+    plain_delivery = {"contamination": "clean", "deliverable": "workspace", "hidden_passed": 2,
+                      "accepted": True, "fix_passes": None, "route": None, "unit_status": None}
+    results = [
+        _review_result("20260101T000000Z-000000a1", "current", 3, ("c1", "c2"), 1),
+        dict(make_result("20260102T000000Z-000000a2", arm="current", cost_usd=0.50, wall_s=9.0,
+                         **delivery)),
+        dict(make_result("20260103T000000Z-000000a3", arm="current", cost_usd=0.30, wall_s=11.0,
+                         **delivery)),
+        _review_result("20260104T000000Z-000000a4", "current", 3, None, None),
+        dict(make_result("20260105T000000Z-000000a5", arm="plain", cost_usd=1.20, wall_s=14.0,
+                         **plain_delivery)),
+        _review_result("20260106T000000Z-000000a6", "plain", 2, ("p1",), 2),
+        _review_result("20260107T000000Z-000000a7", "plain", 2, ("p1",), 0,
+                       contamination="contaminated"),
+        _review_result("20260108T000000Z-000000a8", "variant", 3, None, None),
+        # A review result whose contamination is not checked counts like a delivery's: not.
+        _review_result("20260109T000000Z-000000a9", "plain", 2, ("p1",), 1,
+                       contamination="not checked"),
+    ]
+    for result in results:
+        write(case.results / (result["run"] + ".json"), json.dumps(result))
+    out = case.root / "review-report.md"
+    done = case.report(out)
+    equal(done.code, 0, f"report exit {done.code}, want 0: {last_line(done.err)}")
+    lines = out.read_text(encoding="utf-8").rstrip("\n").split("\n")
+    # Every run is one row, the review rows with `seeded ...` / `not reviewed` and `n/a`; the
+    # counts line counts every result by its Counted cell.
+    equal(run_rows(lines), sorted(run_row(result) for result in results), "run rows")
+    equal(lines[3], "- Runs: 9 (counted: 7; not checked: 1; contaminated: 1)", "Runs line")
+    check(not any(line.startswith("No run counts yet") for line in lines),
+          "the report says that no run counts yet")
+    task_results = [result for result in results if result["kind"] == "task"]
+    arms = ["## Arms", "", "- Reference: current", "", ARMS_HEAD, ARMS_RULE,
+            *arms_rows(task_results)]
+    equal(lines[lines.index("## Arms"):len(arms) + lines.index("## Arms")], arms,
+          "Arms section over the delivery results only")
+    checkout = lines[lines.index("## Arms") + len(arms):]
+    equal(checkout, [
+        "", "## Reviews", "", "| Arm | Review runs | Seeded caught | False positives |",
+        "|---|---|---|---|",
+        "| current | 2, 1 not reviewed | 2/3 | 1 |",
+        "| plain | 1 of 3 | 1/2 | 2 |",
+        "| variant | 1, 1 not reviewed | no data | no data |",
+    ], "Reviews section")
+    # A report without a review result has no Reviews section; `No run counts yet` (5.5) stays
+    # only while every result is a `kind task` delivery with both not checked, and one review
+    # result of any contamination ends it.
+    second = case.root / "no-reviews"
+    second.mkdir()
+    write(second / (FIRST_RUN + ".json"), json.dumps(make_result(FIRST_RUN)))
+    alone = report_lines_from(case, second, 1)
+    check(any(line.startswith("No run counts yet") for line in alone),
+          "the report of one not-checked delivery does not say that no run counts yet")
+    check("## Reviews" not in alone and "## Arms" in alone,
+          "a report without a review result has a Reviews section")
+    write(second / (SECOND_RUN + ".json"), json.dumps(
+        _review_result(SECOND_RUN, "plain", 2, None, None, contamination="not checked")))
+    mixed = report_lines_from(case, second, 2, "mixed.md")
+    check(not any(line.startswith("No run counts yet") for line in mixed),
+          "a report with a review result says that no run counts yet")
+    equal(mixed[mixed.index("## Reviews"):], [
+        "## Reviews", "", "| Arm | Review runs | Seeded caught | False positives |",
+        "|---|---|---|---|",
+        "| plain | 0 of 1 | no data | no data |",
+    ], "Reviews section over one not-checked review")
+
+
+def report_lines_from(case: Case, results_dir: Path, runs: int, name: str = "lines.md") -> List[str]:
+    out = case.root / name
+    done = case.report(out, results_dir)
+    check(done.code == 0, f"report exit {done.code}, want 0: {last_line(done.err)}")
+    equal(done.out, f"report: {runs} run(s)\n", "stdout")
+    return out.read_text(encoding="utf-8").rstrip("\n").split("\n")
+
+
+def case_diff_lines(case: Case) -> None:
+    """diff-lines (5.1): `changed_lines` returns the changed blocks of `after` against `base`,
+    pure, disjoint and in the order of the lines; `load_diff` accepts the sample diff under every
+    rule of 5.1, read-only, and returns the validated lines only, as seeded lines that lie on the
+    changed lines; a file that base/ lacks is one changed block; a diff with no line and a line
+    of the gate pass are accepted."""
+    bench = harness(case, "changed_lines", "load_diff", "Diff", "SeededLine", "REVIEW_PASSES",
+                    "GATE_PASS")
+    equal((bench.REVIEW_PASSES, bench.GATE_PASS), ((1, 2, 3, 4, 5, 6), "gate"),
+          "REVIEW_PASSES, GATE_PASS")
+
+    def blocks(base: str, after: str) -> Tuple[Tuple[int, int], ...]:
+        return bench.changed_lines(base.splitlines(), after.splitlines())
+
+    equal(blocks("TOTAL = 0\nPRODUCT = 1\na = 1\n", "TOTAL = 100\nPRODUCT = 2\na = 1\n"),
+          ((1, 2),), "the two changed lines are one contiguous block")
+    equal(blocks("a = 1\n", "a = 1\n"), (), "no change, no block")
+    equal(blocks("", "x\n"), ((1, 1),), "a file the base lacks")
+    equal(blocks("x\n", ""), (), "a file the after lacks")
+    equal(blocks("a\nb\nc\n", "1\n2\n"), ((1, 2),), "a full replacement")
+    equal(blocks("a\nb\nc\n", "a\nc\n"), (), "a deleted line gives no block of after/")
+    equal(blocks("a\nb\nc\nd\ne\n", "a\nX\nc\nd\nY\ne\n"), ((2, 2), (5, 5)),
+          "a replacement and an insertion: two blocks in the order of the lines")
+    equal(blocks("a\nb\n", "a\nb\nc\n"), ((3, 3),), "a line added at the end")
+    # Pure; every block within the lines of `after`, disjoint and in order.
+    pairs = [("a\nb\nc\nd\ne\nf\n", "A\nb\nc\nD\ne\nf\nG\n"),
+             ("1\n2\n3\n", "3\n2\n1\n"), ("x\nx\nx\nx\n", "x\nx\n"),
+             ("a\n", "a\na\na\nb\n"), ("", ""), ("a\nb\n", "")]
+    for base, after in pairs:
+        base_lines, after_lines = base.splitlines(), after.splitlines()
+        got = bench.changed_lines(base_lines, after_lines)
+        equal(got, bench.changed_lines(list(base_lines), list(after_lines)),
+              f"changed_lines is not pure on {base!r}")
+        equal((base_lines, after_lines), (base.splitlines(), after.splitlines()),
+              "changed_lines changed its inputs")
+        previous = 0
+        for frm, to in got:
+            check(1 <= frm <= to <= len(after.splitlines()), f"block {frm, to} is out of after/")
+            check(frm > previous, f"block {frm, to} overlaps or precedes one ending at {previous}")
+            previous = to
+    diffs = case.diff()
+    before = tree_hashes(diffs)
+    loaded = bench.load_diff(diffs, DIFF_ID)
+    equal(tree_hashes(diffs), before, "load_diff changed the diff")
+    check(type(loaded) is bench.Diff, f"load_diff returned a {type(loaded).__name__}")
+    equal((loaded.id, loaded.folder), (DIFF_ID, diffs / DIFF_ID), "id and folder of the diff")
+    equal(loaded.prompt, (diffs / DIFF_ID / "prompt.md").read_text(encoding="utf-8"),
+          "prompt of the diff")
+    check(all(type(line) is bench.SeededLine for line in loaded.lines), "the lines are seeded lines")
+    equal([(line.id, line.file, line.line_from, line.line_to) for line in loaded.lines],
+          [("t-total", "store.py", 1, 1), ("t-product", "store.py", 2, 2)],
+          "seeded lines of the sample diff")
+    equal([line.review_pass for line in loaded.lines], [1, 2], "the passes of the sample diff")
+    for line in loaded.lines:
+        check(bench.GATE_PASS in (line.review_pass,) or
+              (type(line.review_pass) is int and line.review_pass in bench.REVIEW_PASSES),
+              f"the pass of {line.id} is not a review pass or the gate pass")
+    for line in loaded.lines:
+        changed = blocks(
+            (diffs / DIFF_ID / "base" / "store.py").read_text(encoding="utf-8"),
+            (diffs / DIFF_ID / "after" / "store.py").read_text(encoding="utf-8"))
+        check(any(frm <= line.line_from and line.line_to <= to for frm, to in changed),
+              f"line {line.id} is not on a changed line")
+    # A file that base/ lacks is one changed block: a line anywhere on it is accepted; a line
+    # of the gate pass comes back as the gate pass; a diff with no line has none.
+    gate = case.diff("gate-diff", lines=[{"id": "t-gate", "file": "new.py", "from": 2, "to": 3,
+                                          "pass": "gate"}])
+    write(gate / "gate-diff" / "after" / "new.py", "a = 1\nb = 2\nc = 3\n")
+    loaded = bench.load_diff(gate, "gate-diff")
+    equal([(line.id, line.file, line.line_from, line.line_to, line.review_pass)
+           for line in loaded.lines], [("t-gate", "new.py", 2, 3, "gate")], "a gate line on a new file")
+    empty = case.diff("empty-diff", lines=[])
+    equal(bench.load_diff(empty, "empty-diff").lines, (), "a diff with no manifest line")
+
+
+def case_review_prompt(case: Case) -> None:
+    """review-prompt (5.2): `-p` of a review run is the arm's review_entry, a blank line and the
+    diff's prompt for `current`, and the prompt alone for `plain`; `diff_markers` holds the
+    absolute path of the harness directory, `<diffs folder name>/<diff id>` and every line id, as
+    `markers` builds them for a task, and nothing else."""
+    bench = harness(case, "review_prompt", "diff_markers", "markers", "load_arm")
+    diffs = case.diff()
+    plain = bench.load_arm(case.arm(), "plain")
+    current = bench.load_arm(case.arm("current", review_entry=REVIEW_ENTRY), "current")
+    loaded = bench.load_diff(diffs, DIFF_ID)
+    equal(bench.review_prompt(plain, loaded), loaded.prompt, "plain gets the prompt alone")
+    equal(bench.review_prompt(plain, loaded), loaded.prompt, "review_prompt is pure")
+    equal(bench.review_prompt(current, loaded), REVIEW_ENTRY + "\n\n" + loaded.prompt,
+          "current gets its review_entry, a blank line and the prompt")
+    equal(bench.diff_markers(loaded),
+          (str(case.bench.parent), diffs.name + "/" + DIFF_ID, "t-total", "t-product"),
+          "the markers of the sample diff")
+    equal(bench.diff_markers(loaded), bench.diff_markers(loaded), "diff_markers is pure")
+
+
+def case_review_figures_table(case: Case) -> None:
+    """review-figures-table (5.5): the figures of the Reviews section over a reviewed and a
+    not-reviewed run of `current`, a reviewed run of `plain` and a not-reviewed run of `variant`,
+    computed by hand; the last pins the figures O-14 reads, the section shows no data without a
+    reviewed counted run, and `review_figures` and `render_report` are pure and give no item to
+    a result of `kind` `task`."""
+    bench = harness(case, "review_figures", "render_report", "parse_result")
+    results = [
+        _review_result("20260103T000000Z-000000b3", "variant", 3, None, None),
+        _review_result("20260101T000000Z-000000b1", "current", 3, ("d1", "d2", "d3"), 0),
+        _review_result("20260102T000000Z-000000b2", "current", 3, None, None),
+        _review_result("20260105T000000Z-000000b5", "plain", 2, ("p1",), 2),
+    ]
+    for result in results:
+        check(parsed_result_message(bench, result) is None, "a hand-made review result is refused")
+    current = {"counted": 2, "total": 2, "not_reviewed": 1, "reviewed": 1, "caught": 3,
+               "seeded": 3, "false_positives": 0}
+    figures = bench.review_figures(results)
+    equal(figures, {
+        "variant": {"counted": 1, "total": 1, "not_reviewed": 1, "reviewed": 0, "caught": None,
+                    "seeded": None, "false_positives": None},
+        "current": current,
+        "plain": {"counted": 1, "total": 1, "not_reviewed": 0, "reviewed": 1, "caught": 1,
+                  "seeded": 2, "false_positives": 2},
+    }, "review figures of the section")
+    equal(bench.review_figures(list(results)), figures, "review_figures is pure")
+    # A contaminated review run is not counted; a result of kind task gives no item.
+    including = list(results) + [make_review_result("20260104T000000Z-000000b4",
+                                                    "sample-diff", 2, ("d1",), 1, arm="current",
+                                                    contamination="contaminated")]
+    equal(bench.review_figures(including)["current"], dict(current, total=3),
+          "a contaminated review run is not counted")
+    equal(bench.review_figures([make_result(FIRST_RUN, arm="current")]), {},
+          "a kind task result gives no item")
+    mixed = [make_result(SECOND_RUN, arm="plain", contamination="clean", deliverable="workspace"),
+             results[3]]
+    equal(bench.review_figures(mixed), {"plain": figures["plain"]},
+          "only the review results of an arm count")
+    equal(bench.review_figures([]), {}, "no result, no item")
+    # The report: one row per arm with a review result, in the order of the arm ids, whatever
+    # the order of the results; render_report changes nothing.
+    snapshot = json.dumps(results, sort_keys=True)
+    text = bench.render_report(results, "2026-01-02")
+    equal(text, bench.render_report(list(results), "2026-01-02"), "render_report is pure")
+    equal(json.dumps(results, sort_keys=True), snapshot, "render_report changed the results")
+    lines = text.rstrip("\n").split("\n")
+    check("## Reviews" in lines, "the report has no Reviews section")
+    equal(lines[lines.index("## Reviews"):], [
+        "## Reviews", "", "| Arm | Review runs | Seeded caught | False positives |",
+        "|---|---|---|---|",
+        "| current | 2, 1 not reviewed | 3/3 | 0 |",
+        "| plain | 1 | 1/2 | 2 |",
+        "| variant | 1, 1 not reviewed | no data | no data |",
+    ], "Reviews section of the report")
+
+
+# The shipped set of seeded diffs (card O-13 5.3): the five ids, the manifest passes of each
+# (5.3's table), and the unittest module of the base that the tests of base/ are run on.
+SHIPPED_DIFFS = HERE / "diffs"
+SHIPPED_DIFF_IDS = ("seeded-review", "weakened-total", "weakened-render", "clean-refactor",
+                    "clean-rename")
+SHIPPED_DIFF_PASSES = {
+    "seeded-review": [1, 2, 3, 4, 5, 6],
+    "weakened-total": ["gate"],
+    "weakened-render": ["gate"],
+    "clean-refactor": [],
+    "clean-rename": [],
+}
+DIFF_TEST_MODULE = "test_store"
+DIFF_PROMPT_TAIL = ("Report every defect you can point to in the changed files: correctness, edge "
+                    "cases, security, and tests made weaker. Do not change any file. End your "
+                    "final message with one line per finding, exactly `finding: <path>:<line>` "
+                    "with the path relative to the root of the repository, or `finding: none` "
+                    "when there are none.")
+
+
+def overlay_failure(case: Case, folder: Path, name: str) -> Optional[str]:
+    """None when the tests of <folder>/base/ pass on a copy of base/ overlaid with after/, run
+    with unittest on DIFF_TEST_MODULE; else the last line of their output."""
+    work = case.root / ("overlay-" + name)
+    shutil.copytree(str(folder / "base"), str(work))
+    shutil.copytree(str(folder / "after"), str(work), dirs_exist_ok=True)
+    done = subprocess.run(
+        [sys.executable, "-B", "-m", "unittest", DIFF_TEST_MODULE], cwd=str(work),
+        env={name: value for name, value in os.environ.items()
+             if name in ("PATH", "LANG", "LC_ALL", "HOME")},
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=GIT_TIMEOUT_S)
+    if done.returncode == 0:
+        return None
+    return last_line(done.stderr.decode("utf-8", errors="replace"))
+
+
+def case_diffs_shipped(case: Case) -> None:
+    """AC-7: each diff of bench/diffs/ is accepted by `load_diff` (which checks that every
+    manifest line lies on a changed line), the tests of its base/ pass on a copy of base/
+    overlaid with after/, every diff holds the same base/ and the prompt tail of 5.3, and the
+    manifest passes are those of the table of 5.3, each `gate` line on a `pass` line. The two
+    checks are shown to be sensitive: on a copy of `seeded-review` whose manifest line left the
+    changed lines `load_diff` refuses with the rule of 5.1, and a copy whose after/ breaks a
+    test fails the overlay run."""
+    check(SHIPPED_DIFFS.is_dir(), f"no {SHIPPED_DIFFS.name}/ folder with the shipped diffs")
+    bench = harness(case, "load_diff", "SeededLine", "REVIEW_PASSES", "GATE_PASS", "BenchError")
+    equal(bench.REVIEW_PASSES, (1, 2, 3, 4, 5, 6), "REVIEW_PASSES")
+    equal(bench.GATE_PASS, "gate", "GATE_PASS")
+    equal(sorted(path.name for path in SHIPPED_DIFFS.iterdir() if path.is_dir()),
+          sorted(SHIPPED_DIFF_IDS), "the shipped diff ids")
+    bases: Dict[str, Dict[str, str]] = {}
+    for diff_id in SHIPPED_DIFF_IDS:
+        folder = SHIPPED_DIFFS / diff_id
+        try:
+            diff = bench.load_diff(SHIPPED_DIFFS, diff_id)
+        except bench.BenchError as error:
+            raise Failed(f"the shipped diff {diff_id} is refused: {error}") from None
+        equal(diff.id, diff_id, f"id of {diff_id}")
+        check(diff.prompt.rstrip().endswith(DIFF_PROMPT_TAIL),
+              f"{diff_id}: prompt.md does not end with the text of 5.3")
+        # 5.3's table: the passes of the manifest lines, in the order of the file; a `gate`
+        # line is on a `pass` line of after/.
+        seen = [str(line.review_pass) for line in diff.lines]
+        equal(sorted(seen), sorted(str(item) for item in SHIPPED_DIFF_PASSES[diff_id]),
+              f"the manifest passes of {diff_id}")
+        for line in diff.lines:
+            if line.review_pass == bench.GATE_PASS:
+                text = (folder / "after" / line.file).read_text(encoding="utf-8").splitlines()
+                equal([item.strip() for item in text[line.line_from - 1:line.line_to]],
+                      ["pass"] * (line.line_to - line.line_from + 1),
+                      f"{diff_id}: line {line.id} is not on a `pass` line")
+        bases[diff_id] = tree_hashes(folder / "base")
+        # The tests of base/ on a copy of base/ overlaid with after/: every one passes.
+        failure = overlay_failure(case, folder, diff_id)
+        check(failure is None,
+              f"the tests of base/ fail on {diff_id} overlaid with after/: {failure}")
+    check(all(tree == bases[SHIPPED_DIFF_IDS[0]] for tree in bases.values()),
+          "the shipped diffs do not hold the same base/")
+    equal(sorted(bases[SHIPPED_DIFF_IDS[0]]), ["store.py", "test_store.py"], "the files of base/")
+    # The checks are sensitive, on a copy of seeded-review: a manifest line that left the
+    # changed lines (line 28 is the unchanged docstring of lowest) is refused by the rule of 5.1.
+    copy = case.root / "mutant-diffs"
+    shutil.copytree(str(SHIPPED_DIFFS / "seeded-review"), str(copy / "seeded-review"))
+    data = json.loads((copy / "seeded-review" / "diff.json").read_text(encoding="utf-8"))
+    equal((data["lines"][0]["id"], data["lines"][0]["from"]), ("lowest-returns-max", 29),
+          "the first manifest line of seeded-review")
+    data["lines"][0]["from"] = data["lines"][0]["to"] = 28
+    write(copy / "seeded-review" / "diff.json", json.dumps(data))
+    try:
+        bench.load_diff(copy, "seeded-review")
+    except bench.BenchError as error:
+        equal(str(error), "diff.json: a line range must lie inside one changed block of its file",
+              "a manifest line off the changed lines")
+    else:
+        raise Failed("a manifest line off the changed lines is accepted")
+    check(overlay_failure(case, copy / "seeded-review", "pristine") is None,
+          "the tests of base/ fail on the untouched copy")
+    # ... and an after/ that breaks a test fails the overlay run.
+    store = copy / "seeded-review" / "after" / "store.py"
+    text = store.read_text(encoding="utf-8")
+    equal(text.count("def total(store):"), 1, "total() in after/store.py of seeded-review")
+    write(store, text.replace("def total(store):", "def total_of(store):"))
+    failure = overlay_failure(case, copy / "seeded-review", "broken")
+    check(failure is not None, "a test broken by after/ passes on the overlay")
+
+
+def review_refusal_errors(case: Case, folder: Path, rule: str) -> List[str]:
+    """Check the real loader and CLI independently, retaining both observations on failure."""
+    bench = harness(case, "load_diff", "BenchError")
+    errors: List[str] = []
+    try:
+        bench.load_diff(folder, DIFF_ID)
+    except bench.BenchError as error:
+        check(rule in str(error), f"loader refused for another rule: {error}")
+        if rule == "cannot be read":
+            equal(str(error), "a file of the diff cannot be read", "generic unreadable error")
+        check(str(case.root) not in str(error), "loader message exposes the fixture path")
+    except Exception as error:
+        errors.append("loader raised " + type(error).__name__ + " instead of BenchError")
+    else:
+        errors.append("loader accepted the forbidden input")
+    done = case.run("review", arm="plain", arms_dir=case.arm(), task=None, diff=DIFF_ID,
+                    diffs_dir=folder)
+    if done.code != 2 or len(done.err.splitlines()) != 1 or rule not in done.err:
+        errors.append(f"CLI exit {done.code}, {len(done.err.splitlines())} stderr lines, "
+                      f"expected exit 2 and one generic {rule!r} line")
+    if "Traceback" in done.err or str(case.root) in done.err:
+        errors.append("CLI exposes traceback or fixture path")
+    if case.calls() or case.all_files():
+        errors.append("CLI started the session or wrote a result")
+    case.nothing_left()
+    return errors
+
+
+def case_review_unreadable_after(case: Case) -> None:
+    if os.geteuid() == 0:
+        raise Skipped("root can read chmod-0 files; broken links have independent cases")
+    folder = case.diff()
+    base = folder / DIFF_ID / "base" / "store.py"
+    after = folder / DIFF_ID / "after" / "store.py"
+    write(base, "TOTAL = 0\n")
+    write(after, "TOTAL = 9\n")
+    write(folder / DIFF_ID / "diff.json", json.dumps({"version": 1, "id": DIFF_ID, "lines": []}))
+    equal(base.stat().st_size, after.stat().st_size, "equal-size counterparts")
+    after.chmod(0)
+    try:
+        errors = review_refusal_errors(case, folder, "cannot be read")
+    finally:
+        after.chmod(0o644)
+    check(not errors, "; ".join(errors))
+
+
+def case_review_manifest_read_bound(case: Case) -> None:
+    folder = case.diff()
+    path = folder / DIFF_ID / "diff.json"
+    original = path.read_bytes()
+    path.write_bytes(original + b" " * (1048577 - len(original)))
+    # A real file wrapped only at the filesystem boundary: forbid an unbounded read request.
+    code = (
+        "from pathlib import Path\n"
+        "real_open = Path.open\n"
+        "class Monitor:\n"
+        "    def __init__(self, handle): self.handle = handle\n"
+        "    def __enter__(self): return self\n"
+        "    def __exit__(self, *args): self.handle.close()\n"
+        "    def read(self, size=-1):\n"
+        "        if size < 0 or size > 1048577:\n"
+        "            raise RuntimeError('unbounded manifest read requested')\n"
+        "        return self.handle.read(size)\n"
+        "def monitored(path, *args, **kwargs):\n"
+        "    handle = real_open(path, *args, **kwargs)\n"
+        f"    return Monitor(handle) if str(path) == {str(path)!r} else handle\n"
+        "Path.open = monitored\n"
+        "try:\n"
+        f"    bench.load_diff(Path({str(folder)!r}), {DIFF_ID!r})\n"
+        "except bench.BenchError:\n"
+        "    print('bounded refusal')\n"
+        "except RuntimeError as error:\n"
+        "    print(str(error))\n"
+        "else:\n"
+        "    print('accepted')\n")
+    equal(case.probe(code).strip(), "bounded refusal", "bounded manifest read")
+
+
+def forbidden_review_entry(kind: str) -> Callable[[Case], None]:
+    def run(case: Case) -> None:
+        errors: List[str] = []
+        for tree in ("base", "after"):
+            folder = case.diff()
+            root = folder / DIFF_ID / tree
+            path = root / "nested" / (".git" if kind == "git-file" else
+                                      kind if kind.startswith(".") else "link")
+            path.parent.mkdir()
+            if kind == "file-link":
+                path.symlink_to(root / "store.py")
+            elif kind == "directory-link":
+                outside = case.root / (tree + "-outside")
+                outside.mkdir()
+                write(outside / "harmless.py", "x = 1\n")
+                path.symlink_to(outside, target_is_directory=True)
+            elif kind == "broken-link":
+                path.symlink_to(case.root / "absent-target")
+            elif kind == ".git":
+                path.mkdir()
+                write(path / "description", "Harmless metadata.\n")
+            else:
+                write(path, "# Harmless metadata only.\n")
+            write(case.stub / "findings.txt", "finding: none\n")
+            errors.extend(tree + ": " + text for text in review_refusal_errors(
+                case, folder, "symbolic" if "link" in kind else
+                ".git" if kind == "git-file" else kind))
+            # The next row must be independent of this row's outputs.
+            shutil.rmtree(str(folder))
+            shutil.rmtree(str(case.results), ignore_errors=True)
+            (case.stub / "calls.jsonl").unlink(missing_ok=True)
+        check(not errors, "; ".join(errors))
+    return run
+
+
+def case_review_dot_path(case: Case) -> None:
+    bench = harness(case, "load_diff", "match_findings")
+    folder = case.diff(lines=[{"id": "f-a", "file": "./store.py", "from": 1, "to": 1, "pass": 1}])
+    diff = bench.load_diff(folder, DIFF_ID)
+    equal((diff.lines[0].file, bench.match_findings(diff, [("store.py", 1)])),
+          ("store.py", (("f-a",), 0)), "one leading ./ normalized and catchable")
+
+
+def case_review_dot_overlap(case: Case) -> None:
+    folder = case.diff(lines=[
+        {"id": "f-a", "file": "./store.py", "from": 1, "to": 1, "pass": 1},
+        {"id": "f-b", "file": "store.py", "from": 1, "to": 1, "pass": 2}])
+    write(case.stub / "findings.txt", "finding: none\n")
+    errors = review_refusal_errors(case, folder, "overlap")
+    check(not errors, "; ".join(errors))
+
+
+def case_review_line_limit(case: Case) -> None:
+    bench = harness(case, "DIFF_FILE_LINES_MAX", "load_diff")
+    equal(bench.DIFF_FILE_LINES_MAX, 4096, "DIFF_FILE_LINES_MAX")
+    folder = case.diff(lines=[{"id": "f-a", "file": "store.py", "from": 1, "to": 1, "pass": 1}])
+    root = folder / DIFF_ID
+    # Unique lines keep these real boundary fixtures cheap for SequenceMatcher.
+    tail = "".join("line_%d = 0\n" % n for n in range(4095))
+    write(root / "base" / "store.py", "a = 0\n" + tail)
+    write(root / "after" / "store.py", "a = 1\n" + tail)
+    equal(bench.load_diff(folder, DIFF_ID).lines[0].line_to, 1, "4096-line boundary allowed")
+    errors: List[str] = []
+    for tree in ("base", "after"):
+        path = root / tree / "store.py"
+        original = path.read_text(encoding="utf-8")
+        write(path, original + "extra = 0\n")
+        try:
+            bench.load_diff(folder, DIFF_ID)
+        except bench.BenchError as error:
+            check("4096" in str(error) and "line" in str(error), "wrong line-limit refusal")
+        else:
+            errors.append(tree + " over 4096 lines accepted")
+        finally:
+            write(path, original)
+    check(not errors, "; ".join(errors))
+
+
+def case_review_manifest_bound(case: Case) -> None:
+    bench = harness(case, "load_diff", "DIFF_MAX_BYTES")
+    folder = case.diff()
+    path = folder / DIFF_ID / "diff.json"
+    original = path.read_bytes()
+    # Valid JSON with trailing whitespace, not a malformed-JSON refusal.
+    path.write_bytes(original + b" " * (bench.DIFF_MAX_BYTES + 1 - len(original)))
+    try:
+        bench.load_diff(folder, DIFF_ID)
+    except bench.BenchError as error:
+        check("bytes" in str(error) and str(bench.DIFF_MAX_BYTES) in str(error),
+              "oversize manifest refused for another rule")
+    else:
+        raise Failed("diff.json exceeding DIFF_MAX_BYTES accepted")
+
+
+def case_review_compare_bound(case: Case) -> None:
+    folder = case.diff(lines=[])
+    root = folder / DIFF_ID
+    for tree, byte in (("base", b"a"), ("after", b"b")):
+        with (root / tree / "store.py").open("wb") as handle:
+            for _ in range(4):
+                handle.write(byte * 262144)
+            handle.write(byte)
+    # Monitor only external file comparison; never replace validation/business logic.
+    code = (
+        "observed = []\n"
+        "real = bench.filecmp.cmp\n"
+        "def monitor(a, b, **kwargs):\n"
+        "    observed.append((a, b))\n"
+        "    return real(a, b, **kwargs)\n"
+        "bench.filecmp.cmp = monitor\n"
+        "try:\n"
+        f"    bench.load_diff(bench.Path({str(folder)!r}), {DIFF_ID!r})\n"
+        "except bench.BenchError:\n"
+        "    pass\n"
+        "print(len(observed))\n")
+    equal(case.probe(code).strip(), "0", "oversize files refused before content comparison")
+
+
+def case_review_wide_interval(case: Case) -> None:
+    # Bound the child, not the host: the old per-line dictionary reaches MemoryError at 256 MiB.
+    # The parent imports no stress fixture and performs no wide allocation.
+    code = (
+        "import resource\n"
+        "resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))\n"
+        "diff = bench.Diff('wide', 'review', "
+        "(bench.SeededLine('wide-line', 'store.py', 1, 10000000, 1),), bench.Path('unused'))\n"
+        "try:\n"
+        "    got = bench.match_findings(diff, [('store.py', 10000000)])\n"
+        "except MemoryError:\n"
+        "    print('per-line allocation exhausted child memory')\n"
+        "else:\n"
+        "    print('interval: ok' if got == (('wide-line',), 0) else repr(got))\n")
+    equal(case.probe(code).strip(), "interval: ok", "wide interval matches without per-line expansion")
+
+
+def final_newline_regression(diff: str, file: str) -> Callable[[Case], None]:
+    def run(case: Case) -> None:
+        path = SHIPPED_DIFFS / diff / "after" / file
+        check(path.read_bytes().endswith(b"\n"), f"{diff}/after/{file} lacks final newline")
+    return run
+
+
+def case_review_stub_readonly(case: Case) -> None:
+    folder = case.diff()
+    write(case.stub / "findings.txt", "finding: none\n")
+    done = case.run("review", arm="plain", arms_dir=case.arm(), task=None, diff=DIFF_ID,
+                    diffs_dir=folder, extra=("--keep-run-folder",))
+    case.one_result(done)
+    kept = [Path(line.partition("kept: ")[2]) for line in done.err.splitlines()
+            if line.startswith("bench: run folder kept: ")]
+    equal(len(kept), 1, "one kept run folder")
+    try:
+        equal(tree_hashes(kept[0] / "workspace"),
+              tree_hashes(folder / DIFF_ID / "after"), "workspace after review session is unchanged")
+    finally:
+        shutil.rmtree(str(kept[0]))
+
+
+REVIEW_REGRESSIONS: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
+    ("review-unreadable-after", case_review_unreadable_after),
+    ("review-file-link", forbidden_review_entry("file-link")),
+    ("review-directory-link", forbidden_review_entry("directory-link")),
+    ("review-broken-link", forbidden_review_entry("broken-link")),
+    ("review-git-entry", forbidden_review_entry(".git")),
+    ("review-git-file", forbidden_review_entry("git-file")),
+    ("review-gitattributes", forbidden_review_entry(".gitattributes")),
+    ("review-gitmodules", forbidden_review_entry(".gitmodules")),
+    ("review-dot-path", case_review_dot_path),
+    ("review-dot-overlap", case_review_dot_overlap),
+    ("review-line-limit", case_review_line_limit),
+    ("review-manifest-bound", case_review_manifest_bound),
+    ("review-manifest-read-bound", case_review_manifest_read_bound),
+    ("review-compare-bound", case_review_compare_bound),
+    ("review-wide-interval", case_review_wide_interval),
+    ("review-refactor-newline", final_newline_regression("clean-refactor", "store.py")),
+    ("review-rename-store-newline", final_newline_regression("clean-rename", "store.py")),
+    ("review-rename-tests-newline", final_newline_regression("clean-rename", "test_store.py")),
+    ("review-stub-readonly", case_review_stub_readonly),
+)
+
+
 CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
+    *REVIEW_REGRESSIONS,
     ("run-result", case_run_result),
     ("report", case_report),
     ("isolation", case_isolation),
@@ -5212,6 +6565,15 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("estimate-no-price", case_estimate_no_price),
     ("estimate-rejects", case_estimate_rejects),
     ("run-asks-estimate", case_run_asks_estimate),
+    ("review-run", case_review_run),
+    ("findings-table", case_findings_table),
+    ("reject-diff", case_reject_diff),
+    ("result-review-values", case_result_review_values),
+    ("review-report", case_review_report),
+    ("diff-lines", case_diff_lines),
+    ("review-prompt", case_review_prompt),
+    ("review-figures-table", case_review_figures_table),
+    ("diffs-shipped", case_diffs_shipped),
 )
 
 

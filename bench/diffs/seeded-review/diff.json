@@ -1,0 +1,8 @@
+{"version": 1, "id": "seeded-review", "lines": [
+  {"id": "lowest-returns-max", "file": "store.py", "from": 29, "to": 29, "pass": 1},
+  {"id": "cache-put-stores-nothing", "file": "store.py", "from": 66, "to": 66, "pass": 2},
+  {"id": "load-swallows-oserror", "file": "store.py", "from": 47, "to": 47, "pass": 3},
+  {"id": "cache-get-race", "file": "store.py", "from": 60, "to": 60, "pass": 4},
+  {"id": "remove-skips-normalize", "file": "store.py", "from": 18, "to": 18, "pass": 5},
+  {"id": "snapshot-path-traversal", "file": "store.py", "from": 72, "to": 72, "pass": 6}
+]}

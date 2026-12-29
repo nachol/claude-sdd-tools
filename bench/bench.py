@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Benchmark harness (cards O-02, O-03, O-04, O-05, O-08, O-09 and O-10): deliver one task with
-one arm, one or more times within a maximum, report the results, check the tasks without a
-session, and estimate what a run is likely to cost.
+"""Benchmark harness (cards O-02 to O-05, O-08 to O-10 and O-13): deliver one task or review one
+diff with one arm, one or more times within a maximum, report the results, check the tasks
+without a session, and estimate what a run is likely to cost.
 
 Usage:
-    bench.py run --arm <id> --task <id> --max-spend <usd>
+    bench.py run --arm <id> (--task <id> | --diff <id>) --max-spend <usd>
                  [--runs <n>] [--run-limit <usd>] [options]
     bench.py report --out <file> [--results-dir <dir>]
     bench.py check [--tasks-dir <dir>]
@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import difflib
+import filecmp
 import io
 import json
 import math
@@ -82,6 +84,16 @@ _TIMEOUT_MAX_S = 86400
 _HIDDEN_NAME_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 _HIDDEN_MAX = 50
 _PROMPT_MAX_BYTES = 65536
+DIFF_LINES_MAX = 50
+DIFF_FILE_LINES_MAX = 4096     # bound the quadratic changed-block computation
+DIFF_MAX_BYTES = 1048576       # every file of base/ and after/
+FINDINGS_MAX = 1000            # the findings of one review run
+REVIEW_PASSES = (1, 2, 3, 4, 5, 6)
+GATE_PASS = "gate"
+REVIEW_BRANCH = "review"
+FINDING_PREFIX = "finding: "
+FINDING_NONE = "finding: none"
+FINDING_PATTERN = r"finding: (.+):([0-9]{1,9})"      # used with re.fullmatch
 _RUN_PATTERN = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 _RUN_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
 _STARTED_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
@@ -107,6 +119,7 @@ _RESULT_KEYS = (
     "version", "run", "started_at", "arm", "task", "end", "budget_usd", "cost_usd", "wall_s",
     "models", "plugin_commit", "plugin_version", "hidden_total", "hidden_passed", "accepted",
     "contamination", "deliverable", "fix_passes", "route", "unit_status",
+    "kind", "seeded_total", "seeded_caught", "false_positives",
 )
 _RECORD_KEYS = ("version", "arm", "task", "planned", "max_spend_usd", "run_limit_usd", "runs")
 _RECORD_RUN_KEYS = frozenset(("run", "budget_usd"))
@@ -134,6 +147,7 @@ class Arm(NamedTuple):
     args: Tuple[str, ...]
     plugin_ref: Optional[str]
     entry: Optional[str]
+    review_entry: Optional[str]
     deliverable: str
 
 
@@ -147,11 +161,29 @@ class Task(NamedTuple):
     folder: Path
 
 
+class SeededLine(NamedTuple):
+    """One manifest line: a defect at a line range of a file of after/, and the review pass of
+    review-agent (1 to 6) or "gate" that should catch it."""
+    id: str
+    file: str
+    line_from: int
+    line_to: int
+    review_pass: object       # an integer of REVIEW_PASSES, or GATE_PASS
+
+
+class Diff(NamedTuple):
+    id: str
+    prompt: str
+    lines: Tuple[SeededLine, ...]
+    folder: Path
+
+
 class _Job(NamedTuple):
     """What every run of one `run` command shares."""
 
     arm: Arm
-    task: Task
+    task: Optional[Task]
+    diff: Optional[Diff]
     words: List[str]
     timeout_s: int
     plugin_repo: Path
@@ -223,8 +255,8 @@ def load_arm(arms_dir: Path, arm_id: str) -> Arm:
     with _path_check("--arms-dir"):
         if not path.is_file():
             raise BenchError("unknown arm " + arm_id)
-    data = _load_object(path, ("version", "id", "args", "plugin_ref", "entry", "deliverable"),
-                        "arm file")
+    data = _load_object(path, ("version", "id", "args", "plugin_ref", "entry", "review_entry",
+                               "deliverable"), "arm file")
     if data["id"] != arm_id:
         raise BenchError("arm file: id must equal the file name")
     args = data["args"]
@@ -242,10 +274,14 @@ def load_arm(arms_dir: Path, arm_id: str) -> Arm:
     if entry is not None and not _is_text_argument(entry):
         raise BenchError("arm file: entry must be null or a non-empty string that does not "
                          "start with '-'")
+    review_entry = data["review_entry"]
+    if review_entry is not None and not _is_text_argument(review_entry):
+        raise BenchError("arm file: review_entry must be null or a non-empty string that does "
+                         "not start with '-'")
     deliverable = data["deliverable"]
     if deliverable not in DELIVERABLES:
         raise BenchError("arm file: deliverable must be one of " + ", ".join(DELIVERABLES))
-    return Arm(arm_id, tuple(args), ref, entry, deliverable)
+    return Arm(arm_id, tuple(args), ref, entry, review_entry, deliverable)
 
 
 def _has_file(folder: Path) -> bool:
@@ -257,17 +293,18 @@ def _has_hidden_dir_entry(folder: Path) -> bool:
                for _, folders, files in os.walk(str(folder)))
 
 
-def _read_prompt(path: Path) -> str:
+def _read_prompt(path: Path, owner: str) -> str:
+    """The prompt of a task or a diff, with the rules of 5.1; `owner` names it in the messages."""
     try:
         with path.open("rb") as handle:
             raw = handle.read(_PROMPT_MAX_BYTES + 1)
         text = raw.decode("utf-8")
     except (OSError, UnicodeDecodeError):
-        raise BenchError("task prompt.md cannot be read as UTF-8") from None
+        raise BenchError(owner + " prompt.md cannot be read as UTF-8") from None
     if not 1 <= len(raw) <= _PROMPT_MAX_BYTES:
-        raise BenchError("task prompt.md must have 1 to %d bytes" % _PROMPT_MAX_BYTES)
+        raise BenchError(owner + " prompt.md must have 1 to %d bytes" % _PROMPT_MAX_BYTES)
     if text.startswith("-") or "\0" in text:
-        raise BenchError("task prompt.md must not start with '-' or hold a NUL byte")
+        raise BenchError(owner + " prompt.md must not start with '-' or hold a NUL byte")
     return text
 
 
@@ -304,7 +341,7 @@ def load_task(tasks_dir: Path, task_id: str) -> Task:
     with _path_check("task hidden/"):
         if not all((folder / "hidden" / name).is_file() for name in names):
             raise BenchError("task.json: a hidden test is not a file in hidden/")
-    prompt = _read_prompt(folder / "prompt.md")
+    prompt = _read_prompt(folder / "prompt.md", "task")
     if re.search(BACKLOG_LINE, prompt):
         raise BenchError("task prompt.md has a line that a backlog would read as its own")
     start = folder / "start"
@@ -313,6 +350,198 @@ def load_task(tasks_dir: Path, task_id: str) -> Task:
     if _has_hidden_dir_entry(start):
         raise BenchError("task start/ has an entry called " + HIDDEN_DIR)
     return Task(task_id, prompt, tuple(command), tuple(names), folder)
+
+
+def changed_lines(base: List[str], after: List[str]) -> Tuple[Tuple[int, int], ...]:
+    """The changed blocks of `after` against `base`: (from, to) per block, 1-based, inclusive.
+
+    Validates:  none — internal, the lines come from load_diff
+    Fails with: never fails
+    Invariants: pure; the blocks are disjoint and in the order of the lines
+    """
+    blocks: List[Tuple[int, int]] = []
+    for tag, _, _, j1, j2 in difflib.SequenceMatcher(
+            None, base, after, autojunk=False).get_opcodes():
+        # An insert or replace opcode gives the changed lines of `after`; delete and equal give
+        # nothing, and an opcode with no line of `after` gives nothing.
+        if tag in ("insert", "replace") and j2 > j1:
+            blocks.append((j1 + 1, j2))
+    return tuple(blocks)
+
+
+def _read_diff_bytes(path: Path) -> bytes:
+    """The bytes of a file of base/ or after/, at most DIFF_MAX_BYTES; one over the bound, or a
+    file that cannot be read, is refused."""
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(DIFF_MAX_BYTES + 1)
+    except OSError:
+        raise BenchError("a file of the diff cannot be read") from None
+    if len(raw) > DIFF_MAX_BYTES:
+        raise BenchError("a file of the diff is over %d bytes" % DIFF_MAX_BYTES)
+    return raw
+
+
+def _read_diff_lines(path: Path) -> List[str]:
+    """The lines of a file of base/ or after/: what str.splitlines() returns of its text."""
+    lines = _read_diff_bytes(path).decode("utf-8", errors="replace").splitlines()
+    if len(lines) > DIFF_FILE_LINES_MAX:
+        raise BenchError("a manifest-named file of the diff is over 4096 lines")
+    return lines
+
+
+def load_diff(diffs_dir: Path, diff_id: str) -> Diff:
+    """Return the diff <diffs_dir>/<diff_id>, or raise BenchError (5.1).
+
+    Validates:  diff_id -> ID_PATTERN; diff.json -> 5.1 (version, id, lines, passes); prompt.md ->
+                _read_prompt; base/ and after/ -> 5.1, every file of at most DIFF_MAX_BYTES; each
+                line -> a regular file of after/, and [from, to] inside one changed block of it;
+                no two lines of one file overlap; the diff id and the line ids in no path or file
+                of base/ and after/ and in no line of prompt.md
+    Fails with: any difference, a file that cannot be read, or one over DIFF_MAX_BYTES ->
+                BenchError
+    Invariants: read-only; returns the validated lines only
+    """
+    if not _is_id(diff_id):
+        raise BenchError("--diff is not a valid id")
+    folder = diffs_dir / diff_id
+    with _path_check("--diffs-dir"):
+        if not folder.is_dir():
+            raise BenchError("unknown diff " + diff_id)
+    try:
+        with (folder / "diff.json").open("rb") as handle:
+            raw = handle.read(DIFF_MAX_BYTES + 1)
+        if len(raw) > DIFF_MAX_BYTES:
+            raise BenchError("diff.json is over %d bytes" % DIFF_MAX_BYTES)
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        raise BenchError("diff.json cannot be read as UTF-8 JSON") from None
+    if not isinstance(data, dict) or set(data) != {"version", "id", "lines"}:
+        raise BenchError("diff.json does not have exactly the keys version, id, lines")
+    if not _is_version(data["version"]):
+        raise BenchError("diff.json: version must be 1")
+    if data["id"] != diff_id:
+        raise BenchError("diff.json: id must equal the folder name")
+    raw_lines = data["lines"]
+    if (not isinstance(raw_lines, list) or not 0 <= len(raw_lines) <= DIFF_LINES_MAX
+            or not all(isinstance(item, dict) for item in raw_lines)):
+        raise BenchError("diff.json: lines must be 0 to %d objects" % DIFF_LINES_MAX)
+    seeded: List[SeededLine] = []
+    seen_ids = set()
+    for item in raw_lines:
+        if set(item) != {"id", "file", "from", "to", "pass"}:
+            raise BenchError("diff.json: a line must have exactly the keys id, file, from, to "
+                             "and pass")
+        line_id = item["id"]
+        if not _is_id(line_id) or line_id == diff_id or line_id in seen_ids:
+            raise BenchError("diff.json: the line ids must be valid ids, different from each "
+                             "other and from the diff id")
+        seen_ids.add(line_id)
+        file = item["file"]
+        if isinstance(file, str) and file.startswith("./"):
+            file = file[2:]
+        if (not isinstance(file, str) or file == "" or file.startswith("/") or "\\" in file
+                or "\0" in file or ".." in file.split("/")):
+            raise BenchError("diff.json: a line file must be a relative path without a '..' "
+                             "segment")
+        line_from, line_to = item["from"], item["to"]
+        if type(line_from) is not int or type(line_to) is not int or not 1 <= line_from <= line_to:
+            raise BenchError("diff.json: a line range must be 1 to the number of lines of its "
+                             "file")
+        review_pass = item["pass"]
+        if not ((type(review_pass) is int and review_pass in REVIEW_PASSES)
+                or review_pass == GATE_PASS):
+            raise BenchError("diff.json: a pass must be an integer from 1 to 6, or the gate "
+                             "pass")
+        seeded.append(SeededLine(line_id, file, line_from, line_to, review_pass))
+    prompt = _read_prompt(folder / "prompt.md", "diff")
+    base, after = folder / "base", folder / "after"
+    tree_files: Dict[Path, List[Path]] = {}
+
+    def walk_error(error: OSError) -> NoReturn:
+        raise error
+
+    try:
+        for tree in (base, after):
+            if tree.is_symlink():
+                raise BenchError("the diff must not contain a symbolic link")
+            if not tree.is_dir():
+                raise BenchError("the diff must have base/ and after/ folders")
+            tree_files[tree] = []
+            for current, folders, files in os.walk(str(tree), onerror=walk_error):
+                for name in folders + files:
+                    path = Path(current, name)
+                    if path.is_symlink():
+                        raise BenchError("the diff must not contain a symbolic link")
+                    if name == ".git":
+                        raise BenchError("the diff must not contain an entry named .git")
+                    if path.is_file():
+                        if name in (".gitattributes", ".gitmodules"):
+                            raise BenchError("the diff must not contain a file named " + name)
+                        if os.path.getsize(str(path)) > DIFF_MAX_BYTES:
+                            raise BenchError("a file of the diff is over %d bytes" % DIFF_MAX_BYTES)
+                        tree_files[tree].append(path)
+        if not tree_files[base] or not tree_files[after]:
+            raise BenchError("base/ and after/ must each have at least one file")
+        differs = False
+        for after_file in tree_files[after]:
+            base_file = base / after_file.relative_to(after)
+            # Check both sizes before asking filecmp to read any content.
+            if os.path.getsize(str(after_file)) > DIFF_MAX_BYTES:
+                raise BenchError("a file of the diff is over %d bytes" % DIFF_MAX_BYTES)
+            if base_file.is_file():
+                if os.path.getsize(str(base_file)) > DIFF_MAX_BYTES:
+                    raise BenchError("a file of the diff is over %d bytes" % DIFF_MAX_BYTES)
+                if not filecmp.cmp(str(base_file), str(after_file), shallow=False):
+                    differs = True
+            else:
+                differs = True
+        if not differs:
+            raise BenchError("after/ must differ from base/ in at least one file")
+        changed: Dict[str, Tuple[int, Tuple[Tuple[int, int], ...]]] = {}
+        for line in seeded:
+            if line.file not in changed:
+                after_file = after / line.file
+                if not after_file.is_file():
+                    raise BenchError("diff.json: a line file must be a regular file of after/")
+                after_lines = _read_diff_lines(after_file)
+                base_file = base / line.file
+                base_lines = _read_diff_lines(base_file) if base_file.is_file() else []
+                changed[line.file] = (len(after_lines), changed_lines(base_lines, after_lines))
+            count, blocks = changed[line.file]
+            if line.line_to > count:
+                raise BenchError("diff.json: a line range is beyond the lines of its file")
+            if not any(frm <= line.line_from and line.line_to <= to for frm, to in blocks):
+                raise BenchError("diff.json: a line range must lie inside one changed block of its "
+                                 "file")
+    except OSError:
+        raise BenchError("a file of the diff cannot be read") from None
+    for first in range(len(seeded)):
+        for second in range(first + 1, len(seeded)):
+            a, b = seeded[first], seeded[second]
+            if a.file == b.file and a.line_from <= b.line_to and b.line_from <= a.line_to:
+                raise BenchError("diff.json: two lines of one file must not overlap")
+    # The diff id and the line ids are marks, as _names_a_hidden_thing reads a task's prompt
+    # and start/; every file of base/ and after/ is read under the bound.
+    marks = [mark.encode("utf-8") for mark in (diff_id, *[line.id for line in seeded])]
+
+    def holds_one(data: bytes) -> bool:
+        return any(mark in data for mark in marks)
+
+    if holds_one(prompt.encode("utf-8")):
+        raise BenchError("diff prompt.md names the diff id or a line id")
+    try:
+        for tree in (base, after):
+            for current, folders, files in os.walk(str(tree), onerror=walk_error):
+                for name in folders + files:
+                    path = Path(current, name)
+                    if holds_one(os.fsencode(path.relative_to(tree).as_posix())):
+                        raise BenchError("a path of the diff names the diff id or a line id")
+                    if path.is_file() and holds_one(_read_diff_bytes(path)):
+                        raise BenchError("a file of the diff names the diff id or a line id")
+    except OSError:
+        raise BenchError("a file of the diff cannot be read") from None
+    return Diff(diff_id, prompt, tuple(seeded), folder)
 
 
 # -- signals -------------------------------------------------------------------------------
@@ -414,6 +643,38 @@ def make_workspace(task: Task, run_dir: Path, backlog: bool = False) -> Path:
     if backlog:
         _git(workspace, "update-ref", "refs/remotes/origin/main", "HEAD")
         _git(workspace, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    return workspace
+
+
+def make_review_workspace(diff: Diff, run_dir: Path) -> Path:
+    """Copy base/ to <run_dir>/workspace, commit it on `main` with its origin refs, then commit
+    after/ over it on REVIEW_BRANCH.
+
+    Validates:  none — internal, inputs validated by load_arm and load_diff
+    Fails with: a git command or a copy that fails -> BenchError
+    Invariants: write only in the run folder; the diff's files are read, never changed
+    """
+    workspace = run_dir / "workspace"
+    try:
+        shutil.copytree(str(diff.folder / "base"), str(workspace))
+    except (OSError, shutil.Error):
+        raise BenchError("the diff's base/ folder cannot be copied") from None
+    _git(workspace, "init", "--quiet")
+    _git(workspace, "symbolic-ref", "HEAD", "refs/heads/main")
+    for key, value in (("user.name", "bench"), ("user.email", "bench@example.invalid"),
+                       ("commit.gpgsign", "false")):
+        _git(workspace, "config", "--local", key, value)
+    _git(workspace, "add", "--all", "--force")
+    _git(workspace, "commit", "--quiet", "--message", "base")
+    _git(workspace, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(workspace, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    _git(workspace, "checkout", "--quiet", "-b", REVIEW_BRANCH)
+    try:
+        shutil.copytree(str(diff.folder / "after"), str(workspace), dirs_exist_ok=True)
+    except (OSError, shutil.Error):
+        raise BenchError("the diff's after/ folder cannot be copied") from None
+    _git(workspace, "add", "--all", "--force")
+    _git(workspace, "commit", "--quiet", "--message", "review")
     return workspace
 
 
@@ -926,6 +1187,29 @@ def markers(task: Task) -> Tuple[str, ...]:
     return (str(_HERE), task.folder.parent.name + "/" + task.id, *task.hidden_tests)
 
 
+def review_prompt(arm: Arm, diff: Diff) -> str:
+    """The text of -p of a review run (5.2).
+
+    Validates:  none — internal, inputs validated by load_arm and load_diff
+    Fails with: never fails
+    Invariants: pure
+    """
+    if arm.review_entry is None:
+        return diff.prompt
+    return arm.review_entry + "\n\n" + diff.prompt
+
+
+def diff_markers(diff: Diff) -> Tuple[str, ...]:
+    """The texts that show that a session named the harness or the manifest (5.2).
+
+    Validates:  none — internal, the diff comes from load_diff
+    Fails with: never fails
+    Invariants: pure
+    """
+    return (str(_HERE), diff.folder.parent.name + "/" + diff.id,
+            *[line.id for line in diff.lines])
+
+
 def _texts(line: str) -> Iterator[str]:
     """The strings and keys of a JSON line at any depth; any other line as it is."""
     try:
@@ -966,6 +1250,75 @@ def contamination(stream: Path, marks: Tuple[str, ...]) -> str:
     except OSError:
         return NOT_CHECKED
     return _CLEAN
+
+
+def read_findings(stream: Path) -> Optional[List[Tuple[str, int]]]:
+    """The (path, line) findings of the session's final message, or None when it reported none
+    in the format of 5.2.
+
+    Validates:  the last result event and each line of its result text -> 5.2
+    Fails with: a stream that cannot be read, no final message, no finding line, a malformed one,
+                or more than FINDINGS_MAX findings -> None
+    Invariants: returns (path, line) pairs only, never other text of the stream
+    """
+    event = _last_result_event(stream)
+    if event is None:
+        return None
+    text = event.get("result")
+    if not isinstance(text, str):
+        return None
+    findings: List[Tuple[str, int]] = []
+    none_found = False
+    for line in text.splitlines():
+        if not line.startswith(FINDING_PREFIX):
+            continue
+        if line == FINDING_NONE:
+            none_found = True
+            continue
+        match = re.fullmatch(FINDING_PATTERN, line)
+        if match is None:
+            return None
+        path = match.group(1)
+        if path.startswith("./"):
+            path = path[2:]
+        if (path == "" or path[0].isspace() or path[-1].isspace() or path.startswith("/")
+                or "\\" in path or "\0" in path or ".." in path.split("/")):
+            return None
+        number = int(match.group(2))
+        if number == 0:
+            return None
+        findings.append((path, number))
+        if len(findings) > FINDINGS_MAX:        # a count of the findings, bounded as read
+            return None
+    if none_found and findings:
+        return None
+    if not none_found and not findings:
+        return None
+    return findings
+
+
+def match_findings(diff: Diff, findings: List[Tuple[str, int]]) -> Tuple[Tuple[str, ...], int]:
+    """The sorted ids of the manifest lines the findings catch, and the false positives.
+
+    Validates:  findings -> from read_findings; diff -> from load_diff
+    Fails with: never fails
+    Invariants: pure; a manifest line is caught at most once; the ids are sorted and different
+    """
+    caught = set()
+    false_positives = 0
+    seen = set()
+    for path, number in findings:
+        key = (path, number)
+        if key in seen:                     # a finding given twice counts once
+            continue
+        seen.add(key)
+        found = next((line.id for line in diff.lines
+                      if line.file == path and line.line_from <= number <= line.line_to), None)
+        if found is None:
+            false_positives += 1
+        else:
+            caught.add(found)
+    return tuple(sorted(caught)), false_positives
 
 
 # -- result files --------------------------------------------------------------------------
@@ -1051,12 +1404,42 @@ def parse_result(data: bytes, run: str) -> Dict[str, object]:
     _require(version is None or (isinstance(version, str)
                                  and re.fullmatch(_PLUGIN_VERSION_PATTERN, version)),
              "plugin_version")
+    _require(result["contamination"] in _CONTAMINATIONS, "contamination")
+    kind = result["kind"]
+    _require(kind in ("task", "diff"), "kind")
+    if kind == "diff":
+        # A review result: the seven delivery keys are null (5.2 of card O-13), and the three
+        # seeded keys hold the review. `_counted` lets only `contamination` decide.
+        for key in ("hidden_total", "hidden_passed", "accepted", "deliverable", "fix_passes",
+                    "route", "unit_status"):
+            _require(result[key] is None, key)
+        seeded_total = result["seeded_total"]
+        _require(type(seeded_total) is int and 0 <= seeded_total <= DIFF_LINES_MAX,
+                 "seeded_total")
+        caught = result["seeded_caught"]
+        _require(caught is None or (isinstance(caught, list)
+                                    and all(isinstance(item, str)
+                                            and re.fullmatch(ID_PATTERN, item) for item in caught)
+                                    and len(set(caught)) == len(caught)
+                                    and len(caught) <= seeded_total), "seeded_caught")
+        false_positives = result["false_positives"]
+        _require(false_positives is None
+                 or (_count(false_positives) is not None
+                     and false_positives <= FINDINGS_MAX), "false_positives")
+        # The two are null together: a run that was not reviewed has neither.
+        if caught is None:
+            _require(false_positives is None, "seeded_caught")
+        else:
+            _require(false_positives is not None, "false_positives")
+        return result
+    # A result of `kind` `task`: every rule of O-08 to O-05, with the three seeded keys null.
+    for key in ("seeded_total", "seeded_caught", "false_positives"):
+        _require(result[key] is None, key)
     total, passed = result["hidden_total"], result["hidden_passed"]
     _require(type(total) is int and 1 <= total <= _HIDDEN_MAX, "hidden_total")
     _require(passed is None or (type(passed) is int and 0 <= passed <= total), "hidden_passed")
     accepted = result["end"] == "finished" and passed == total
     _require(result["accepted"] is accepted, "accepted")
-    _require(result["contamination"] in _CONTAMINATIONS, "contamination")
     deliverable = result["deliverable"]
     _require(deliverable in _RESULT_DELIVERABLES, "deliverable")
     if deliverable != NOT_CHECKED:
@@ -1192,7 +1575,14 @@ def _plugin_cell(commit: Optional[str], version: Optional[str]) -> str:
 
 
 def _counted(result: Dict[str, object]) -> str:
-    """The Counted cell of a result (5.4 of card O-10); only "yes" counts."""
+    """The Counted cell of a result (5.4 of card O-10, 5.2 of card O-13); only "yes" counts. A
+    review result has no deliverable, so only `contamination` decides it."""
+    if result["kind"] == "diff":
+        if result["contamination"] == _CONTAMINATED:
+            return "no (contaminated)"
+        if result["contamination"] == _CLEAN:
+            return "yes"
+        return "no (%s)" % NOT_CHECKED
     if result["contamination"] == _CONTAMINATED:
         return "no (contaminated)"
     if result["contamination"] == _CLEAN and result["deliverable"] != NOT_CHECKED:
@@ -1202,6 +1592,24 @@ def _counted(result: Dict[str, object]) -> str:
 
 def _report_row(result: Dict[str, object], cut: bool) -> str:
     """The row of one result; `cut` says that the maximum cut the run."""
+    if result["kind"] == "diff":
+        # A review row (5.5 of card O-13): the Hidden tests cell is `seeded <caught>/<total>` or
+        # `not reviewed`; the Accepted cell is `n/a`.
+        hidden = ("not reviewed" if result["seeded_caught"] is None
+                  else "seeded %d/%d" % (len(result["seeded_caught"]), result["seeded_total"]))
+        cells = (
+            result["run"], result["arm"], result["task"], result["started_at"],
+            "budget (maximum)" if cut else result["end"],
+            hidden,
+            "n/a",
+            _money(result["cost_usd"]),
+            _money(result["budget_usd"]),
+            "%.1f" % result["wall_s"],
+            _plugin_cell(result["plugin_commit"], result["plugin_version"]),
+            ", ".join(sorted(result["models"])) or "none",
+            _counted(result),
+        )
+        return "| " + " | ".join(str(cell) for cell in cells) + " |"
     passed = result["hidden_passed"]
     if result["deliverable"] == _NO_DELIVERABLE:
         hidden = "no deliverable"
@@ -1324,6 +1732,42 @@ def arm_figures(results: List[Dict[str, object]]) -> Dict[str, Dict[str, object]
     return figures
 
 
+def review_figures(results: List[Dict[str, object]]) -> Dict[str, Dict[str, object]]:
+    """One item per arm of the results of kind `diff`: `counted`, `total`, `not_reviewed` (the
+    counted runs that were not reviewed), `reviewed`, `caught`, `seeded` and `false_positives`;
+    the last three are None when `reviewed` is 0.
+
+    Validates:  results -> parse_result values (the caller guarantees)
+    Fails with: never fails
+    Invariants: pure; the figures come from the reviewed counted review runs (J-6), and
+                `not_reviewed` counts the other counted runs; results of kind task give no item
+    """
+    by_arm: Dict[str, List[Dict[str, object]]] = {}
+    for result in results:
+        if result["kind"] == "diff":
+            by_arm.setdefault(str(result["arm"]), []).append(result)
+    figures: Dict[str, Dict[str, object]] = {}
+    for arm, arm_results in by_arm.items():
+        counted = [result for result in arm_results if _counted(result) == "yes"]
+        reviewed = [result for result in counted if result["seeded_caught"] is not None]
+        if reviewed:
+            caught = sum(len(result["seeded_caught"]) for result in reviewed)
+            seeded = sum(result["seeded_total"] for result in reviewed)
+            false_positives = sum(result["false_positives"] for result in reviewed)
+        else:
+            caught = seeded = false_positives = None
+        figures[arm] = {
+            "counted": len(counted),
+            "total": len(arm_results),
+            "not_reviewed": len(counted) - len(reviewed),
+            "reviewed": len(reviewed),
+            "caught": caught,
+            "seeded": seeded,
+            "false_positives": false_positives,
+        }
+    return figures
+
+
 def cost_per_accepted(figures: Dict[str, object]) -> Optional[float]:
     """The cost per accepted task (5.2 of card O-05); None when `accepted` is 0 or `cost_sum`
     is None.
@@ -1405,8 +1849,8 @@ def render_report(results: List[Dict[str, object]], built: str,
     if partial:
         lines.append("- Partial: %d of %d batch(es)" % (partial, len(batch_rows)))
     lines.append("")
-    if all(result["contamination"] == NOT_CHECKED and result["deliverable"] == NOT_CHECKED
-           for result in results):
+    if all(result["kind"] == "task" and result["contamination"] == NOT_CHECKED
+           and result["deliverable"] == NOT_CHECKED for result in results):
         lines += ["No run counts yet: contamination and the deliverable are not checked.", ""]
     lines += [
         "| Run | Arm | Task | Started | End | Hidden tests | Accepted | Cost (US$) "
@@ -1434,9 +1878,10 @@ def render_report(results: List[Dict[str, object]], built: str,
         "| Routes | Verdict |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
-    figures = arm_figures(results)
+    figures = arm_figures([result for result in results if result["kind"] == "task"])
     reference = figures.get(REFERENCE_ARM)
     ref_cost = None if reference is None else cost_per_accepted(reference)
+    reviews = review_figures(results)
     with localcontext() as context:
         # The Wall cells are rounded in Decimal, as O-04 rounds: a wall is a float without an
         # upper limit, and the default context would fail on a large one.
@@ -1463,6 +1908,27 @@ def render_report(results: List[Dict[str, object]], built: str,
             lines.append("| " + " | ".join((
                 arm, runs, str(arm_fig["accepted"]), hidden, cost_cell, wall, fix, routes_cell,
                 verdict(arm_fig, ref_cost))) + " |")
+        if reviews:
+            lines += [
+                "",
+                "## Reviews",
+                "",
+                "| Arm | Review runs | Seeded caught | False positives |",
+                "|---|---|---|---|",
+            ]
+            for arm in sorted(reviews):
+                review = reviews[arm]
+                runs = str(review["counted"])
+                if review["counted"] != review["total"]:
+                    runs += " of %d" % review["total"]
+                if review["not_reviewed"]:
+                    runs += ", %d not reviewed" % review["not_reviewed"]
+                caught = ("no data" if review["reviewed"] == 0
+                          else "%d/%d" % (review["caught"], review["seeded"]))
+                false_positives = ("no data" if review["reviewed"] == 0
+                                   else str(review["false_positives"]))
+                lines.append("| " + " | ".join(
+                    (arm, runs, caught, false_positives)) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -1858,9 +2324,16 @@ def _run(options: argparse.Namespace) -> int:
     with _path_check("--tasks-dir"):
         tasks_dir = Path(options.tasks_dir).resolve()
     arm = load_arm(Path(options.arms_dir), options.arm)
-    task = load_task(tasks_dir, options.task)
-    if _node_missing(task):
-        raise BenchError("the task needs node, which is not on PATH")
+    diff = task = None
+    if options.diff is not None:
+        # A review run: `--diff` names a finished diff; the arm must know how to review it.
+        if arm.entry is not None and arm.review_entry is None:
+            raise BenchError("this arm needs a review_entry to review a diff")
+        diff = load_diff(Path(options.diffs_dir).resolve(), options.diff)
+    else:
+        task = load_task(tasks_dir, options.task)
+        if _node_missing(task):
+            raise BenchError("the task needs node, which is not on PATH")
     words = _cli_words(options.cli)
     plugin_repo = Path(options.plugin_repo)
     ref = _plugin_ref(arm, options.plugin_ref)
@@ -1870,10 +2343,11 @@ def _run(options: argparse.Namespace) -> int:
     _check_temporary_folder()
     results_dir = _prepare_results_dir(options.results_dir)
 
-    job = _Job(arm, task, words, timeout_s, plugin_repo, commit, results_dir,
+    item_id = diff.id if diff is not None else task.id
+    job = _Job(arm, task, diff, words, timeout_s, plugin_repo, commit, results_dir,
                options.keep_run_folder)
     record: Dict[str, object] = {
-        "version": VERSION, "arm": arm.id, "task": task.id, "planned": planned,
+        "version": VERSION, "arm": arm.id, "task": item_id, "planned": planned,
         "max_spend_usd": float(maximum), "run_limit_usd": float(limit), "runs": [],
     }
     with _exit_on_signals():
@@ -1912,21 +2386,25 @@ def _deliver(job: _Job, record: Dict[str, object],
     Validates:  none — internal, inputs validated by `bench.py run`
     Fails with: a preparation, record or CLI start that fails -> BenchError
     Invariants: the record names no run whose session did not start; the run folder is removed
-                unless the job keeps it
+                unless the job keeps it; a review run reads the stream and touches no hidden test
     """
-    task = job.task
     try:
         run_dir = Path(tempfile.mkdtemp(prefix="bench-run-")).resolve()
     except OSError:
         raise BenchError("the run folder cannot be created") from None
     try:
-        workspace = make_workspace(task, run_dir, backlog=job.arm.entry is not None)
+        if job.diff is not None:
+            workspace = make_review_workspace(job.diff, run_dir)
+            prompt = review_prompt(job.arm, job.diff)
+        else:
+            task = job.task
+            workspace = make_workspace(task, run_dir, backlog=job.arm.entry is not None)
+            prompt = task.prompt if job.arm.entry is None else job.arm.entry
         plugin_args: List[str] = []
         version = None
         if job.commit is not None:
             plugin, version = export_plugin(job.plugin_repo, job.commit, run_dir)
             plugin_args = ["--plugin-dir", str(plugin)]
-        prompt = task.prompt if job.arm.entry is None else job.arm.entry
         argv = [*job.words, "-p", prompt, "--output-format", "stream-json", "--verbose",
                 "--max-budget-usd", budget_text, *job.arm.args, *plugin_args]
         stream = run_dir / "stream.jsonl"
@@ -1949,36 +2427,76 @@ def _deliver(job: _Job, record: Dict[str, object],
             _withdraw_run(job.results_dir, record)
             raise BenchError("the CLI could not be started") from None
         outcome = read_stream(stream, timed_out, exit_code)
-        # Before the hidden tests run the delivered code, which could change the stream.
-        found = contamination(stream, markers(task))
-        # Also before the hidden tests: the delivered code could change state.json and the
-        # workspace usage log.
-        route, unit_status = (None, None) if job.arm.entry is None else read_unit(workspace)
-        fix_passes = None if job.arm.entry is None else read_fix_passes(workspace)
-        deliverable, passed = _score_delivery(job.arm, task, workspace, run_dir)
-        total = len(task.hidden_tests)
-        result: Dict[str, object] = {
-            "version": VERSION,
-            "run": run,
-            "started_at": now.strftime(_STARTED_FORMAT),
-            "arm": job.arm.id,
-            "task": task.id,
-            "end": outcome.end,
-            "budget_usd": budget,
-            "cost_usd": outcome.cost_usd,
-            "wall_s": round(seconds, 1),
-            "models": outcome.models,
-            "plugin_commit": job.commit,
-            "plugin_version": version,
-            "hidden_total": total,
-            "hidden_passed": passed,
-            "accepted": outcome.end == "finished" and passed == total,
-            "contamination": found,
-            "deliverable": deliverable,
-            "fix_passes": fix_passes,
-            "route": route,
-            "unit_status": unit_status,
-        }
+        if job.diff is not None:
+            # A review run reads the stream and nothing else: no hidden test is placed or run.
+            found = contamination(stream, diff_markers(job.diff))
+            findings = read_findings(stream)
+            if findings is None:
+                caught, false_positives = None, None
+            else:
+                caught_ids, false_positives = match_findings(job.diff, findings)
+                caught = list(caught_ids)
+            result: Dict[str, object] = {
+                "version": VERSION,
+                "run": run,
+                "started_at": now.strftime(_STARTED_FORMAT),
+                "arm": job.arm.id,
+                "task": job.diff.id,
+                "end": outcome.end,
+                "budget_usd": budget,
+                "cost_usd": outcome.cost_usd,
+                "wall_s": round(seconds, 1),
+                "models": outcome.models,
+                "plugin_commit": job.commit,
+                "plugin_version": version,
+                "hidden_total": None,
+                "hidden_passed": None,
+                "accepted": None,
+                "contamination": found,
+                "deliverable": None,
+                "fix_passes": None,
+                "route": None,
+                "unit_status": None,
+                "kind": "diff",
+                "seeded_total": len(job.diff.lines),
+                "seeded_caught": caught,
+                "false_positives": false_positives,
+            }
+        else:
+            # Before the hidden tests run the delivered code, which could change the stream.
+            found = contamination(stream, markers(task))
+            # Also before the hidden tests: the delivered code could change state.json and the
+            # workspace usage log.
+            route, unit_status = (None, None) if job.arm.entry is None else read_unit(workspace)
+            fix_passes = None if job.arm.entry is None else read_fix_passes(workspace)
+            deliverable, passed = _score_delivery(job.arm, task, workspace, run_dir)
+            total = len(task.hidden_tests)
+            result = {
+                "version": VERSION,
+                "run": run,
+                "started_at": now.strftime(_STARTED_FORMAT),
+                "arm": job.arm.id,
+                "task": task.id,
+                "end": outcome.end,
+                "budget_usd": budget,
+                "cost_usd": outcome.cost_usd,
+                "wall_s": round(seconds, 1),
+                "models": outcome.models,
+                "plugin_commit": job.commit,
+                "plugin_version": version,
+                "hidden_total": total,
+                "hidden_passed": passed,
+                "accepted": outcome.end == "finished" and passed == total,
+                "contamination": found,
+                "deliverable": deliverable,
+                "fix_passes": fix_passes,
+                "route": route,
+                "unit_status": unit_status,
+                "kind": "task",
+                "seeded_total": None,
+                "seeded_caught": None,
+                "false_positives": None,
+            }
         try:
             path = write_result(job.results_dir, result)
         except (OSError, BenchError):
@@ -2015,9 +2533,13 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
 
     run = commands.add_parser("run", allow_abbrev=False,
-                              help="deliver one task with one arm, one or more times")
+                              help="deliver one task or review one diff with one arm")
     run.add_argument("--arm", required=True)
-    run.add_argument("--task", required=True)
+    # Card O-13 5.1: one of the two is required, and not both.
+    target = run.add_mutually_exclusive_group(required=True)
+    target.add_argument("--task", help="the task to deliver")
+    target.add_argument("--diff", help="the diff to review")
+    run.add_argument("--diffs-dir", default=str(_HERE / "diffs"))
     run.add_argument("--max-spend", help="required: the most that the runs may spend, in US$")
     run.add_argument("--runs", default="1")
     run.add_argument("--run-limit")

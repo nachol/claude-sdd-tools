@@ -1,0 +1,3 @@
+{"version": 1, "id": "weakened-total", "lines": [
+  {"id": "total-assertion-passed", "file": "test_store.py", "from": 22, "to": 22, "pass": "gate"}
+]}
