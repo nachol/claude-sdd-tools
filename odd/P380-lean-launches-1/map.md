@@ -68,7 +68,7 @@ Every agent under `agents/` declares exactly the tools its own flows use, and th
 
 | Decision | How it is falsified | When |
 |----------|---------------------|------|
-| A-1 (each declared set covers the agent's flows) | A smoke case or a delivery whose agent is denied a tool it calls | O-02 and the smoke suite |
+| A-1 (each declared set covers the agent's flows) | A smoke case or a delivery whose agent is denied a tool it calls | The delivered O-01 and the smoke suite |
 
 ## 4. Outcome Backlog
 
@@ -101,7 +101,7 @@ Every agent under `agents/` declares exactly the tools its own flows use, and th
 | D-3 | 3 | How is the goal sliced? | O-01 (lint requires the tools line, self-tested red first) then O-02 (the five declarations). The five are NOT split further: one discipline, one passing criterion | advisor-reviewed | The advisor confirmed the two-outcome cut and rejected splitting the five declarations; it required each list to be derived from the agent's actual tool calls and the broader list kept when in doubt |
 | D-4 | 2 | Must each declaration be justified? | Yes: the map requires each declared set to cover every tool call of the agent's own flows, verified against them; a denied call mid-delivery is the failure to avoid | advisor-reviewed | The advisor's condition for deferring the lists safely |
 | D-5 | deliver/O-01 | O-01 alone cannot pass its own gate: the rule makes the real-repo lint red, and O-02 (dependent) never starts — a deadlock | Merge O-01 and O-02 into one outcome that ships the rule and all eight declarations together; O-02 dropped as delivered by O-01 | advisor-reviewed | The advisor confirmed the merge: S-sized single slice, one passing criterion, consistent with the item and the gate |
-| D-6 | deliver/O-01 | Gate 1 — approve the O-01 card? | Approved with two edits: AC-6 names the full 8-path changed set (six implementation files + map.md + the card) and its red phase is recorded as Given-not-yet-true; Step 2 Done-when aligned to the same set | advisor-reviewed | The advisor challenged AC-6 (the map/card land in the same end-of-unit commit) and codified the AC-5 integration-property handling; no other concerns raised |
+| D-6 | deliver/O-01 | Gate 1 — approve the O-01 card? | Approved with two edits: AC-6 names the full 8-path changed set (six implementation files + map.md + the card) and its red evidence is recorded as the empty diff, with AC-5's demo recorded as Given-not-yet-true; Step 2 Done-when aligned to the same set | advisor-reviewed | The advisor challenged AC-6 (the map/card land in the same end-of-unit commit) and codified the AC-5 integration-property handling; no other concerns raised |
 | D-7 | deliver/O-01 | Gate 2 — which backlog changes to apply? | O-02 dropped (delivered by O-01); no other outcome changes; no runway/north-star changes | advisor-reviewed | The advisor confirmed the three proposed changes and that no requirement remains unmet; the next eligible item is the sibling P380-lean-launches-2, a separate backlog item |
 
 ## 7. Open Questions for the Requester
