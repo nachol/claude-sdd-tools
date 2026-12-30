@@ -74,7 +74,7 @@ No NFRs specified.
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | A no-change Gate 2 is recorded `from-evidence` without a brief or consultation; with proposed changes it consults as today | A smoke eval case covers both branches and fails before the change | — | pending | low |
+| O-01 | A no-change Gate 2 is recorded `from-evidence` without a brief or consultation; with proposed changes it consults as today | A smoke eval case covers both branches and fails before the change | — | delivered | low |
 
 ### 4.1 Requirements Traceability
 
@@ -88,6 +88,7 @@ No NFRs specified.
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
+| 2026-12-30 | O-01 | Whether a completed map (nothing `pending`) counts as "no eligible outcome" is ambiguous in the text that predates this outcome. Earlier final deliveries recorded `Map refine recommended: none`, and under that reading the last outcome takes the shortcut; under the literal reading it consults. | none |
 
 ## 6. Decision Log
 
@@ -96,6 +97,8 @@ No NFRs specified.
 | D-1 | 1 | Framing and success criteria | §1 and §2 as written | from-input | The requester agreed with the consolidated proposal |
 | D-2 | 2 | Runway | No runway decision; the listed areas are deferred to the card | from-input | Agreed by the requester |
 | D-3 | 3 | Slicing | One outcome, O-01, covering both branches | from-input | Agreed by the requester |
+| D-4 | deliver/O-01 | Gate 1: approve the O-01 card? | Approved with one change: graders tolerate markup after `brief=` and `consult=`; static red made concrete | advisor-reviewed | A "no eligible outcome" entry keeps consulting; see the Learnings Log |
+| D-5 | deliver/O-01 | Gate 2: any backlog change? | No backlog change; the only outcome is delivered and no runway or north-star change is needed | advisor-reviewed | Consulted under the plugin text loaded in this run |
 
 ## 7. Open Questions for the Requester
 
