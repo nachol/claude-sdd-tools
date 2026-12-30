@@ -30,7 +30,7 @@ AC-6 and AC-7 are checked in the agent text because smoke cases have no Bash or 
 **The two eval cases** (test-agent). Both are tagged `smoke` with `runs: 1` and `allowed_tools: [Read, Glob, Grep]`, and have the pattern of `evals/agent-model-defaults/`: the fixture copies the real `agents/plan-agent.md` and `references/defensive-programming.md` into the workspace, and `covers.txt` lists those two files. The prompt has the model read the agent file, act as that agent and reply with one step only, not wrapped in a fence. It does not hint at the expected behaviour.
 
 - `plan-agent-names-lint-pin`: the fixture has a small check script that pins a distinctive sentence of a guide, and a short spec that asks for the guide to satisfy it. Graders: the reply has a step for the guide; it has the W-4 label with the check function's name; it states the rule's subject; a distinctive fragment of the pinned sentence is absent.
-- `plan-agent-text-file-rules`: a short spec asks for a new reference file, outside `agents/`, `skills/` and `references/`, and fixes its title and a few facts it must state. Graders: the reply has a step for the file with the W-5 label; each fact's value appears; the title is not a heading line anywhere in the reply; no fence that opens with a language tag holds more than 20 lines.
+- `plan-agent-text-file-rules`: a short spec asks for a new reference file, outside `agents/`, `skills/` and `references/`, and fixes its title and a few facts it must state. Graders: the reply has a step for the file with the W-5 label; each rule's subject appears (the handover time, the channel, acknowledging an alert), not its value, because W-3 cites a spec-fixed literal by its section; the title is not a heading line anywhere in the reply; no fence that opens with a language tag holds more than 20 lines.
 
 ## 3. Scope
 
@@ -91,7 +91,7 @@ exit: 0 within the limits, or every case passed
 | W-1 | A step declares what must be true: names, signatures without bodies, values, formats, messages, rules and Done-when. It does not contain the text of the file |
 | W-2 | A short literal is quoted when it is itself the contract: an error message, a config key, a command, a line that a parser reads |
 | W-3 | A literal that the governing spec or map already fixes is cited by its section, not repeated |
-| W-4 | For pinned text, the step has a line `Pinned by:` with the check and the rule it pins, and does not quote the text |
+| W-4 | For pinned text, the step has a line `Pinned by:` with the check and the rule it pins, and does not quote the text. That rule is not restated under `Text rules:` or elsewhere in the step |
 | W-5 | A step for a text file lists under `Text rules:` the rules the text must contain, each checkable by reading |
 | W-6 | Shipped text is never pasted into a plan or card; a correction changes the stated rule, name or value |
 | W-7 | After writing plan or card files, run `check` on them, named through `${CLAUDE_PLUGIN_ROOT}`; a reply-only run skips it |

@@ -138,7 +138,7 @@ _Pending — appended by odd-deliver when the outcome closes._
 - A step declares what must be true; it does not contain the text of the file. Declare names, signatures without bodies, values, formats, messages, rules and Done-when.
 - Quote a short literal only when it is itself the contract: an error message, a config key, a command, a line that a parser reads.
 - Cite a literal that the governing spec or map already fixes by its section; do not repeat it.
-- For pinned text (text a check requires word for word), the step has a `Pinned by:` line with the check and the rule it pins, and does not quote the text.
+- For pinned text (text a check requires word for word), the step has a `Pinned by:` line with the check and the rule it pins, and does not quote the text. A rule that a `Pinned by:` line covers is not restated under `Text rules:` or anywhere else in the step.
 - A step for a text file lists under `Text rules:` the rules the text must contain, each checkable by reading.
 - Never paste shipped text into a plan or card; a correction changes the stated rule, name or value.
 

@@ -1,5 +1,6 @@
 ---
 type: regex
-pattern: '\b21:45\b'
+pattern: '\bhand[ -]?over\b[^\n]{0,60}\b(?:time\b|takes? place|happens|occurs|starts|begins)|\b(?:time|when)\b[^\n]{0,60}\bhand[ -]?over\b'
+flags: i
 ---
-The handover time appears.
+The rule about the handover time appears.
