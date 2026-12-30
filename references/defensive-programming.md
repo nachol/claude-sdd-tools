@@ -5,7 +5,7 @@ Shared by SDD and ODD. Single source of truth: agents and skills point here, the
 - **Design** — `plan-agent` (Types/Signatures) and `outcome-agent` (card Contract) declare a [Defensive contract](#defensive-contract) for every exposed symbol.
 - **Acceptance (ODD)** — every outcome card has at least one failure-path acceptance criterion.
 - **Implementation** — `implement-agent` honors these rules as a convention.
-- **Review** — `review-agent` passes DP2, DP3, DP4, DP5, DP7, DP8, DP10 to Pass 3 and DP1, DP6, DP9 to Pass 6 (see its *Defensive Programming Baseline Extension*).
+- **Review** — `review-agent` passes DP2, DP3, DP4, DP5, DP7, DP8, DP10 to Pass 3 and DP1, DP6, DP9 to Pass 6 (see `references/review-pass-3.md` and `references/review-pass-6.md`).
 
 An **exposed symbol** is anything callable or consumable from outside its module/package: exported functions/methods/types, HTTP/gRPC/CLI/message handlers, public config structures, persisted or wire formats.
 

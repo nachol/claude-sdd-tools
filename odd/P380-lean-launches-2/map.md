@@ -34,7 +34,7 @@ All six passes read their assigned reference material instead of receiving copie
 - **Hard:** preserve every existing check and the report format.
 - **Hard:** keep all six passes, including both distinct checks numbered 14.
 - **Hard:** launched workers are restricted to Read, Grep, Glob, declared in frontmatter and pinned by lint (not verified at runtime); no general-purpose fallback.
-- **Hard:** the inline case follows the trigger of `references/inline-roles.md` by reference, without restating it.
+- **Hard:** a pass whose worker cannot be launched or returns `BLOCKED` is run inline per pass; the run-wide trigger of `references/inline-roles.md` is cited by reference, without restating it.
 - **Hard:** no private usage data or environment identifiers in repository artifacts.
 
 ### 2.2 Non-Functional Requirements
@@ -77,7 +77,7 @@ No quantitative savings threshold specified; before/after usage reporting is a h
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | The six review passes use reference files and restricted plugin workers, with an inline pass when a worker cannot be launched, and unchanged review semantics | Material preservation, launch arguments, declared worker tools and the unavailable-worker path are verified | — | pending | medium |
+| O-01 | The six review passes use reference files and restricted plugin workers, with an inline pass when a worker cannot be launched, and unchanged review semantics | Material preservation, launch arguments, declared worker tools and the unavailable-worker path are verified | — | delivered | medium |
 
 ### 4.1 Requirements Traceability
 
@@ -92,6 +92,7 @@ No quantitative savings threshold specified; before/after usage reporting is a h
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
+| 2026-12-30 | O-01 | A launched worker can also fail by returning BLOCKED, and an unreadable contract file blocks the inline run too; both needed their own rule. A refused pass launch is handled per pass, narrower than the run-wide inline trigger of `references/inline-roles.md`. | none |
 
 ## 6. Decision Log
 
@@ -105,6 +106,9 @@ No quantitative savings threshold specified; before/after usage reporting is a h
 | D-6 | 1 | Framing gate: what replaces the generic fallback? | No generic fallback; inline pass from the same reference, stated outside the report format | advisor-reviewed | Keeps every check and adds no permission; rare path |
 | D-7 | 2 | Runway | One restricted plugin worker agent; layout deferred | advisor-reviewed | Layout is cheap to reverse |
 | D-8 | 3 | Slicing | One outcome, O-01 | advisor-reviewed | The parts are not independently useful |
+| D-9 | deliver/O-01 | Gate 1: approve the O-01 card? | Approved with changes: stronger preservation checks, red evidence, a "pass not run" failure path, more tolerant graders | advisor-reviewed | Preservation by the same ranges alone would prove only that nothing was retyped |
+| D-10 | deliver/O-01 | Review fixes changed card behaviour: keep the code? | Yes; card and the inline constraint aligned, recorded as deviations | advisor-reviewed | The run-wide inline trigger does not cover a single refused pass |
+| D-11 | deliver/O-01 | Gate 2: any backlog change? | No; no runway or north-star change | advisor-reviewed | The only outcome is delivered |
 
 ## 7. Open Questions for the Requester
 

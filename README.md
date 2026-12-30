@@ -152,6 +152,7 @@ If only `gh api` works in the session (porcelain `gh` subcommands are refused), 
 | [plan-agent](#plan-agent) | `/spec` (Phase 4), `agentic-spec` | Generate executable implementation plans |
 | [implement-agent](#implement-agent) | `/implement` (per step), `/odd-deliver` (per card step), loop fix passes | Implement one plan or card step faithfully |
 | [review-agent](#review-agent) | `/implement` (post-steps), `/odd-deliver` (per outcome) | Code review for correctness and security |
+| [review-pass-agent](#review-agent) | `review-agent` (per pass) | Run one review pass, read-only |
 | [test-agent](#test-agent) | `/implement` (per step), `/odd-deliver` (red + green), loop fix passes | Create and validate tests; Acceptance-first mode for the red phase |
 | [docs-agent](#docs-agent) | `/implement` (post-steps), `/odd-deliver` (per outcome) | Generate and update documentation |
 | [outcome-agent](#outcome-agent) | `/odd-deliver` (per outcome) | Write the just-in-time outcome card for one outcome |
@@ -361,7 +362,7 @@ review-agent → fix findings → docs-agent → Delivery Checklist → Final Su
 
 #### review-agent
 
-**What it does:** Performs a structured code review focused on correctness and security, modeled after real production bugs. Runs 6 parallel review passes and applies skeptical validation to eliminate false positives. Each pass sub-agent receives only the files, its checklist and the declared contracts — never the reviewer's own suspicions or other passes' findings — so the passes reach their findings independently.
+**What it does:** Performs a structured code review focused on correctness and security, modeled after real production bugs. Runs 6 parallel review passes and applies skeptical validation to eliminate false positives. Each pass runs in a `review-pass-agent` worker restricted to Read, Grep and Glob. Its launch prompt carries only the pass number, the path of its pass reference (`references/review-pass-1.md` to `-6.md`), the target files and their languages, plus, for passes 3 and 6, the paths of the defensive baseline and the declared contracts — never the reviewer's own suspicions or other passes' findings — so the passes reach their findings independently. When a worker cannot be launched or returns `BLOCKED`, `review-agent` runs that pass itself from the same reference and prints `Inline pass: <N> — worker unavailable: <reason>` above the report; if it cannot read what the pass needs either, it prints `Pass not run: <N> — <reason>` instead.
 
 **When to use it:** Automatically invoked by `/implement` after all steps are complete (with the plan folder as the declared contract in `agentic-implement`), and by `/odd-deliver` for each outcome, scoped to that outcome's diff and checked against the card's Contract. Can also be used independently after writing or modifying code.
 
@@ -376,9 +377,9 @@ review-agent → fix findings → docs-agent → Delivery Checklist → Final Su
 | 5 | The Wiring Test | Middleware ordering correct? sync.Pool lifecycle valid? Defaults applied and overridable? Input normalization consistent? |
 | 6 | The Security Test | Injection attacks? Sensitive data in logs? Hardcoded secrets? Unsafe deserialization? Input validation? Path traversal? SSRF? Internal types leaked? Weak crypto? |
 
-**Language-specific extensions:** In addition to the 6 base passes, the checklist carries extension items per stack — JVM (JPA lazy loading/N+1, `@Transactional` proxy pitfalls, singleton bean state, coroutines, `BigDecimal`/time handling), Node/TypeScript (floating promises, event-loop blocking, async middleware error handling, type assertions masking runtime nulls), and Python (mutable default arguments, blocking calls in coroutines, bare `except`, late-binding closures). Each sub-agent receives the extension items for its pass that match the project's language(s). Go is covered by the base checklists.
+**Language-specific extensions:** In addition to the 6 base passes, the checklist carries extension items per stack — JVM (JPA lazy loading/N+1, `@Transactional` proxy pitfalls, singleton bean state, coroutines, `BigDecimal`/time handling), Node/TypeScript (floating promises, event-loop blocking, async middleware error handling, type assertions masking runtime nulls), and Python (mutable default arguments, blocking calls in coroutines, bare `except`, late-binding closures). The extension items are in the pass references; each pass applies those that match the languages of the code under review. Go is covered by the base checklists.
 
-**Defensive Programming Baseline Extension:** the Pass 3 sub-agent also receives DP2, DP3, DP4, DP5, DP7, DP8 and DP10, and the Pass 6 sub-agent receives DP1, DP6 and DP9, together with any Defensive contract declared in the plan step or outcome card. Where a DP rule overlaps an existing checklist item, the base item takes precedence. A declared validation, error or invariant that the code does not implement is a finding. There is no extra pass, and every finding still goes through Skeptical Validation.
+**Defensive Programming Baseline Extension:** the Pass 3 reference also carries DP2, DP3, DP4, DP5, DP7, DP8 and DP10, and the Pass 6 reference carries DP1, DP6 and DP9. The launches of those two passes also name the baseline and, when one exists, the plan step or outcome card that declares the Defensive contract. Where a DP rule overlaps an existing checklist item, the base item takes precedence. A declared validation, error or invariant that the code does not implement is a finding. There is no extra pass, and every finding still goes through Skeptical Validation.
 
 **Severity levels:** CRITICAL (broken for normal use), HIGH (broken for realistic edge cases), MEDIUM (latent bug), LOW (minor inconsistency).
 
@@ -395,7 +396,7 @@ Findings that fail this gate are removed entirely — not downgraded.
 - Skips documentation files (README, CHANGELOG, etc.) and test code
 - Every finding has a concrete trigger scenario — no theoretical concerns
 - Does not suggest improvements, refactors, or style changes — correctness only
-- All 6 passes always execute, even if critical bugs are found early
+- All 6 passes always execute, even if critical bugs are found early; a pass that cannot run because a file it needs is unreadable is reported as `Pass not run`, never as passed
 - Uses web search to verify runtime/library guarantees when uncertain
 
 ---
@@ -664,7 +665,7 @@ The reference also defines **anti-paranoia** rules: components that only receive
 - **Contract** — `plan-agent` (Types/Signatures) and `outcome-agent` (card Contract) declare the Defensive contract; a step that exposes a symbol without one is incomplete
 - **Acceptance (ODD)** — every outcome card has at least one failure-path acceptance criterion, written and run red first
 - **Implementation** — `implement-agent` honors the baseline as a convention and reports a contract that omits an obviously needed boundary validation instead of silently expanding scope
-- **Review** — `review-agent` passes the DP items to its Robustness (Pass 3) and Security (Pass 6) sub-agents, together with the declared Defensive contracts; `quality-gate-agent` checks the declared contract is implemented at the changed boundaries
+- **Review** — `review-agent` applies the DP items in its Robustness (Pass 3) and Security (Pass 6) passes, whose launches name the baseline and the plan step or outcome card that declares the Defensive contracts; `quality-gate-agent` checks the declared contract is implemented at the changed boundaries
 
 ---
 
@@ -1650,6 +1651,7 @@ claude-sdd-tools/
 │   ├── plan-agent.md          # Planning agent
 │   ├── implement-agent.md     # Step implementation agent
 │   ├── review-agent.md        # Code review agent
+│   ├── review-pass-agent.md   # Read-only worker that runs one review pass
 │   ├── test-agent.md          # Testing agent
 │   ├── docs-agent.md          # Documentation agent
 │   ├── outcome-agent.md       # Outcome card agent
@@ -1661,6 +1663,7 @@ claude-sdd-tools/
 │   ├── event-log.md           # Event-log schema (agentic-backlog writes, workflow-status reads)
 │   ├── usage-log.md           # Usage-log format (agentic-backlog writes, workflow-status reads)
 │   ├── workflow-status-gitlab.md # GitLab reads of workflow-status
+│   ├── review-pass-1.md … -6.md  # Checklist and extensions of each review-agent pass
 │   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
 ├── templates/
 │   ├── backlog.md             # Example backlog file
