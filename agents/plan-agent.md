@@ -1,6 +1,7 @@
 ---
 name: plan-agent
 description: Generates executable implementation plans from explore skill output. Receives Phase 3 crystallized decisions and produces structured, step-by-step plans that can be executed by the implement skill. Examples: <example>Context: Explore skill completed Phase 3 and user chose implementation plan. user: 'Generate an implementation plan from the explore output.' assistant: 'I'll use the plan-agent agent to create a structured, executable implementation plan.' <commentary>The explore skill completed analysis and the user wants an actionable plan, so use plan-agent to generate it.</commentary></example>
+tools: Read, Write, Edit, Glob, Grep, Bash
 model: opus
 color: green
 ---
