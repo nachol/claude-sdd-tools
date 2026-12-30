@@ -133,6 +133,24 @@ Write exactly one file at the target card path using the template below.
 _Pending — appended by odd-deliver when the outcome closes._
 ```
 
+## Rules, Not File Text
+
+- A step declares what must be true; it does not contain the text of the file. Declare names, signatures without bodies, values, formats, messages, rules and Done-when.
+- Quote a short literal only when it is itself the contract: an error message, a config key, a command, a line that a parser reads.
+- Cite a literal that the governing spec or map already fixes by its section; do not repeat it.
+- For pinned text (text a check requires word for word), the step has a `Pinned by:` line with the check and the rule it pins, and does not quote the text. The `Pinned by:` line names the rule by its subject in a few words; what the rule says is written nowhere in the step.
+- A step for a text file lists under `Text rules:` the rules the text must contain, each checkable by reading.
+- Never paste shipped text into a plan or card; a correction changes the stated rule, name or value.
+
+### Limit check
+
+After writing the card file, run `python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" check <file>...` on what you wrote; a reply-only run skips the check.
+
+- Exit 3: rewrite the reported parts as rules once, check again and stop there. In a change request, rewrite only parts that the request touches.
+- Still over: report `Plan limits: still over (<findings>)`.
+- Any exit other than 0 or 3, or a command that does not start: report `Plan limits: not checked (<reason>)`.
+- Put the report line right before your Result block, whose fields do not change. In both cases, neither line changes the status, and neither is a deviation, a pending decision or a blocker.
+
 ## Rules
 
 - **One card, one outcome.** Never plan, sketch or pre-decide other outcomes. Information useful for later outcomes goes in your report as a note, not in the card.

@@ -129,6 +129,12 @@ Merge-queue template contract (unnumbered): templates/agentic-backlog.yaml has, 
 line, the commented example of merge_queue and conflict_keys and the Reserved line without
 conflict_keys and max_parallel, and no Reserved line names either; self-tested on every run.
 
+Plan-contracts contract (unnumbered): agents/plan-agent.md and agents/outcome-agent.md each carry
+one pinned phrase per plan-writing rule, the helper's check command and its two report lines;
+scripts/agentic_plan_limits.py imports only pinned standard-library modules, parses as Python 3.8
+and its self-test, run from a temporary directory, passes with every named case; no plan or card
+is read; self-tested on every run.
+
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
 
@@ -6785,6 +6791,147 @@ def check_bench_contract(root: Path) -> None:
         report(selftest, 1, BENCH_PREFIX + message, root)
 
 
+# --- Plan-contracts contract (card: odd/P380-plan-contracts/outcomes/O-01-rules-not-file-text.md) ---
+
+PC_PREFIX = "plan-contracts contract: "
+PC_HELPER = "scripts/agentic_plan_limits.py"
+PC_AGENTS: Tuple[str, str] = ("agents/plan-agent.md", "agents/outcome-agent.md")
+PC_SELFTEST_TIMEOUT_S = 60
+PC_IMPORTS: FrozenSet[str] = frozenset((            # the helper may import only these
+    "__future__", "argparse", "contextlib", "io", "os", "pathlib", "re", "sys", "tempfile",
+    "typing",
+))
+PC_CASES: Tuple[str, ...] = (
+    "signatures-accepted", "block-at-limit", "block-over-limit", "nested-fence-copy",
+    "unclosed-fence", "step-at-limit", "step-over-limit", "heading-in-fence", "list-item-fence",
+    "inline-backticks", "several-files", "unreadable-file", "usage-error", "failed-case",
+)
+PC_PINS: Tuple[Tuple[str, str], ...] = (            # (label, phrase), each required in each agent
+    ("W-1", "A step declares what must be true; it does not contain the text of the file"),
+    ("W-2", "Quote a short literal only when it is itself the contract"),
+    ("W-3", "Cite a literal that the governing spec or map already fixes by its section"),
+    ("W-4", "a `Pinned by:` line with the check and the rule it pins"),
+    ("W-5", "lists under `Text rules:` the rules the text must contain"),
+    ("W-6", "Never paste shipped text into a plan or card"),
+    ("W-7", "a reply-only run skips the check"),
+    ("W-8", "rewrite the reported parts as rules once, check again and stop there"),
+    ("W-9", "neither line changes the status, and neither is a deviation, a pending decision "
+            "or a blocker"),
+    ("check command",
+     'python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" check'),
+    ("still-over line", "Plan limits: still over (<findings>)"),
+    ("not-checked line", "Plan limits: not checked (<reason>)"),
+)
+
+
+def _pc_findings(plan: str, outcome: str, helper: str) -> List[Tuple[str, str]]:
+    """Pure core of the plan-contracts text rules: (repo-relative file, message without
+    PC_PREFIX).
+
+    Validates:  none — internal, texts read by check_plan_contracts_contract (unreadable or
+                missing text arrives as "")
+    Fails with: never raises; a helper source that does not parse is one finding
+    Invariants: pure, in memory
+    """
+    found: List[Tuple[str, str]] = [
+        (rel, f"missing {label} phrase '{phrase}'")
+        for rel, text in zip(PC_AGENTS, (plan, outcome))
+        for label, phrase in PC_PINS if phrase not in text]
+    try:
+        tree = ast.parse(helper, feature_version=(3, 8))
+    except (SyntaxError, ValueError) as error:
+        return found + [(PC_HELPER, f"does not parse as Python 3.8: {error}")]
+    names: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.add("." * node.level + (node.module or ""))
+    if names - PC_IMPORTS:
+        found.append((PC_HELPER, "imports outside the pinned standard-library list: "
+                                 f"{sorted(names - PC_IMPORTS)}"))
+    return found
+
+
+def _pc_run_findings(code: int, out: str, err: str) -> List[str]:
+    """Judge one run of the plan-limits helper's self-test.
+
+    Validates:  none — internal, called by check_plan_contracts_contract
+    Fails with: never raises; a non-zero exit or a last line without "failed: 0" -> one finding;
+                each case without its "<case>: ok" line -> one finding
+    Invariants: pure
+    """
+    findings: List[str] = []
+    lines = out.splitlines()
+    if code != 0 or not lines or not re.fullmatch(r"cases: \d+, failed: 0", lines[-1]):
+        detail = next((line for line in lines if ": FAILED " in line), err.strip().split("\n")[-1])
+        findings.append(f"self-test failed (exit {code}): {detail}")
+    findings += [f"self-test has no passing case '{case}'"
+                 for case in PC_CASES if f"{case}: ok" not in lines]
+    return findings
+
+
+def _selftest_plan_contracts() -> List[str]:
+    """Clean fixtures give no finding; each mutant (every pin removed from each agent, every
+    case line removed, a foreign import, newer syntax, a failed run) gives at least one.
+
+    Validates:  none — internal, called by check_plan_contracts_contract
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: pure, in memory
+    """
+    agent = "\n".join(phrase for _, phrase in PC_PINS)
+    helper = "".join(f"import {name}\n" for name in sorted(PC_IMPORTS - {"__future__"}))
+    clean = {"plan": agent, "outcome": agent, "helper": helper}
+    mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
+        (f"{label} removed from {name}", name, agent.replace(phrase, ""))
+        for name in ("plan", "outcome") for label, phrase in PC_PINS]
+    mutants += [
+        ("import-added", "helper", helper + "import socket\n"),
+        ("syntax-after-3.8", "helper", helper + "match 1:\n    case 1:\n        pass\n"),
+    ]
+    failures: List[str] = []
+    if _pc_findings(**clean):
+        failures.append("self-test: clean fixture not detected as clean")
+    failures += [f"self-test: {label} not detected"
+                 for label, name, text in mutants
+                 if not _pc_findings(**{**clean, name: text})]
+    ok = [f"{case}: ok" for case in PC_CASES]
+    total = f"cases: {len(ok)}, failed: 0"
+    if _pc_run_findings(0, "\n".join((*ok, total)), ""):
+        failures.append("self-test: clean run not detected as clean")
+    runs: List[Tuple[str, int, str]] = [("exit 1", 1, "\n".join((*ok, total))),
+                                        ("no total line", 0, "\n".join(ok))]
+    runs += [(f"'{line}' removed", 0, "\n".join((*(o for o in ok if o != line), total)))
+             for line in ok]
+    failures += [f"self-test: {label} not detected"
+                 for label, code, out in runs if not _pc_run_findings(code, out, "")]
+    return failures
+
+
+def check_plan_contracts_contract(root: Path) -> None:
+    """Both writer agents carry one pinned phrase per plan rule, the check command and the two
+    report lines; the plan-limits helper imports only pinned modules, parses as Python 3.8 and
+    its self-test passes with every named case; self-tested on every run. Reads no plan or card.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report line with PC_PREFIX
+    Invariants: changes no file; runs the helper's self-test through _run_helper from a
+                temporary directory
+    """
+    for rel, message in _pc_findings(*(_cg_read(root, rel) for rel in (*PC_AGENTS, PC_HELPER))):
+        report(root / rel, 1, PC_PREFIX + message, root)
+    for message in _selftest_plan_contracts():
+        report(root / "scripts" / "lint_plugin.py", 1, PC_PREFIX + message, root)
+    helper = root / PC_HELPER
+    if not helper.is_file():
+        report(helper, 1, PC_PREFIX + f"{PC_HELPER} does not exist", root)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = _run_helper(helper, ["self-test"], "", Path(tmp), PC_SELFTEST_TIMEOUT_S)
+    for message in _pc_run_findings(code, out, err):
+        report(helper, 1, PC_PREFIX + message, root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -6816,6 +6963,7 @@ def main() -> int:
     check_parallel_contract(root)
     check_usage_log_contract(root)
     check_bench_contract(root)
+    check_plan_contracts_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
