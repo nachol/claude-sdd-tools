@@ -173,15 +173,15 @@ check_plan_contracts_contract(root)
 | Criterion | Test (path › name) | Red evidence | Green evidence |
 |-----------|--------------------|--------------|----------------|
 | AC-1 | helper `self-test` › `signatures-accepted`, `block-over-limit` | lint: helper does not exist | passed |
-| AC-2 | `evals/plan-agent-names-lint-pin/` | static: `Pinned by:` absent | static: label in both agents, graders checked on samples; model run not made |
-| AC-3 | `evals/plan-agent-text-file-rules/` | static: `Text rules:` absent | static, as AC-2 |
+| AC-2 | `evals/plan-agent-names-lint-pin/` | static: `Pinned by:` absent | model runs: 0/3, then 2/3 after the first fix, then 5/5 at 1.00 |
+| AC-3 | `evals/plan-agent-text-file-rules/` | static: `Text rules:` absent | model runs: 0/3 with value graders, then 3/3 at 1.00 with subject graders |
 | AC-4 | `git diff --exit-code` demo | not applicable: unchanged | exit 0, no output |
 | AC-5 | helper `self-test` › `nested-fence-copy` | lint: helper does not exist | passed |
 | AC-6 | lint › `check_plan_contracts_contract` | lint: rules absent from both agents | 0 problems |
 | AC-7 | lint › `check_plan_contracts_contract` | lint: rules absent from both agents | 0 problems |
 
 **Files changed:** `scripts/agentic_plan_limits.py` (helper), `agents/plan-agent.md` and `agents/outcome-agent.md` (rules), `scripts/lint_plugin.py` (lint contract), `evals/plan-agent-names-lint-pin/` and `evals/plan-agent-text-file-rules/` (cases), `README.md`, `CLAUDE.md`, this card and the map.
-**Tests:** 2 eval cases added — command: `python3 -I -B scripts/agentic_plan_limits.py self-test` — result: 14 passed, 0 failed, 2 eval cases skipped (paid runs, left to the gate) — lint: `python3 -I scripts/lint_plugin.py` exit 0
+**Tests:** 2 eval cases added — command: `python3 -I -B scripts/agentic_plan_limits.py self-test` — result: 14 passed, 0 failed; the 2 eval cases run at the gate — lint: `python3 -I scripts/lint_plugin.py` exit 0
 **Review findings:** 2 found, 2 fixed, 0 open — list-item fences missed; inline backticks read as a fence
 **Docs updated:** `README.md`, `CLAUDE.md`
 **Deviations from card:** after approval, section 5.1 gained two fence rules (list-item opener, backtick info string) and the Step 1 case list three names, from the review and green stages.
