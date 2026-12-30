@@ -1,6 +1,6 @@
 # Parallel delivery
 
-This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md`): below, "this skill" means that skill, and "Step" names a step of its [Tick algorithm](../skills/agentic-backlog/SKILL.md#tick-algorithm--one-unit-of-work-first-applicable). The loop reads this file at tick-start step 3, right after the [project config](../skills/agentic-backlog/SKILL.md#project-config), when `max_parallel` is above 1 or `inflight` has an entry with `"worker": true`. Where this file differs from this skill or from its other reference files, this file wins; whatever it does not mention is unchanged. When it was read only because of a worker entry, finish those entries and select no new batch.
+This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md`): below, "this skill" means that skill, and "Step" names a step of its [Tick algorithm](../skills/agentic-backlog/SKILL.md#tick-algorithm--one-unit-of-work-first-applicable). The loop reads this file at tick-start step 3, right after the [project config](../skills/agentic-backlog/SKILL.md#project-config), when `max_parallel` is above 1, `worker_for_one` is set, or `inflight` has an entry with `"worker": true`. When the key is not on, nothing in this file applies because of it, except the warning. Where this file differs from this skill or from its other reference files, this file wins; whatever it does not mention is unchanged. With `max_parallel` 1 and the key not on, make no selection: finish the worker entries, if any; otherwise the tick runs as it does without this file.
 
 Only delivery runs in parallel: a **worker**, a sub-agent in its own git worktree, runs the delivery stages of one unit. This thread is the **coordinator**. It is the only writer of `state.json`, the event log, the dependency map and the item reports, and it runs the gate, the push and the PR of one unit at a time. The loop still merges one PR at a time and never writes the backlog file.
 
@@ -12,6 +12,8 @@ It replaces these rules by name:
 - In `references/backlog-inflight-reconciliation.md`, "This session: the entry is dead" and step 5, for an entry with `"worker": true`: see [Worker entries at tick start](#worker-entries-at-tick-start).
 
 ## Selection
+
+`worker_for_one` takes the literal `true` or `false`; any other value gets the report line `config: invalid worker_for_one (<value>); using false`. The key is on only when it is the literal `true` and the tick runs under `/loop` or `/goal`.
 
 Select after Step 1 and Step 1b, when neither used the tick's unit.
 
@@ -31,7 +33,7 @@ Select after Step 1 and Step 1b, when neither used the tick's unit.
 4. Triage the new items that got `run`, in that order and one at a time. After a `NEEDS_INPUT` or `SPLIT` verdict, or a proposed dependency that makes the item wait, persist it as this skill says, take the item out of the candidates and run `select` again before the next triage. This does not end the selection.
 5. Copy the `parallel: wait` lines of the last run into the tick report. A waiting item is not triaged and gets no state entry.
 
-A batch of one unit runs as today, without a worker. When `select` exits with a status other than 0, report `parallel: selection failed (exit <n>)` and deliver the first candidate as today.
+With the key on, a batch of one unit gets a worker, whatever `max_parallel` is; otherwise it runs as today, without a worker. When `select` exits with a status other than 0, report `parallel: selection failed (exit <n>)` and deliver the first candidate as today, also with the key on.
 
 ## Launch
 

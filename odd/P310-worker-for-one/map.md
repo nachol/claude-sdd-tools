@@ -69,7 +69,7 @@ No NFRs specified.
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | With `worker_for_one: true`, a batch of one is delivered by a worker under `/loop` or `/goal`; without it, nothing changes | new case passes, the existing parallel case passes unchanged | — | pending | medium |
+| O-01 | With `worker_for_one: true`, a batch of one is delivered by a worker under `/loop` or `/goal`; without it, nothing changes | new case passes, the existing parallel case passes unchanged | — | delivered | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
@@ -85,7 +85,7 @@ No NFRs specified.
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-| None yet. | | | |
+| 2026-12-30 | O-01 | The key also changes the kept-worktree recovery limit that the docs state | none |
 
 ## 6. Decision Log
 
@@ -95,6 +95,8 @@ No NFRs specified.
 | D-2 | 1 | Framing and non-goals | As above | advisor-reviewed | |
 | D-3 | 2 | Runway | R-1 to R-5 | advisor-reviewed | the key is named inside the `max_parallel` row |
 | D-4 | 3 | Slicing | One outcome | advisor-reviewed | |
+| D-5 | deliver/O-01 | Gate 1: card approval | Approved after one change request (no paid run in a step, lint pins written by test-agent, unchanged-case demo) | advisor-reviewed | leaving units resumed by Step 1b out narrows the item: they are not a batch |
+| D-6 | deliver/O-01 | Gate 2: backlog changes | None; the two unverifiable contract-sweep claims (eval cases pass) are deferred to the gate's runs | advisor-reviewed | |
 
 ## 7. Open Questions for the Requester
 
