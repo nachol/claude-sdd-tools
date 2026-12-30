@@ -91,7 +91,7 @@ exit: 0 within the limits, or every case passed
 | W-1 | A step declares what must be true: names, signatures without bodies, values, formats, messages, rules and Done-when. It does not contain the text of the file |
 | W-2 | A short literal is quoted when it is itself the contract: an error message, a config key, a command, a line that a parser reads |
 | W-3 | A literal that the governing spec or map already fixes is cited by its section, not repeated |
-| W-4 | For pinned text, the step has a line `Pinned by:` with the check and the rule it pins, and does not quote the text. That rule is not restated under `Text rules:` or elsewhere in the step |
+| W-4 | For pinned text, the step has a line `Pinned by:` with the check and the rule it pins, and does not quote the text. The line names the rule by its subject in a few words, and what the rule says is written nowhere in the step |
 | W-5 | A step for a text file lists under `Text rules:` the rules the text must contain, each checkable by reading |
 | W-6 | Shipped text is never pasted into a plan or card; a correction changes the stated rule, name or value |
 | W-7 | After writing plan or card files, run `check` on them, named through `${CLAUDE_PLUGIN_ROOT}`; a reply-only run skips it |
