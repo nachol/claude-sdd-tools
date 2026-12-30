@@ -119,6 +119,10 @@ Checks, with the standard library only:
       self-test, run from a temporary directory, exits 0 in time with the ok line of every named
       case and of the mutant; self-tested on every run.
 
+  25. Review-layout contract: the review-pass-agent worker declares exactly Read, Grep, Glob; the
+      six pass references exist; the pinned texts are present; review-agent never says
+      general-purpose; self-tested on every run.
+
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
   and the fix list; contract-sweep names the exception; gate step 3 of the
@@ -6791,6 +6795,157 @@ def check_bench_contract(root: Path) -> None:
         report(selftest, 1, BENCH_PREFIX + message, root)
 
 
+def _review_layout_findings(root: Path) -> List[Tuple[str, str]]:
+    """(file, message) per violation of the review layout below `root`.
+
+    `file` is relative to `root`.
+
+    Validates:  root -> an existing directory (guaranteed by the caller)
+    Fails with: never raises; a missing or unreadable file is a finding
+    Invariants: read-only on root
+    """
+    coordinator = "agents/review-agent.md"
+    worker = "agents/review-pass-agent.md"
+    passes = [f"references/review-pass-{n}.md" for n in range(1, 7)]
+    # file -> (prefix of the line that must hold the pins, or "" for the whole file; pins)
+    pinned = {
+        coordinator: ("", ["claude-sdd-tools:review-pass-agent"]
+                      + ["${CLAUDE_PLUGIN_ROOT}/" + rel for rel in passes]
+                      + [worker, "Inline pass: <N> — worker unavailable: <reason>",
+                         "Pass not run: <N> — <reason>", "BLOCKED"]),
+        worker: ("", ["BLOCKED — cannot read <path>"]),
+        "references/inline-roles.md": ("| review |", ["references/review-pass-", worker]),
+        "references/defensive-programming.md": ("- **Review** — ",
+                                                ["review-pass-3.md", "review-pass-6.md"]),
+    }
+
+    found: List[Tuple[str, str]] = []
+    for rel in [*passes, *pinned]:
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            found.append((rel, f"missing or unreadable: {type(error).__name__}"))
+            continue
+        if rel not in pinned:
+            continue
+        line_start, texts = pinned[rel]
+        scope = text
+        if line_start:
+            scope = "\n".join(line for line in text.split("\n") if line.startswith(line_start))
+        where = f" on the '{line_start.strip()}' line" if line_start else ""
+        found.extend((rel, f"missing pinned text '{pin}'{where}") for pin in texts if pin not in scope)
+        if rel == coordinator and "general-purpose" in text:
+            found.append((rel, "must not name general-purpose"))
+        if rel == worker:
+            parsed = parse_frontmatter(text)
+            tools = parsed[0].get("tools", "") if parsed else ""
+            if {t.strip() for t in tools.strip("[]").split(",") if t.strip()} != {"Read", "Grep", "Glob"}:
+                found.append((rel, f"tools must be exactly Read, Grep, Glob, got {tools!r}"))
+    return found
+
+
+def _selftest_review_layout() -> List[str]:
+    """Synthetic-tree self-test of the review layout contract.
+
+    Builds a valid tree in a temporary directory, then changes exactly one thing per case and
+    asserts `_review_layout_findings`: no finding on the valid tree, else findings on the
+    expected file only, each naming the expected text. Returns one failure text per case.
+
+    Validates:  none — internal, takes no input
+    Fails with: never raises (an exception becomes a failure text)
+    Invariants: writes only in its temporary directory; never mutates `problems`
+    """
+    coordinator = "agents/review-agent.md"
+    worker = "agents/review-pass-agent.md"
+    inline = "references/inline-roles.md"
+    defensive = "references/defensive-programming.md"
+    passes = [f"references/review-pass-{n}.md" for n in range(1, 7)]
+    pinned = {
+        coordinator: ["claude-sdd-tools:review-pass-agent"]
+        + ["${CLAUDE_PLUGIN_ROOT}/" + rel for rel in passes]
+        + [worker, "Inline pass: <N> — worker unavailable: <reason>",
+           "Pass not run: <N> — <reason>", "BLOCKED"],
+        worker: ["BLOCKED — cannot read <path>"],
+        inline: ["references/review-pass-", worker],
+        defensive: ["review-pass-3.md", "review-pass-6.md"],
+    }
+    # Readers carry their pins on the pinned line only: the review row and the Review bullet.
+    line_start = {inline: "| review | ", defensive: "- **Review** — "}
+    tools = "tools: Read, Grep, Glob\n"
+
+    def body(rel: str, texts: List[str]) -> str:
+        if rel in line_start:
+            return line_start[rel] + " ; ".join(texts) + " |\n"
+        return "\n".join(texts) + "\n"
+
+    valid = {rel: body(rel, texts) for rel, texts in pinned.items()}
+    valid[worker] = f"---\nname: review-pass-agent\n{tools}---\n" + valid[worker]
+    valid.update({rel: "checklist\n" for rel in passes})
+
+    # (case id, file changed, new content or None to delete, expected file, text in message)
+    cases: List[Tuple[str, str, Optional[str], str, str]] = [
+        ("broader-tools", worker, valid[worker].replace(tools, "tools: Read, Grep, Glob, Bash\n"),
+         worker, "tools"),
+        ("narrower-tools", worker, valid[worker].replace(tools, "tools: Read, Grep\n"),
+         worker, "tools"),
+        ("missing-tools", worker, valid[worker].replace(tools, ""), worker, "tools"),
+        ("general-purpose", coordinator, valid[coordinator] + "Never launch general-purpose.\n",
+         coordinator, "general-purpose"),
+    ]
+    cases += [(f"missing-{Path(rel).stem}", rel, None, rel, "") for rel in passes]
+    for rel, texts in pinned.items():
+        for text in texts:
+            changed = valid[rel].replace(text, "removed", 1)
+            cases.append((f"{Path(rel).stem} without {text}", rel, changed, rel, text))
+    for rel in line_start:
+        text = pinned[rel][0]
+        moved = valid[rel].replace(text, "removed", 1) + f"Elsewhere: {text}\n"
+        cases.append((f"{Path(rel).stem} {text} off its line", rel, moved, rel, text))
+    cases += [(f"missing-{Path(rel).stem}", rel, None, rel, "") for rel in pinned]
+    cases.insert(0, ("valid", "", None, "", ""))
+
+    failures: List[str] = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, (case_id, rel, content, expected_file, needle) in enumerate(cases):
+                try:
+                    tree = Path(tmp) / str(index)
+                    files = dict(valid)
+                    if rel and content is None:
+                        del files[rel]
+                    elif rel:
+                        files[rel] = content
+                    for name, text in files.items():
+                        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                        (tree / name).write_text(text, encoding="utf-8")
+                    found = _review_layout_findings(tree)
+                    matches = bool(found) == bool(expected_file) and all(
+                        file.endswith(expected_file) and needle in message
+                        for file, message in found)
+                    if not matches:
+                        expected = f"({expected_file!r}, ...{needle!r}...)" if expected_file else "none"
+                        failures.append(f"{case_id}: findings {found!r}, expected {expected}")
+                except Exception as error:  # a broken case must fail the self-test, not the lint
+                    failures.append(f"{case_id}: exception {type(error).__name__}: {error}")
+    except OSError as error:
+        failures.append(f"temporary directory unavailable: {error}")
+    return failures
+
+
+def check_review_layout_contract(root: Path) -> None:
+    """Check 25 — the pass worker declares exactly Read, Grep, Glob; the six pass references
+    exist; the pinned texts are present; review-agent never says general-purpose.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; violations are appended to `problems`
+    Invariants: read-only on root
+    """
+    for rel, message in _review_layout_findings(root):
+        report(root / rel, 1, f"review layout contract: {message}", root)
+    for failure in _selftest_review_layout():
+        report(root / "scripts" / "lint_plugin.py", 1, f"review layout self-test {failure}", root)
+
+
 # --- Plan-contracts contract (card: odd/P380-plan-contracts/outcomes/O-01-rules-not-file-text.md) ---
 
 PC_PREFIX = "plan-contracts contract: "
@@ -6963,6 +7118,7 @@ def main() -> int:
     check_parallel_contract(root)
     check_usage_log_contract(root)
     check_bench_contract(root)
+    check_review_layout_contract(root)
     check_plan_contracts_contract(root)
     for p in problems:
         print(p)
