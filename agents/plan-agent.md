@@ -169,6 +169,24 @@ Every exposed symbol carries its Defensive contract (Validates / Fails with / In
 - Must be mechanically verifiable (e.g., "file compiles", "tests pass", "function returns X for input Y")
 - Never use subjective criteria ("code is clean", "implementation is good")
 
+## Rules, Not File Text
+
+- A step declares what must be true; it does not contain the text of the file. Declare names, signatures without bodies, values, formats, messages, rules and Done-when.
+- Quote a short literal only when it is itself the contract: an error message, a config key, a command, a line that a parser reads.
+- Cite a literal that the governing spec or map already fixes by its section; do not repeat it.
+- For pinned text (text a check requires word for word), the step has a `Pinned by:` line with the check and the rule it pins, and does not quote the text.
+- A step for a text file that the spec itself asks for (that file is implementation work, not the documentation of `docs-agent`) lists under `Text rules:` the rules the text must contain, each checkable by reading.
+- Never paste shipped text into a plan or card; a correction changes the stated rule, name or value.
+
+### Limit check
+
+After writing the plan files, run `python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" check <file>...` on what you wrote; a reply-only run skips the check.
+
+- Exit 3: rewrite the reported parts as rules once, check again and stop there. In a change request, rewrite only parts that the request touches.
+- Still over: report `Plan limits: still over (<findings>)`.
+- Any exit other than 0 or 3, or a command that does not start: report `Plan limits: not checked (<reason>)`.
+- Put the report line in your final message. In both cases, neither line changes the status, and neither is a deviation, a pending decision or a blocker.
+
 ## What NOT to Include
 
 - **No test specifications.** The `test-agent` agent creates tests at runtime during execution. Do not plan test files, test cases, or test strategies.

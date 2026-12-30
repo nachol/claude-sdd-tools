@@ -73,7 +73,7 @@ No NFRs specified.
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | The writer agents write rules instead of file text, and a helper rejects a plan or card that holds a whole file in a fence | helper self-tests and two new smoke cases pass; `qga-*` cases pass unchanged | — | pending | medium |
+| O-01 | The writer agents write rules instead of file text, and a helper rejects a plan or card that holds a whole file in a fence | helper self-tests and two new smoke cases pass; `qga-*` cases pass unchanged | — | delivered | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
@@ -89,7 +89,7 @@ No NFRs specified.
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-| None yet. | | | |
+| 2026-12-30 | O-01 | The 80-line block limit rejects 22 of 110 existing plans and cards; how often writers need the one rewrite is not measured | none |
 
 ## 6. Decision Log
 
@@ -101,6 +101,12 @@ No NFRs specified.
 | D-4 | 1 | "Plans that caused no rework pass" against "the cited copy must fail" | The cited copy must fail; other existing files may be rejected | advisor-reviewed | no rework data per file |
 | D-5 | 2 | Runway | R-1 to R-4 | advisor-reviewed | cannot-run and still-over stay report lines so existing cases do not change status |
 | D-6 | 3 | Slicing | One outcome | advisor-reviewed | a split means a second full eval run |
+
+| D-7 | deliver/O-01 | Gate 1: card approval | Approved after one change request (lint contract moved out of the steps, Step 1 done condition, mixed-file case) | advisor-reviewed | the card's step definition (`Step` headings of level 2 or 3) is a superset of the Glossary's |
+| D-8 | deliver/O-01 | Block limit | 80 lines | from-evidence | blocks of 81 to 116 lines are mostly file or test-script text, including file copies of 87 and 98 lines; two contract blocks (83, 87) are also rejected and can be split per step |
+
+| D-9 | deliver/O-01 | Contract change after Gate 1: two fence rules (list-item opener, backtick info string) and three self-test cases | Kept | advisor-reviewed | reviewed after the fact; came from the scoped review and the green stage |
+| D-10 | deliver/O-01 | Gate 2 backlog changes | None | advisor-reviewed | the only outcome is delivered |
 
 ## 7. Open Questions for the Requester
 
