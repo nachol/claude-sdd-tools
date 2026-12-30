@@ -1,0 +1,3 @@
+skills/agentic-odd-deliver/SKILL.md
+skills/odd-deliver/SKILL.md
+skills/agentic-spec/SKILL.md
