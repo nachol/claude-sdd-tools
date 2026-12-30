@@ -6,7 +6,7 @@ The backlog loop delivers one unit per tick. A backlog with several independent 
 
 ### 1.1 Constraints
 
-- **Hard:** with `max_parallel` absent or 1, the loop behaves exactly as before, with one exception: guard rule 4 also covers `agent-*` worktrees at any value.
+- **Hard:** with `max_parallel` absent or 1 and `worker_for_one` not on, the loop behaves exactly as before, with two exceptions: guard rule 4 also covers `agent-*` worktrees at any value, and an invalid `worker_for_one` gets its warning.
 - **Hard:** every unit passes the same quality gate; the loop merges one PR at a time; the loop never writes the human-authored backlog file.
 - **Hard:** GitHub and GitLab, file source and GitHub source.
 - **Hard:** `skills/agentic-backlog/SKILL.md` stays at or below `CORE_CEILING_BYTES`.
@@ -17,7 +17,7 @@ The backlog loop delivers one unit per tick. A backlog with several independent 
 
 | # | Criterion | Metric | Verification Method |
 |---|-----------|--------|---------------------|
-| SC-1 | `max_parallel` defaults to 1 and 1 changes nothing but guard rule 4, which covers `agent-*` worktrees at any value | The new rules are reached only through one config row that requires a value above 1 or an existing worker entry | Lint pin on the row; inspection |
+| SC-1 | `max_parallel` defaults to 1, and 1 with `worker_for_one` not on changes nothing but guard rule 4, which covers `agent-*` worktrees at any value, and the warning for an invalid `worker_for_one` | The new rules are reached only through one config row that requires a value above 1, `worker_for_one` set or an existing worker entry; a key that is set but not on applies none of them because of the key, except its warning | Lint pin on the row; inspection |
 | SC-2 | Two units run together only when they declare no common conflict key | `select` returns the chosen set for a candidate list | Self-test |
 | SC-3 | One writer of state, events and map; serial merge; same gate | The reference states it; delivery is the only parallel phase | Lint pins on the reference |
 | SC-4 | A dead session loses no work | `release` removes a worktree only after a verified patch, or when it is clean | Self-test on temporary repositories |
@@ -29,14 +29,14 @@ The backlog loop delivers one unit per tick. A backlog with several independent 
 | Term | Definition |
 |------|-----------|
 | Unit | One SDD item, or one outcome of an ODD item, delivered on one branch |
-| Batch | The units that one tick delivers at the same time (two or more) |
+| Batch | The units that one tick selects for delivery: two or more run at the same time, each in a worker; a batch of one goes to a worker only with `worker_for_one` on |
 | Coordinator | The loop's own thread |
 | Worker | A sub-agent that runs the delivery stages of one unit in its own git worktree |
 | Hand-off file | `.agentic-backlog/workers/<id>.md` in the main checkout, written by one worker |
 
 ## 2. Chosen Solution
 
-Only delivery runs in parallel. The coordinator selects a batch, launches one worker per unit with `isolation: "worktree"`, and waits. When the workers end, it takes the units one at a time back into the main checkout and runs the existing gate, push, PR and merge rules on each.
+Only delivery runs in parallel. The coordinator selects a batch, launches one worker per unit with `isolation: "worktree"` (none for a batch of one without `worker_for_one`), and waits. When the workers end, it takes the units one at a time back into the main checkout and runs the existing gate, push, PR and merge rules on each.
 
 ### 2.1 Why This Solution
 
@@ -53,7 +53,7 @@ The delivery skills, the gate, both providers and both sources are reused unchan
 | D-5 | Waiting | The tick ends `WAITING_BACKGROUND` with one fallback wakeup | A stalled worker cannot leave the loop without a pulse | advisor-reviewed |
 | D-6 | Liveness and Results | A hand-off file per unit | Durable, readable after compaction, needs no agent id | advisor-reviewed |
 | D-7 | Selection | Declared conflict keys only; a helper decides | No diff exists before delivery; predicted keys are a measurement, not a promise | advisor-reviewed |
-| D-8 | A batch of one | Runs exactly as today, without a worker | No new risk when there is nothing to parallelize | self-decided |
+| D-8 | A batch of one | Runs as today, without a worker, unless `worker_for_one` is on: then a worker delivers it | Off: no new risk when there is nothing to parallelize. On: the delivery stays out of the coordinator's context, which carries every earlier unit | self-decided |
 | D-9 | Stage names | A worker's entry uses `implement` (SDD) or `deliver` (ODD) plus `worker: true` | No event vocabulary change | self-decided |
 | D-10 | Invalid `max_parallel` | Warning, treated as 1 | The safe value is today's behaviour | advisor-reviewed |
 
@@ -110,6 +110,7 @@ python3 -I -B ".../agentic_parallel.py" self-test
 | Parameter | Type | Default | Valid Range | Description |
 |-----------|------|---------|-------------|-------------|
 | `max_parallel` | integer | 1 | ≥ 1 | Largest number of units in one batch |
+| `worker_for_one` | boolean | `false` | `true`, `false` | Under `/loop` or `/goal`, a worker also delivers a batch of one |
 
 `conflict_keys` in an item (file: its yaml block; GitHub source: `conflict-key:<name>` labels) is read for selection as `references/backlog-merge-queue.md` reads it, with or without `merge_queue`. Names are compared as written; the config's `conflict_keys` mapping is not needed for selection.
 
@@ -118,6 +119,7 @@ python3 -I -B ".../agentic_parallel.py" self-test
 | Check | Error |
 |-------|-------|
 | `max_parallel` is not an integer ≥ 1 | `config: invalid max_parallel (<value>); using 1` in the tick report |
+| `worker_for_one` is not `true` or `false` | `config: invalid worker_for_one (<value>); using false` in the tick report |
 
 ### 3.7 Configuration Logging Format
 
@@ -127,13 +129,13 @@ N/A — the loop has no configuration log line.
 
 ### 4.1 Core Flows
 
-**Trigger.** The `max_parallel` row of the Project config table is the trigger: with a value above 1, or with a `worker: true` entry in `inflight`, the loop reads `references/backlog-parallel.md` right after the project config at tick-start step 3. Where the reference differs from the skill or another reference, the reference wins; whatever it does not mention is unchanged. Over `backlog-merge-queue.md` it differs only in selection: selection compares key names as written, while the queue's own rules keep ignoring unknown names.
+**Trigger.** The `max_parallel` row of the Project config table is the trigger: with a value above 1, with `worker_for_one` set, or with a `worker: true` entry in `inflight`, the loop reads `references/backlog-parallel.md` right after the project config at tick-start step 3. Where the reference differs from the skill or another reference, the reference wins; whatever it does not mention is unchanged. Over `backlog-merge-queue.md` it differs only in selection: selection compares key names as written, while the queue's own rules keep ignoring unknown names.
 
 **Selection** happens after Step 1 and Step 1b, when neither used the unit.
 
 1. Candidates are the Step 2 items in order, then the Step 3 items in order, under today's eligibility, dependency, merge-queue key and `status` rules. The Step 3 candidates start with each `triaged` item without a branch, map or `inflight` entry (a session died during selection): it needs no `deps: eligible` line and goes on from its stored Triage Result; a stored `NEEDS_INPUT` or `SPLIT` verdict is handled like a new one and does not end the tick. When the dependency check (`backlog-dependencies.md`) fails, no Step 3 candidate is added and the Step 2 ones are still delivered; the tick ends `STOPPED` only when there is none.
 2. Keys are the declared ones, so selection needs no triage. The loop runs `select` over the candidates and triages only new items that got `run`. A `NEEDS_INPUT` or `SPLIT` verdict is persisted, frees its slot and does not end the selection: `select` runs again without that candidate. A waiting candidate is not triaged, gets no state entry and gets its helper line in the tick report.
-3. A batch of one unit runs as today, without a worker.
+3. With `worker_for_one` on (the literal `true`, in a tick under `/loop` or `/goal`), a batch of one unit gets a worker, whatever `max_parallel` is; otherwise it runs as today, without a worker. When the key is not on, it changes nothing but its warning.
 
 **Launch.**
 
@@ -183,7 +185,7 @@ The batch is the tick's unit. A unit that ends `blocked` does not stop the next 
 
 | # | Scenario | Expected Behavior |
 |---|----------|-------------------|
-| EC-1 | Only one candidate is free | Runs as today, without a worker |
+| EC-1 | Only one candidate is free | With `worker_for_one` on, a worker delivers it; otherwise it runs as today, without a worker |
 | EC-2 | Two candidates share a key | The second waits and is reported |
 | EC-3 | A worker reports an error and no `worker: done` | Dead worker: released, relaunched, at most twice |
 | EC-4 | The session dies during post-delivery | The entry in a gate or push stage follows today's rules; the others keep `worker: true` and follow the worker rules; entries in today's stages are reconciled first |
@@ -191,7 +193,7 @@ The batch is the tick's unit. A unit that ends `blocked` does not stop the next 
 | EC-6 | The second unit is behind after the first is merged | Gate step 2.1 or Step 1 merges the default branch in, as today |
 | EC-7 | The patch of a dead worker cannot be verified | The worktree stays; the unit is blocked `infra` |
 | EC-8 | `max_parallel` is lowered to 1 while worker entries exist | The loop still reads the reference, because a `worker: true` entry exists, and finishes them |
-| EC-9 | A unit is blocked with a kept worktree, `max_parallel` is back to 1 and no worker entry is left | Known limit: the reference is not read, so the unit cannot be resumed. A person removes the worktree after saving its work, or sets `max_parallel` back above 1 |
+| EC-9 | A unit is blocked with a kept worktree, `max_parallel` is back to 1, `worker_for_one` is not on (a single tick counts as not on) and no worker entry is left | Known limit: the reference is not read, or is read but not applied, so the unit cannot be resumed. A person removes the worktree after saving its work, sets `max_parallel` back above 1, or runs the loop under `/loop` or `/goal` with `worker_for_one: true` |
 
 ### 4.3 Concurrency and Thread Safety
 
@@ -240,7 +242,7 @@ N/A.
 | README | `Parallel delivery` section with its limits | `README.md` |
 | Template | commented example | `templates/agentic-backlog.yaml` |
 
-Limits the README states: only delivery runs in parallel; keys are only the declared ones; a worker's ignored files are removed with its worktree; no end-to-end eval runs a batch; a unit blocked with a kept worktree cannot be resumed once `max_parallel` is 1 and no worker entry is left (EC-9).
+Limits the README states: only delivery runs in parallel; keys are only the declared ones; a worker's ignored files are removed with its worktree; no end-to-end eval runs a batch; a unit blocked with a kept worktree cannot be resumed once `max_parallel` is 1, `worker_for_one` is not on (a single tick counts as not on) and no worker entry is left (EC-9).
 
 ### Changed lint pins
 

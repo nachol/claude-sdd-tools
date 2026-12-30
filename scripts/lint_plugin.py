@@ -96,12 +96,15 @@ Checks, with the standard library only:
 
   22. Parallel-delivery contract: scripts/agentic_parallel.py self-test passes from a temporary
       directory with every named case; the max_parallel row of the agentic-backlog skill is
-      pinned whole, right after the merge_queue row, and is the only place there that names
-      references/backlog-parallel.md; that reference carries its pinned rules; no Reserved line
+      pinned whole, right after the merge_queue row, names worker_for_one in its read condition,
+      and is the only place there that names references/backlog-parallel.md; that reference
+      carries its pinned rules, those of worker_for_one included (a batch of one, the warning,
+      when the key is on, and that a key that is not on changes nothing else); no Reserved line
       of the skill, the template or README.md names max_parallel; the template has the commented
-      example; README.md has the config row, the section and its limits; workflow-status accepts
-      several inflight entries; the helper imports exactly its pinned standard-library modules and
-      parses as Python 3.8; self-tested on every run.
+      max_parallel example and the worker_for_one one right after it; README.md has the
+      max_parallel config row and the worker_for_one row right after it, the section and its
+      limits; workflow-status accepts several inflight entries; the helper imports exactly its
+      pinned standard-library modules and parses as Python 3.8; self-tested on every run.
 
   23. Usage-log contract: the two key tables (usage line and gate cause record) and the
       vocabularies, the cause ones included, of references/usage-log.md equal the constants of
@@ -4401,7 +4404,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 74155
+CORE_CEILING_BYTES = 74148
 
 
 def _core_size(path: Path) -> Optional[int]:
@@ -6041,13 +6044,15 @@ PAR_README = "README.md"
 PAR_SELFTEST_TIMEOUT_S = 120
 PAR_ROW = (
     '| `max_parallel` | `1` | Integer ≥ 1, else report `config: invalid max_parallel (<value>); using 1`. '
-    'Above 1, or with a `worker: true` entry in `inflight`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-parallel.md` right after this config: it delivers units in parallel |'
+    'Above 1, with `worker_for_one` set, or with a `worker: true` entry in `inflight`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-parallel.md` right after this config: it delivers units in parallel |'
 )
 PAR_ROW_BEFORE = "| `merge_queue` |"
 PAR_RESERVED = ("Reserved keys are read by later versions", "Reserved for later versions")
 PAR_KEY = "max_parallel"
 PAR_TEMPLATE_LINE = "#   max_parallel: 2"
 PAR_README_ROW = "| `max_parallel` | `1` |"
+PAR_ONE_TEMPLATE_LINE = "#   worker_for_one: true"                # right after PAR_TEMPLATE_LINE
+PAR_ONE_README_ROW = "| `worker_for_one` | `false` |"             # right after PAR_README_ROW
 PAR_README_HEADING = "#### Parallel delivery (optional)"
 PAR_IMPORTS: FrozenSet[str] = frozenset((
     "__future__", "argparse", "contextlib", "io", "json", "os", "re", "shutil", "subprocess",
@@ -6085,7 +6090,10 @@ PAR_REF_PINS: Tuple[str, ...] = (
     'The loop still merges one PR at a time and never writes the backlog file.',
     'with or without `merge_queue`',
     'timeout 60 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_parallel.py" select',
-    'A batch of one unit runs as today, without a worker.',
+    '`worker_for_one` takes the literal `true` or `false`; any other value gets the report line `config: invalid worker_for_one (<value>); using false`.',
+    'The key is on only when it is the literal `true` and the tick runs under `/loop` or `/goal`.',
+    'When the key is not on, nothing in this file applies because of it, except the warning.',
+    'With the key on, a batch of one unit gets a worker, whatever `max_parallel` is; otherwise it runs as today, without a worker.',
     '`parallel: selection failed (exit <n>)`',
     'Make sure that `.claude/worktrees/` is in `.git/info/exclude`.',
     'one `general-purpose` agent per unit, each with `isolation: "worktree"`',
@@ -6164,9 +6172,16 @@ def _par_findings(skill: str, reference: str, template: str, helper: str, readme
     for rel, text, pins in ((PAR_REF, reference, PAR_REF_PINS), (PAR_README, readme, PAR_README_PINS),
                             (PAR_STATUS_SKILL, status, PAR_STATUS_PINS)):
         found += [(rel, f"missing '{pin}'") for pin in pins if pin not in text]
-    if PAR_TEMPLATE_LINE not in template.splitlines():
+    example = template.splitlines()
+    if PAR_TEMPLATE_LINE not in example:
         found.append((PAR_TEMPLATE, f"no line '{PAR_TEMPLATE_LINE}'"))
+    if (PAR_TEMPLATE_LINE, PAR_ONE_TEMPLATE_LINE) not in zip(example, example[1:]):
+        found.append((PAR_TEMPLATE, f"no line '{PAR_ONE_TEMPLATE_LINE}' right after the {PAR_KEY} one"))
     documented = readme.splitlines()
+    if not any(line.startswith(PAR_README_ROW) and following.startswith(PAR_ONE_README_ROW)
+               for line, following in zip(documented, documented[1:])):
+        found.append((PAR_README, f"no line starts with '{PAR_ONE_README_ROW}' right after the "
+                                  f"{PAR_KEY} row"))
     if not any(line.startswith(PAR_README_ROW) for line in documented):
         found.append((PAR_README, f"no line starts with '{PAR_README_ROW}'"))
     if PAR_README_HEADING not in documented:
@@ -6188,15 +6203,33 @@ def _selftest_parallel() -> List[str]:
     clean = {
         "skill": "\n".join((merge_queue, PAR_ROW, "")),
         "reference": "\n".join(PAR_REF_PINS),
-        "template": PAR_TEMPLATE_LINE,
+        "template": "\n".join((PAR_TEMPLATE_LINE, PAR_ONE_TEMPLATE_LINE)),
         "helper": helper,
-        "readme": "\n".join((PAR_README_ROW, PAR_README_HEADING, *PAR_README_PINS)),
+        "readme": "\n".join((PAR_README_ROW, PAR_ONE_README_ROW, PAR_README_HEADING,
+                             *PAR_README_PINS)),
         "status": "\n".join(PAR_STATUS_PINS),
     }
     mutants: List[Tuple[str, str, str]] = [        # (label, input, mutated text)
         ("row-missing", "skill", merge_queue + "\n"),
         ("row-moved", "skill", "\n".join((merge_queue, "| `version` |", PAR_ROW, ""))),
         ("row-changed", "skill", clean["skill"].replace("Above 1", "Set")),
+        ("row-without-worker-for-one", "skill",
+         clean["skill"].replace(" with `worker_for_one` set,", "")),
+        ("worker-for-one-values-changed", "reference",
+         clean["reference"].replace("using false", "using true")),
+        ("worker-for-one-on-changed", "reference",
+         clean["reference"].replace("under `/loop` or `/goal`.", "under `/loop`.")),
+        ("worker-for-one-not-on-changed", "reference",
+         clean["reference"].replace("except the warning", "the warning included")),
+        ("batch-of-one-changed", "reference",
+         clean["reference"].replace("whatever `max_parallel` is", "when `max_parallel` is 1")),
+        ("worker-for-one-template-line-missing", "template", PAR_TEMPLATE_LINE),
+        ("worker-for-one-template-line-changed", "template",
+         clean["template"].replace("worker_for_one: true", "worker_for_one: false")),
+        ("worker-for-one-readme-row-missing", "readme",
+         clean["readme"].replace(PAR_ONE_README_ROW, "")),
+        ("worker-for-one-readme-row-changed", "readme",
+         clean["readme"].replace(PAR_ONE_README_ROW, "| `worker_for_one` | `true` |")),
         ("reference-named-twice", "skill", clean["skill"] + PAR_REF),
         ("template-line-missing", "template", ""),
         ("readme-row-missing", "readme", clean["readme"].replace(PAR_README_ROW, "")),
