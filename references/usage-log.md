@@ -1,6 +1,6 @@
 # Usage log
 
-`.agentic-backlog/usage.jsonl` at the repository root is the append-only record of the tokens, duration and command cost of each stage of the agentic-backlog loop. Its only writer is `scripts/agentic_usage.py`. The helper derives every line from files that machines wrote: the event log, the Claude Code transcripts and the gate logs. A model never writes, types or estimates a number, a time or an agent id that the log uses. For a gate failure the coordinator picks the reason from a [fixed table](#gate-causes), and the helper derives the class. The helper also writes the causes of gate failures to `.agentic-backlog/gate-causes.jsonl` (see [Gate cause record](#gate-cause-record)). The log is advisory: it never affects a unit. The folder is git-excluded, so the log is local to one machine.
+`.agentic-backlog/usage.jsonl` at the repository root is the append-only record of the tokens, duration and command cost of each stage of the agentic-backlog loop. Its only writer is `scripts/agentic_usage.py`. The helper derives every line from files that machines wrote: the event log, the Claude Code transcripts, the gate logs and the gate's [command record](#command-record). A model never writes, types or estimates a number, a time or an agent id that the log uses. For a gate failure the coordinator picks the reason from a [fixed table](#gate-causes), and the helper derives the class. The helper also writes the causes of gate failures to `.agentic-backlog/gate-causes.jsonl` (see [Gate cause record](#gate-cause-record)). The log is advisory: it never affects a unit. The folder is git-excluded, so the log is local to one machine.
 
 ## Usage line
 
@@ -51,6 +51,12 @@ usage.jsonl (persisted format)
 - **Cause kinds:** `start`, `failure`, `flaky`
 - **Cause classes:** `build`, `lint`, `test-failed`, `untested-criterion`, `untested-failure-mode`, `contract-mismatch`, `artifact-out-of-date`, `scope`, `verifier-integrity`, `defensive`, `review-open`, `ci`, `flaky`, `unclassified`
 - **Cause reasons:** `s1-status`, `s1-tests`, `s1-lint`, `s1-review-open`, `s1-evidence`, `conflict`, `verifier`, `pre-gate`, `build`, `lint`, `preflight`, `test`, `nothing-ran`, `qga`, `ci`, `infra`
+
+## Command record
+
+`.agentic-backlog/gate/<item>-commands.jsonl` is one more machine-written source. Its only writer is `scripts/agentic_gate.py`, which appends one line for each project command it runs, with exactly the keys `name`, `start`, `end` (UTC, `YYYY-MM-DDTHH:MM:SSZ`) and `exit` (the exit status, 0 to 255).
+
+`sync` uses the record for a command name only when no `Bash` call in the run's window redirects to that name's log, so the two sources are never mixed for one name and window. A recorded run follows the same window, cost and `log overwritten` rules as a `Bash` call. It has its own `end` and `duration_s`, and its `exit` is `0` for a recorded 0, else `null`. A damaged line is skipped.
 
 ## Gate cause record
 
@@ -120,7 +126,7 @@ Without a FAIL row, `check` is `null` and the class is `unclassified`. No text o
 
 - its event is in the item's latest unit (the events up to and including a `pr-merge` are one unit), because `suite_head` belongs to that unit;
 - that unit has a later `gate-pass` from `gate-build`;
-- there is a passing commit, the `sha` or a descendant of it. It is the item's `suite_head` in `state.json` when that is one. Else it is the head of the item's branch, when its committer time is strictly earlier than the newest of those passes: `suite_head` records full runs only, so it says nothing about a passing [affected subset](backlog-quality-gate.md). A commit made at or after the pass is not judged.
+- there is a passing commit, the `sha` or a descendant of it. It is the item's `suite_head` in `state.json` when that is one. Else it is the head of the item's branch, when its committer time is strictly earlier than the newest of those passes: `suite_head` records full runs only, so it says nothing about a passing [affected subset](../scripts/agentic_gate.py). A commit made at or after the pass is not judged.
 
 The failure is then `flaky` when nothing that changed from `sha` to the passing commit can explain it. Every changed path is under `specs/` or `odd/` (an empty list qualifies), or all of these hold:
 
@@ -128,7 +134,7 @@ The failure is then `flaky` when nothing that changed from `sha` to the passing 
 - no changed path is `agentic-backlog.yaml` or `.claude-plugin/plugin.json`, lies under `<cases_dir>/<case>/` of a failed case or matches an entry of its `covers.txt`;
 - every changed path outside `specs/` and `odd/` matches an entry of some case's usable `covers.txt`, or lies in the own folder of a case (not of a helper folder that became a case).
 
-A `covers.txt` is not usable when it is not UTF-8, has no entry, has an invalid one or has one that names no file of the passing commit (a folder ends in `/`). An entry ending in `/` matches by prefix, another entry matches exactly. These are the path rules of the [affected cases](backlog-quality-gate.md) selection. The whole step has a budget of 20 seconds per `sync`; a failure not judged within it stays `test-failed`. Any doubt keeps `test-failed`. The passing commit is the `passed_sha` of the record.
+A `covers.txt` is not usable when it is not UTF-8, has no entry, has an invalid one or has one that names no file of the passing commit (a folder ends in `/`). An entry ending in `/` matches by prefix, another entry matches exactly. These are the path rules of the [affected cases](../scripts/agentic_affected_cases.py) selection. The whole step has a budget of 20 seconds per `sync`; a failure not judged within it stays `test-failed`. Any doubt keeps `test-failed`. The passing commit is the `passed_sha` of the record.
 
 ## Summary file
 
@@ -219,7 +225,7 @@ The loop calls the helper's `sync` command:
 
 It calls `classify` right after appending a `gate-fail` event, before the `sync` call of that event, so that the summary holds the record. That call is defined in [failure handling](backlog-failure-handling.md).
 
-It passes `usage.command_cost` on stdin, copied as `commands.test_summary` is. Only the coordinator calls `sync` and `classify`; a worker never does. A failure adds `usage log` to `Fallbacks used` and one report line, and nothing else. `sync` adds only the lines that are not yet in the file, so a missed call is repaired by the next one. The `sync` call itself is defined in `references/backlog-event-emission.md`.
+It passes `usage.command_cost` on stdin, copied as [Usage log](backlog-event-emission.md#usage-log) says. Only the coordinator calls `sync` and `classify`; a worker never does. A failure adds `usage log` to `Fallbacks used` and one report line, and nothing else. `sync` adds only the lines that are not yet in the file, so a missed call is repaired by the next one. The `sync` call itself is defined in `references/backlog-event-emission.md`.
 
 The tick in `state.json` is the running one: its session is `CLAUDE_CODE_SESSION_ID`, so its stages are counted however a command wrote the tick id.
 
@@ -247,8 +253,8 @@ The tick in `state.json` is the running one: its session is `CLAUDE_CODE_SESSION
 - A run whose latest worker tree never reaches `finished: true` gives no line until a later run of the item has a finished tree. A dead tree counts once a later one finished.
 - A fix pass has no delivery command lines.
 - Delivery command lines are written only when the latest delivery Result block of the report can be tied to the run: its heading matches the run's stage, the run was not ended by `relaunch` or `infra-retry`, and no later delivery run of the item exists (for a worker's stages, no later `fix-pass` run). A `sync` that comes late therefore writes none for the earlier run.
-- A gate command's `exit` is `0` only when the redirect to its log ends the command, so it is `null` in most real gates.
-- A call that writes several gate logs gives no `end` or `duration_s` for those commands.
+- A gate command that a `Bash` call ran has `exit` `0` only when the redirect to its log ends the command, so it is `null` in most real gates.
+- A `Bash` call that writes several gate logs gives no `end` or `duration_s` for those commands.
 - A session found only by the tick id (no call of the event helper names it) can be the wrong one when another session named that tick within 10 minutes of its last event.
 - A prompt typed while a turn is running opens no turn of its own; it counts with that turn.
 - Rows between a worker stage's end and its commit count to that stage.
