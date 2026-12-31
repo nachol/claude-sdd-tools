@@ -5849,7 +5849,7 @@ USAGE_CASES: Tuple[str, ...] = (
     "flaky-not-judged", "flaky-never-breaks-sync", "gate-summary", "gate-summary-not-counted",
     "gate-summary-absent", "gate-damaged-lines",
     "record-one-run", "record-two-runs", "record-other-window", "record-bash-first",
-    "record-damaged", "record-reused",
+    "record-damaged", "record-reused", "record-order",
 )
 USAGE_KEY_ROW = re.compile(r"^\| `([^`]+)` \|", re.M)
 USAGE_VOCABULARIES: Tuple[Tuple[str, str], ...] = (   # (label in the reference, helper constant)
@@ -6646,6 +6646,10 @@ GS_CASES: Tuple[str, ...] = (
     "catch-up-clean", "f13-conflict", "f14-key-clean", "f14-key-conflict", "f14-merged-up",
     "f15-keys-unreadable", "f19-dirty-tree", "ec1-no-remote", "f03-gate-config",
     "catch-up-fetch", "exit4-check-commands", "exit4-fetch", "exit4-out", "exit4-report",
+    "exit2-arguments", "exit4-merge", "exit4-command-log", "exit4-git",
+    "exit4-files", "config-reasons", "helper-contract", "pipefail", "self-test-failure",
+    "f18-subset-guards", "report-lines", "config-one-line", "fact-length",
+    "f17-diff-fails", "f18-helper-output", "f18-helper-options",
     "f04-verifier-config", "f05-test-deleted", "f06-deletion-named", "f07-test-weakened",
     "f08-covers-changed", "f20-mask-added", "f01-pass", "f02-build-lint", "f10-nothing-ran",
     "f12-helper-fails", "f15-lock-timeout", "f15-signal", "f15-log-cause", "f18-full",
@@ -6775,12 +6779,23 @@ def _gs_size_findings(data: bytes) -> List[str]:
     return []
 
 
+def _gs_presence_findings(helper: Path, examples: List[str]) -> Tuple[List[str], List[str]]:
+    """(findings of the script, findings of the template): neither may be absent.
+
+    Validates:  none — internal
+    Fails with: never raises; a missing script or a template without an example -> one finding
+    Invariants: read-only
+    """
+    script = [] if helper.is_file() else [f"{GS_HELPER} does not exist"]
+    return script, [] if examples else ["no commented example found"]
+
+
 def _selftest_gate_script() -> List[str]:
     """Clean inputs give no finding; each mutant gives at least one.
 
     Validates:  none — internal
     Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
-    Invariants: pure, in memory
+    Invariants: writes only inside a TemporaryDirectory
     """
     source = "".join(f"import {name}\n" for name in sorted(GS_IMPORTS - {"__future__"}))
     source = "from __future__ import annotations\n" + source
@@ -6803,6 +6818,17 @@ def _selftest_gate_script() -> List[str]:
     template = "# prose: not a key\n#   a:\n#     b: 1\n# usage:\n#   c: 2\n# end.\n"
     if _gs_examples(template) != ["a:\n  b: 1\n", "usage:\n  c: 2\n"]:
         failures.append("self-test: template examples not extracted")
+    with tempfile.TemporaryDirectory() as raw:
+        refusing = Path(raw) / "refusing.py"
+        refusing.write_text("print('config: refused')\nraise SystemExit(3)\n", encoding="utf-8")
+        if _gs_config_findings(refusing, [("a config", "")]) != [
+                "check-commands on a config exits 3: config: refused"]:
+            failures.append("self-test: a refused config not detected")
+        absent = _gs_presence_findings(Path(raw) / "absent.py", [])
+        if absent != ([f"{GS_HELPER} does not exist"], ["no commented example found"]):
+            failures.append("self-test: a missing script or example not detected")
+        if _gs_presence_findings(refusing, ["a: 1\n"]) != ([], []):
+            failures.append("self-test: clean presence not detected as clean")
     return failures
 
 
@@ -6826,8 +6852,8 @@ def check_gate_script_contract(root: Path) -> None:
     for message in sizes:
         report(reference, 1, GS_PREFIX + message, root)
     helper = root / GS_HELPER
-    if not helper.is_file():
-        report(helper, 1, GS_PREFIX + f"{GS_HELPER} does not exist", root)
+    for message in _gs_presence_findings(helper, [""])[0]:
+        report(helper, 1, GS_PREFIX + message, root)
         return
     for message in _gs_source_findings(_cg_read(root, GS_HELPER)):
         report(helper, 1, GS_PREFIX + message, root)
@@ -6837,8 +6863,8 @@ def check_gate_script_contract(root: Path) -> None:
         report(helper, 1, GS_PREFIX + message, root)
     template = _cg_read(root, GS_TEMPLATE)
     examples = _gs_examples(template)
-    if not examples:
-        report(root / GS_TEMPLATE, 1, GS_PREFIX + "no commented example found", root)
+    for message in _gs_presence_findings(helper, examples)[1]:
+        report(root / GS_TEMPLATE, 1, GS_PREFIX + message, root)
     configs = [(GS_CONFIG, _cg_read(root, GS_CONFIG)), (GS_TEMPLATE, template)]
     configs += [("template example '{}'".format(" ".join(text.split())[:40]), text)
                 for text in examples]

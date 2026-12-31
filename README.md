@@ -1057,7 +1057,7 @@ An optional, versioned file at the repository root. Change it with a normal PR; 
 | `cleanup.paths`, `cleanup.min_free_gb` | none, `5` | Infra cleanup (git-ignored paths only) and the low-disk stop |
 | `infra.max_failures` | `3` | Environment failures per unit before it is blocked `infra` |
 | `locks.wait_s` | `1800` | How long a locked command waits for its lock (a timeout is `infra`) |
-| `commands.allow_narrowing` | `false` | Allow a deliberately narrowed test command (still reported every tick) |
+| `commands.allow_narrowing` | `false` | Allow a deliberately narrowed test command (the gate report names it each time a gate runs) |
 | `commands.test_summary` | unset | A Python `re` pattern (named groups `passed`, `failed`, optional `skipped`) read from the test output at gate step 2, for runners that exit 0 on failures: any failed count, unmatched output or zero tests fails, and a non-zero exit always fails. Validated at tick start; an invalid pattern stops the loop |
 | `commands.preflight` | unset | One cheap test case, run at gate step 2 right before the test command. A non-zero exit whose log has an API error fails the gate as `infra` and the test command does not run; any other outcome leaves the decision to the test command. Checked for masks like every gate command, never for narrowing |
 | `commands.reuse_suite` | `false` | Suite reuse at gate step 2. Only the literal `true` turns it on: when nothing outside `specs/` and `odd/` changed since the unit's last passing test run, the test command is not run again; build and lint still run |

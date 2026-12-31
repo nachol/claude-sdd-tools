@@ -32,6 +32,7 @@ Phase 4  eval cases, docs      4.1 > 4.2
 - Everything ships in one PR. The lint is green at the end of every step. Between 2.1 and 2.5 the reference is incomplete, never lint-red.
 - "The reference" and `ref:N` are as in spec 1. Later steps find blocks by their heading, because line numbers move.
 - The self-test cases and the eval case are part of the deliverable (spec SC-1, 8.1), so the plan names them.
+- Self-test cases that no plan step names: `catch-up-fetch`, `exit4-check-commands`, `exit4-fetch`, `exit4-out`, `exit4-report`, `exit4-merge`, `exit4-command-log`, `exit4-git`, `exit4-files`, `exit2-arguments`, `config-reasons`, `helper-contract`, `pipefail`, `self-test-failure`, `ec4-no-flock`, `f17-diff-fails`, `f18-subset-guards`, `f18-helper-output`, `f18-helper-options`, `report-lines`, `config-one-line`, `fact-length` (gate) and `record-order` (usage).
 - Python: standard library only, valid 3.8 syntax, type hints. Each function's docstring has the Defensive contract, as in the other helpers of `scripts/`.
 - English only; no machine, account or private project names.
 - Not run or changed: `claude plugin eval`, `bench/`, `agentic-backlog.yaml`, `.claude-plugin/plugin.json`.

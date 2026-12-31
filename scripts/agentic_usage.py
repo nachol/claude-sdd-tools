@@ -5553,7 +5553,7 @@ def _case_record_bash_first(tmp: str) -> None:
 
 
 def _case_record_damaged(tmp: str) -> None:
-    """Damaged lines, no file and a folder in its place give no line.
+    """Damaged lines, no file, an unreadable one and a folder in its place give no line.
 
     Validates:  none — internal
     Fails with: AssertionError, OSError
@@ -5563,7 +5563,11 @@ def _case_record_damaged(tmp: str) -> None:
     damaged = ["junk", "[1]", json.dumps({**good, "more": 1}), json.dumps({**good, "exit": True}),
                json.dumps({**good, "exit": "0"}), json.dumps({**good, "start": "yesterday"}),
                json.dumps({**good, "end": _stamp(_BASE + 10)}),
-               json.dumps({key: value for key, value in good.items() if key != "end"})]
+               json.dumps({key: value for key, value in good.items() if key != "end"}),
+               json.dumps({**good, "end": "later"}), json.dumps({**good, "exit": -1}),
+               json.dumps({**good, "exit": 256}),
+               *(json.dumps({**good, key: str(good[key]).replace("Z", "+00:00")})   # ISO, not the
+                 for key in ("start", "end"))]                                  # persisted form
     box = _gate_box(tmp, [_said(20, "m1")])
     _put(os.path.join(box.state, "gate", f"{_ITEM}-commands.jsonl"), "\n".join(damaged) + "\n")
     _expect(_commands(box), [])
@@ -5571,10 +5575,43 @@ def _case_record_damaged(tmp: str) -> None:
     folder = _gate_box(tmp, [_said(20, "m1")])
     os.makedirs(os.path.join(folder.state, "gate", f"{_ITEM}-commands.jsonl"))
     _expect(_commands(folder), [])
+    locked = _gate_box(tmp, [_said(20, "m1")])
+    _records(locked, ("test", 20, 30, 0))
+
+    def refuse(path: str) -> Iterator[str]:
+        """_lines that cannot open the command record.
+
+        Validates:  none — internal
+        Fails with: PermissionError for the record
+        Invariants: read-only
+        """
+        if path.endswith("-commands.jsonl"):
+            raise PermissionError("denied")
+        return real(path)
+
+    global _lines
+    real, _lines = _lines, refuse
+    try:
+        _expect(_commands(locked), [])
+    finally:
+        _lines = real
+
+
+def _case_record_order(tmp: str) -> None:
+    """The recorded runs of one name are sorted by their start, whatever the file order.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _gate_box(tmp, [_said(20, "m1")])
+    _records(box, ("test", 40, 45, 0), ("test", 20, 30, 0))
+    root = os.path.dirname(box.state)
+    _expect([call.at - _BASE for call in _recorded_calls(root, _ITEM, "test")], [20, 40])
 
 
 def _case_record_reused(tmp: str) -> None:
-    """A reused suite with recorded build and lint runs.
+    """A reused suite with recorded build and lint runs; a recorded test run wins over it.
 
     Validates:  none — internal
     Fails with: AssertionError, OSError
@@ -5586,6 +5623,11 @@ def _case_record_reused(tmp: str) -> None:
          f"Suite reused: {'a' * 40} (gate head x) - 1\n")
     _expect([row[:4] for row in _commands(box)],
             [("build", None, None, 1), ("lint", None, None, 1), ("test", 0, "reused", 0)])
+    ran = _gate_box(tmp, [_said(20, "m1")])
+    _records(ran, ("test", 20, 25, 0))
+    _put(os.path.join(ran.state, "reports", _ITEM + ".md"),
+         f"Suite reused: {'a' * 40} (gate head x) - 1\n")
+    _expect([(row[0], row[2], row[3]) for row in _commands(ran)], [("test", None, 1)])
 
 
 _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
@@ -5610,6 +5652,7 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("record-other-window", _case_record_other_window),
     ("record-bash-first", _case_record_bash_first),
     ("record-damaged", _case_record_damaged),
+    ("record-order", _case_record_order),
     ("record-reused", _case_record_reused),
     ("message-in-two-files", _case_message_in_two_files),
     ("second-sync", _case_second_sync),

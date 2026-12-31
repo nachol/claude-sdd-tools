@@ -2271,6 +2271,30 @@ def _case_config_syntax(tmp: str) -> None:
     for text in rejected:
         _raises(lambda value=text: parse_yaml(value),
                 "config: cannot read agentic-backlog.yaml (line ")
+    for text, value in (
+            ("a: 1\r\nb: |\r\n  x\r\n", {"a": 1, "b": "x\n"}),
+            ("a: # c\n  b: 1", {"a": {"b": 1}}),
+            ("a:\n- # c\n  b: 1", {"a": [{"b": 1}]}),
+            ("a:\n-\n- x", {"a": [None, "x"]}),
+            ("a:\n  b:\nc: 1", {"a": {"b": None}, "c": 1}),
+            ("- k:\n".join(("a:\n", "- 2")), {"a": [{"k": None}, 2]}),
+            ("a:\n  b:\n- x", None),
+            ("a: |2\n    x\nb: 1", {"a": "  x\n", "b": 1}),
+            ("a: |-2\n    x", {"a": "  x"}),
+            ("a: >2+\n    x\n\n", {"a": "  x\n\n\n"}),
+            ("a: |\n  x\n\n  y\n\n\nb: 1", {"a": "x\n\ny\n", "b": 1}),
+            ("a: >\n\n  one\n\n  two\n    more\n  three\n", {"a": "\none\ntwo\n  more\nthree\n"}),
+            ("a: |\nb: 1", {"a": "", "b": 1}),
+            ("a: |\n  x\n    \n  y", {"a": "x\n  \ny\n"}),
+            ('a: "\'\'"', {"a": "''"}),
+            ("a: 'x\\y'", {"a": "x\\y"})):
+        if value is None:
+            _raises(lambda given=text: parse_yaml(given), "config: cannot read ")
+        else:
+            _eq(parse_yaml(text), value, repr(text))
+    for text in ("a: 1\n: 1", "a: 1\n&k: 1", "a: 1\n!t: 1", "a: 1\nk # c: 1", "a: 1\n-: 1",
+                 "a: 1\n- x: 1", "a: 1\n[k]: 1", "a: [&x]", "a: [*x]", "a: [#x]"):
+        _raises(lambda value=text: parse_yaml(value), "config: cannot read ")
 
 
 def _case_config_values(tmp: str) -> None:
@@ -2346,6 +2370,7 @@ def _case_config_queue(tmp: str) -> None:
     _eq((config.merge_queue, [entry.name for entry in config.conflict_keys]),
         (True, ["b-1", "a"]), "keys")
     _eq(build_config({"conflict_keys": "junk"}, {}).conflict_keys, (), "queue off")
+    _eq(build_config({"merge_queue": {}}, {}).conflict_keys, (), "no conflict_keys")
 
 
 def _case_config_source(tmp: str) -> None:
@@ -2401,6 +2426,10 @@ def _case_config_affected(tmp: str) -> None:
     box = _Box(_new(tmp), "commands:\n  affected_cases:\n    command: \"e {case} || true\"\n")
     _eq(box.check()[:2], (3, "config: masked or narrowed gate command e {case} || true\n"),
         "masked")
+    for value in ("cases_dir: 5", "tag: true", "command: 1", "no_case_paths: a", "full_paths: a",
+                  "no_case_paths: [1]", "full_paths: [a, 1]"):
+        config = build_config(parse_yaml("commands:\n  affected_cases:\n    " + value), {})
+        _eq(config.affected_cases.usable, False, value)  # type: ignore[union-attr]
 
 
 def _case_f09_masked(tmp: str) -> None:
@@ -2430,6 +2459,18 @@ def _case_f09_masked(tmp: str) -> None:
     _eq(os.path.exists(box.path(_OUT)), False, "verdict")
 
 
+def _case_config_one_line(tmp: str) -> None:
+    """A refused command of several lines is still one `config:` line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _Box(_new(tmp), "commands:\n  test: |\n    make a\n    make b || true\n")
+    _eq(box.check()[:2],
+        (3, "config: masked or narrowed gate command make a; make b || true\n"), "stdout")
+
+
 def _case_f09_narrowed(tmp: str) -> None:
     """F-9: each token, a test file, near misses, allow_narrowing.
 
@@ -2456,6 +2497,10 @@ def _case_f09_narrowed(tmp: str) -> None:
     box = _green(tmp, {"test": _OK + " -k", "allow_narrowing": "true"})
     _eq(box.check(), (0, "", ""), "allowed")
     _has("config: narrowed test command allowed: " + _OK + " -k", box.gate()["report"], "warning")
+    for commands in ({"test": _OK, "allow_narrowing": "true"}, {"build": "echo b", "allow_narrowing": "true"},
+                     {"test": _OK}):
+        box = _green(tmp, commands)
+        _eq(_starting(box.gate(), "config: "), [], "no warning")
 
 
 def _case_f19_bad_syntax(tmp: str) -> None:
@@ -2612,9 +2657,18 @@ def _case_f14_merged_up(tmp: str) -> None:
             ("another base", "on_update applied: proto, docs (U1) at " + "0" * 40, "on_update"),
             ("fewer keys", "on_update applied: proto (U1) at " + base, "on_update"),
             ("indented", "  on_update applied: proto, docs (U1) at " + base, "on_update"),
+            ("other words", "on_update skipped: proto, docs (U1) at " + base, "on_update"),
             ("present", "on_update applied: proto, docs (U1) at " + base, "pass")):
         box.write(_REPORT, line + "\n")
         _eq(box.gate()["verdict"], expected, label)
+    _eq(_behind(tmp).gate()["verdict"], "on_update", "behind")
+    plain = _Box(_new(tmp), _yaml({"test": _OK}, _QUEUE))
+    plain.commit({"proto/u.txt": "unit\n"})
+    _eq(plain.gate()["verdict"], "pass", "up to date without a merge commit")
+    other = _behind(tmp, mine="src/u.txt")
+    other.git("merge", "-q", "--no-edit", "main")
+    os.remove(other.path(_REPORT))
+    _eq(other.gate()["verdict"], "pass", "merged up without a held key needs no report")
 
 
 def _case_f15_keys_unreadable(tmp: str) -> None:
@@ -2830,6 +2884,11 @@ def _case_f05_test_deleted(tmp: str) -> None:
     renamed = _integrity(tmp, {"a.test.js": "x\n"}, {"b.js": "x\n"}, ("a.test.js",),
                          args=("--artifact", "README.md"))
     _eq(renamed["verdict"], "code_failure", "renamed")
+    for base, path in (({"evals/c1/case.yaml": "c\n", "evals/c1/x.sh": "x\n"}, "evals/c1/x.sh"),):
+        _eq(_integrity(tmp, base, {}, (path,))["verdict"], "code_failure", "case.yaml folder")
+    for base, path in (({"evals/c1/notes.txt": "x\n"}, "evals/c1/notes.txt"),
+                       ({"evals/a/b/prompt.md": "p\n", "evals/a/b/x.sh": "x\n"}, "evals/a/b/x.sh")):
+        _eq(_integrity(tmp, base, {}, (path,))["verdict"], "pass", "no case folder: " + path)
 
 
 def _case_f06_deletion_named(tmp: str) -> None:
@@ -2856,6 +2915,21 @@ def _case_f06_deletion_named(tmp: str) -> None:
                     ["test deleted: {} (named in the artifacts)".format(path)], label)
     box = _green(tmp, {"test": _OK})
     _eq(box.call(*box.arguments(), "--artifact", "nowhere")[0], 4, "no artifact")
+    named = "Remove {}\n".format(path)
+    for label, content in (("too big", named + "x" * MAX_ARTIFACT_BYTES), ("not UTF-8", None),
+                           ("broken link", "")):
+        box = _Box(_new(tmp), _yaml({"test": _OK}), {path: "x\n"})
+        box.commit({"specs/keep.md": "Keep.\n"}, delete=(path,))
+        if content is None:
+            with open(box.path("specs/keep.md"), "wb") as handle:
+                handle.write(named.encode() + b"\xff")
+            box.git("commit", "-q", "-a", "-m", "bytes")
+        elif content:
+            box.commit({"specs/big.md": content})
+        else:
+            os.symlink("nowhere", box.path(STATE_DIR + "/dangling"))
+        folder = "specs" if label != "broken link" else STATE_DIR
+        _eq(box.gate("--artifact", folder)["verdict"], "code_failure", label)
 
 
 def _case_f07_test_weakened(tmp: str) -> None:
@@ -2888,6 +2962,29 @@ def _case_f07_test_weakened(tmp: str) -> None:
                                     "tests/test_a.py": "@pytest.mark.skip\n" + _TEST_PY})
     _eq(hidden["facts"], ["test marker added: tests/test_a.py: @pytest.mark.skip"],
         "a diff attribute hides nothing")
+    box = _Box(_new(tmp), _yaml({"test": _OK}))
+    box.git("switch", "-q", "main")
+    for commit in (box.git("rev-parse", "HEAD"), None):
+        if commit is None:
+            box.git("switch", "-q", "unit")
+            box.git("merge", "-q", "--ff-only", "main")
+            commit = box.git("rev-parse", "HEAD")
+        box.git("update-index", "--add", "--cacheinfo", "160000,{},tests/sub".format(commit))
+        os.makedirs(box.path("tests/sub"), exist_ok=True)
+        box.git("commit", "-q", "-m", "submodule")
+    _eq(box.gate()["facts"], [], "a submodule has no assertion line")
+
+
+def _case_fact_length(tmp: str) -> None:
+    """A fact is cut to 300 characters.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    path = "/".join(["d" * 100] * 3) + "/package.json"
+    facts = _integrity(tmp, {}, {path: "x\n"})["facts"]
+    _eq(facts, [("verifier config changed: " + path)[:300]], "facts")
 
 
 def _case_f08_covers_changed(tmp: str) -> None:
@@ -2907,6 +3004,17 @@ def _case_f08_covers_changed(tmp: str) -> None:
                          {"evals/c1/graders/g.md": "g2\n", **change},
                          extra=extra + "    cases_dir: \"./evals/\"\n")
     _has("case declaration changed: evals/c1/covers.txt", spelled["facts"], "./evals/")
+    _eq(_integrity(tmp, {}, {"other/c1/covers.txt": "x\n", "evals/c1/notes.txt": "x\n"},
+                   extra=extra)["facts"], [], "no declaration")
+    for value in ("../x", "/x", ":x", "-x", "a/../..", ".", ""):
+        odd = _integrity(tmp, {}, change, extra=extra + "    cases_dir: {}\n".format(json.dumps(value)))
+        _has("case declaration changed: evals/c1/covers.txt", odd["facts"], "default for " + value)
+    base = {"cases/c1/prompt.md": "p\n", "cases/c1/x.sh": "x\n"}
+    custom = extra + "    cases_dir: cases\n"
+    _eq(_integrity(tmp, base, {"cases/c1/covers.txt": "x\n"}, extra=custom)["facts"],
+        ["case declaration changed: cases/c1/covers.txt"], "another folder")
+    _eq(_integrity(tmp, base, {}, ("cases/c1/x.sh",), extra=custom)["verdict"], "code_failure",
+        "its case files are tests")
 
 
 def _case_f20_mask_added(tmp: str) -> None:
@@ -2925,6 +3033,8 @@ def _case_f20_mask_added(tmp: str) -> None:
         suffix = " (adds {})".format(added) if added else ""
         _eq((verdict["verdict"], verdict["facts"]),
             ("pass", ["verifier config changed: {}{}".format(path, suffix)]), path)
+    plain = _integrity(tmp, {}, {"jest.config.js": "a || true\n"})
+    _eq(plain["facts"], ["verifier config changed: jest.config.js"], "defines no command")
 
 
 # ---------------------------------------------------------------- cases: commands
@@ -2975,7 +3085,7 @@ def _case_f10_nothing_ran(tmp: str) -> None:
         _eq(nothing_ran(log), True, log)
     for log in ("120 passed", "10 passed, 0 failed", "0 passed\n3 passed", "",
                 "running 0 tests\nrunning 2 tests", "Tests: 10 total",
-                "ok  \ta\t0.1s\n?   \tb\t[no test files]"):
+                "ok  \ta\t0.1s\n?   \tb\t[no test files]", "FAIL\ta\t[no test files]"):
         _eq(nothing_ran(log), False, log)
     box = _green(tmp, {"test": "echo '0 passed'"})
     verdict = box.gate()
@@ -3010,6 +3120,20 @@ def _case_f12_helper_fails(tmp: str) -> None:
         verdict = box.gate()
         _eq((verdict["verdict"], verdict["suite_head"], verdict["gate_exit"]),
             ("infra", None, 1), end)
+    good = "test summary: 1 passed, 0 failed, 0 skipped"
+    for line, status in (("junk: 1 passed, 0 failed, 0 skipped", 0), ("junk", 1), (good, 1),
+                         ("test summary: 1 failed", 0), (good, 2), (good + "\n" + good, 0)):
+        box = _green(tmp, {"test": _OK}, "  test_summary: '{}'\n".format(_PATTERN))
+        box.stub("agentic_test_summary.py", ok + "print({!r})\nsys.exit({})\n".format(line, status))
+        verdict = box.gate()
+        expected = "code_failure" if (line, status) == (good, 1) else "infra"
+        _eq(verdict["verdict"], expected, "{} exit {}".format(line, status))
+    box = _green(tmp, {"test": "exit 1"}, "  test_summary: '{}'\n".format(_PATTERN))
+    box.stub("agentic_test_summary.py", ok + "print({!r})\n".format(good))
+    verdict = box.gate()
+    _eq((verdict["verdict"], verdict["reason"]), ("code_failure", "test exit 1"),
+        "a failed status is never a pass")
+    _has(good, verdict["report"], "the summary line of a failed run is recorded")
 
 
 def _case_f15_lock_timeout(tmp: str) -> None:
@@ -3043,6 +3167,14 @@ def _case_f15_lock_timeout(tmp: str) -> None:
          if str(line).startswith("Pre-flight:")], [], "no line")
     own = _green(tmp, {"test": "exit 75"}).gate()
     _eq((own["verdict"], own["gate_exit"]), ("code_failure", 75), "own exit 75")
+    both = _green(tmp, {"test": _OK}, "locks:\n  wait_s: 0\n  commands:\n"
+                                    "    - match: passed\n      lock: zz\n")
+    holder = both.holder("gate")
+    try:
+        verdict = both.gate()
+    finally:
+        _release(holder)
+    _eq((verdict["verdict"], verdict["logs"]), ("infra", {}), "no later lock after a timeout")
 
 
 def _raise_signal(number: int) -> str:
@@ -3087,6 +3219,7 @@ def _case_f15_log_cause(tmp: str) -> None:
     verdict = _green(tmp, {"test": "echo 'Could not resolve host' && false"},
                      "  test_summary: '{}'\n".format(_PATTERN)).gate()
     _eq((verdict["verdict"], verdict["suite_head"]), ("infra", None), "before the summary")
+    _eq(_starting(verdict, "test summary:"), [], "the summary does not run")
 
 
 def _affected_box(tmp: str, block: str, test: Optional[str] = _OK) -> _Box:
@@ -3124,7 +3257,8 @@ def _case_f18_full(tmp: str) -> None:
     _eq((verdict["verdict"], box.ran()), ("pass", ["test"]), "summary run")
     box = _affected_box(tmp, _ONE_CASE)
     verdict = box.gate()
-    _has("affected cases: full run - no case declares other.txt", verdict["report"], "helper")
+    _eq(_starting(verdict, "affected cases:"),
+        ["affected cases: full run - no case declares other.txt"], "helper")
     _eq((verdict["verdict"], verdict["suite_head"]), ("pass", box.git("rev-parse", "HEAD")),
         "helper run")
 
@@ -3391,6 +3525,9 @@ def _case_summary_helper_fails(tmp: str) -> None:
              verdict["logs"]),
             (expected, "gate summary unavailable: test", {"test": GATE_DIR + "/U1-test.log"}),
             command)
+    box = _green(tmp, {"test": _OK})
+    box.stub("agentic_gate_summary.py", "")
+    _has("gate summary unavailable: test", box.gate()["report"], "exit 0 without output")
 
 
 # ---------------------------------------------------------------- cases: verdict
@@ -3908,6 +4045,83 @@ def _case_f18_subset_guards(tmp: str) -> None:
     _eq((verdict["verdict"], verdict["gate_exit"]), ("infra", 75), "lock of the test command")
 
 
+# git fails for one of the two diffs of the suite reuse.
+_FAILING_DIFF = """import subprocess
+real = subprocess.run
+def run(args, **options):
+    if b"--name-only" in args and ({}):
+        return subprocess.CompletedProcess(args, 128, b"", b"")
+    return real(args, **options)
+subprocess.run = run"""
+
+
+def _case_f17_diff_fails(tmp: str) -> None:
+    """F-17: when either diff of the suite reuse fails, the test command runs.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    for which in ('args[-1].endswith(b"..HEAD")', 'b":!specs" in args'):
+        box = _green(tmp, {"test": _OK, "reuse_suite": "true"})
+        base = box.git("rev-parse", "main")
+        _patch(box, _FAILING_DIFF.format(which))
+        verdict = box.gate("--suite-head=" + base)
+        _eq((_starting(verdict, "Suite "), box.ran()),
+            (["Suite not reused: git cannot diff {}..HEAD".format(base)], ["test"]), which)
+
+
+def _case_f18_helper_output(tmp: str) -> None:
+    """F-18: helper output outside the two accepted forms gives the failed line and the full run.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    full = "affected cases: full run - x"
+    head = "affected cases: 0 of 2 suite cases, x"
+    for label, lines, status in (
+            ("full run, failed status", [full], 1), ("two full lines", [full, full], 0),
+            ("other line", ["affected cases: x"], 0), ("no output", [], 0),
+            ("subset, failed status", [head, "run: none", "skip: a"], 1),
+            ("four lines", [head, "run: none", "skip: a", "x"], 0),
+            ("no run line", [head, "x", "skip: a"], 0), ("no skip line", [head, "run: none", "x"], 0),
+            ("two lines", [head, "run: none"], 0)):
+        box = _green(tmp, {"test": _OK}, "  affected_cases:\n    command: \"echo {case}\"\n")
+        box.stub("agentic_affected_cases.py", _STUB_SELECT.format(
+            script="", out="".join(line + "\n" for line in lines), err="", status=status))
+        verdict = box.gate()
+        _has("affected cases: full run - helper failed (exit {})".format(status), verdict["report"],
+             label)
+        _eq((verdict["verdict"], box.ran()), ("pass", ["test"]), label)
+
+
+def _case_f18_helper_options(tmp: str) -> None:
+    """F-18: every configured value reaches the selection helper; no test command is "unset".
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    block = ("  affected_cases:\n    command: \"echo {case}\"\n    cases_dir: c\n    tag: \"-t1\"\n"
+             "    no_case_paths: [n1, n2]\n    full_paths: [f1]\n")
+    box = _green(tmp, {"test": _OK}, block)
+    box.stub("agentic_affected_cases.py",
+             "import sys\nopen('../argv', 'w').write('\\n'.join(sys.argv[1:]))\n"
+             "open('../stdin', 'w').write(sys.stdin.read())\nprint('affected cases: full run - x')\n")
+    box.gate()
+    with open(os.path.join(box.tmp, "argv"), encoding="utf-8") as handle:
+        _eq(handle.read().split("\n"),
+            ["select", "--base", "main", "--cases-dir=c", "--tag=-t1", "--no-case-path=n1",
+             "--no-case-path=n2", "--full-path=f1", "--script", GATE_DIR + "/U1-affected.sh"], "argv")
+    with open(os.path.join(box.tmp, "stdin"), encoding="utf-8") as handle:
+        _eq(handle.read(), "echo {case}\n", "stdin")
+    none = _green(tmp, {"build": "echo b"}, block)
+    verdict = none.gate()
+    _has("affected cases: full run - commands.test is unset", verdict["report"], "no test command")
+    _eq(verdict["verdict"], "code_failure", "nothing ran")
+
+
 def _case_report_lines(tmp: str) -> None:
     """The fixed lines of the reference, spelled out: the other cases build theirs with fill().
 
@@ -3929,6 +4143,331 @@ def _case_report_lines(tmp: str) -> None:
         "affected cases: full run - commands.test_summary is set",
         "gate summary unavailable: <name>",
         "GATE_EXIT=<n>"), "lines")
+    _eq(fill(L_REUSED, suite_head="s", gate_head="h", n=3),
+        "Suite reused: s (gate head h) - 3 changed path(s) since, all under specs/ or odd/", "filled")
+
+
+# ---------------------------------------------------------------- cases: declared failures
+
+
+def _exits_2(box: _Box, args: Sequence[str], message: str) -> None:
+    """The call ends with exit 2, the usage error `message`, no stdout and no old verdict.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside the fixture
+    """
+    box.write(_OUT, "old")
+    status, stdout, error = box.call(*args)
+    _eq((status, stdout, os.path.exists(box.path(_OUT))), (2, "", False), message + " " + error)
+    _has("usage error: " + message, error, "stderr")
+
+
+# Runs the script after `patch`, which makes a failure that no fixture file can make.
+_PATCHED = """import runpy, sys
+{}
+sys.argv[0] = {!r}
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+_FAILING_RUN = """import subprocess
+real = subprocess.run
+def run(args, **options):
+    if {0!r} in str(args[:4]):
+        raise {1}
+    return real(args, **options)
+subprocess.run = run"""
+_UNREADABLE = """import builtins
+real = builtins.open
+def opened(path, *args, **options):
+    if str(path).endswith("secret.md"):
+        raise PermissionError(13, "denied")
+    return real(path, *args, **options)
+builtins.open = opened"""
+_UNREMOVABLE = """import os
+real = os.remove
+def remove(path, *args, **options):
+    if str(path).endswith("U1-verdict.json"):
+        raise PermissionError(13, "denied")
+    return real(path, *args, **options)
+os.remove = remove"""
+
+
+def _patch(box: _Box, patch: str) -> None:
+    """Run the fixture's script behind `patch`.
+
+    Validates:  none — internal
+    Fails with: OSError
+    Invariants: writes only inside the fixture's folder, outside the repository
+    """
+    wrapper = os.path.join(box.tmp, "patched.py")
+    with open(wrapper, "w", encoding="utf-8") as handle:
+        handle.write(_PATCHED.format(patch, box.script))
+    box.script = wrapper
+
+
+def _case_exit2_arguments(tmp: str) -> None:
+    """Every refused argument: its own message, exit 2, no verdict and no command.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK, "lint": "echo l"})
+    _eq(box.call("self-test", "extra")[0], 2, "self-test takes no argument")
+    for option in ("--item=../x", "--item=", "--item=-x", "--item=a b", "--item=" + "a" * 65):
+        _exits_2(box, [*box.arguments(), option], "--item: not an item id")
+    for option in ("--default=-x", "--default=a..b"):
+        _exits_2(box, [*box.arguments(), option], "--default: not a branch name")
+    _exits_2(box, [*box.arguments(), "--default=nope"], "--default: git does not resolve nope")
+    for value in ("test", "test=", "deploy=x"):
+        _exits_2(box, [*box.arguments(), "--command", value], "--command: expected one ")
+    _exits_2(box, [*box.arguments(), "--command", "build=a", "--command", "build=b"],
+             "--command: expected one ")
+    _exits_2(box, [*box.arguments(), "--command", "lint=x"],
+             "--command lint: commands.lint is set in the config")
+    _eq(box.ran(), [], "no command")
+    _eq(box.call(*box.arguments(), "--item=" + "a" * 64)[0], 0, "64 characters")
+    for form in (["--out=" + _OUT], ["--out", _OUT]):
+        box.write(_OUT, "old")
+        _eq((box.call("run", *form, "--bogus")[0], os.path.exists(box.path(_OUT))), (2, False),
+            " ".join(form))
+    os.symlink("nowhere", box.path(_OUT))
+    _eq((box.call("run", "--out", _OUT)[0], os.path.islink(box.path(_OUT))), (2, False), "link")
+    _eq(box.call("run", "--out")[0], 2, "--out without a value")
+    box.write(_OUT, "kept")
+    _eq((box.call("check-commands", "--out", _OUT)[0], box.read(_OUT)), (2, "kept"), "not run")
+
+
+def _case_exit4_merge(tmp: str) -> None:
+    """A merge that fails with no unmerged path is exit 4: no verdict and no command.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    for extra, merge in (("", "merge --no-edit"), (_QUEUE, "merge --no-ff")):
+        box = _behind(tmp, extra)
+        box.shim(merge)
+        box.write(_OUT, "old")
+        _exits_4(box, box.arguments(), "git merge: exit 128")
+        _eq(box.ran(), [], merge)
+
+
+def _case_exit4_command_log(tmp: str) -> None:
+    """A command log that cannot be opened is exit 4, and so is one that is gone when read.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK})
+    os.makedirs(box.path(GATE_DIR + "/U1-test.log"))
+    box.write(_OUT, "old")
+    _exits_4(box, box.arguments(), "cannot run test: ")
+    _eq(box.ran(), [], "no command")
+    for end in ("; exit 1", ""):            # read for an infra text, or for "Nothing ran"
+        box = _green(tmp, {"test": "rm {}/U1-test.log{}".format(GATE_DIR, end)})
+        _exits_4(box, box.arguments(), "cannot read a log: ")
+
+
+def _case_exit4_git(tmp: str) -> None:
+    """Each way git fails outside a plain git() call, and a call from a subfolder.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK})
+    box.shim("merge-base --is-ancestor")
+    _exits_4(box, box.arguments(), "git merge-base: exit 128")
+    box = _green(tmp, {"test": _OK})
+    box.env["PATH"] = _new(tmp)
+    _exits_4(box, box.arguments(), "cannot run git: ")
+    box = _green(tmp, {"test": _OK})
+    _patch(box, _FAILING_RUN.format("b'git'", "subprocess.TimeoutExpired(args, 1)"))
+    _exits_4(box, box.arguments(), "git rev-parse timed out")
+    box = _green(tmp, {"test": _OK})
+    root, box.repo = box.repo, box.path("src")
+    status, out, error = box.call(*box.arguments())
+    _eq((status, out, os.path.exists(os.path.join(root, _OUT))), (4, "", False), "subfolder")
+    _has("gate error: GateError: not at the repository root", error, "stderr")
+
+
+def _selecting(tmp: str, config: Dict[str, str]) -> _Box:
+    """A fixture whose stubbed selection picks one case and writes its script.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, config, "  affected_cases:\n    command: \"echo {case}\"\n")
+    box.stub("agentic_affected_cases.py", _STUB_SELECT.format(
+        script="echo hi\n", out="affected cases: 1 of 2 suite cases, x\nrun: a\nskip: b\n",
+        err="", status=0))
+    return box
+
+
+def _case_exit4_files(tmp: str) -> None:
+    """Each other file that cannot be opened, written, read or removed is exit 4, no verdict.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK})
+    os.makedirs(box.path(".git/agentic-backlog/locks/gate"))
+    _exits_4(box, box.arguments(), "cannot open a lock file: ")
+    box = _green(tmp, {"test": _OK})
+    os.makedirs(box.path(GATE_DIR + "/U1-commands.jsonl"))
+    _exits_4(box, box.arguments(), "cannot write the command record: ")
+    box = _selecting(tmp, {"test": _OK})
+    os.makedirs(box.path(GATE_DIR + "/U1-affected.sh/taken"))
+    _exits_4(box, box.arguments(), "cannot remove the script: ")
+    box = _selecting(tmp, {"test": _OK, "preflight": "rm {}/U1-affected.sh".format(GATE_DIR)})
+    _exits_4(box, box.arguments(), "cannot read the script: ")
+    box = _green(tmp, {"test": _OK})
+    _exits_4(box, [*box.arguments(), "--artifact", "nowhere"], "no such artifact: nowhere")
+    box.write(STATE_DIR + "/secret.md", "x\n")
+    _patch(box, _UNREADABLE)
+    _exits_4(box, [*box.arguments(), "--artifact", STATE_DIR + "/secret.md"],
+             "cannot read an artifact: denied")
+    box = _green(tmp, {"test": _OK})
+    box.write(_OUT, "old")
+    _patch(box, _UNREMOVABLE)
+    status, out, error = box.call(*box.arguments())
+    _eq((status, out, box.ran()), (4, "", []), "old verdict that cannot be removed")
+    _has("gate error: PermissionError", error, "stderr")
+
+
+def _case_config_reasons(tmp: str) -> None:
+    """Each refusal of the config gives its own reason, so that no rule stands in for another.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    deep = "".join(" " * level + "a:\n" for level in range(MAX_YAML_DEPTH + 2))
+    for text, line, reason in (
+            (deep + " " * (MAX_YAML_DEPTH + 2) + "b: 1", MAX_YAML_DEPTH + 2, "nested too deep"),
+            ("a:\n\tb: 1", 2, "tab in indentation"),
+            ("a: 1\n  b: 2", 2, "unexpected indentation"),
+            ("a:\n- 1\n  - 2", 3, "unexpected indentation"),
+            ("a: 1\njust", 2, "expected a key"),
+            ("a: 1\na: 2", 2, "duplicate key a"),
+            ("a: |x\n  y", 1, "unsupported block scalar header"),
+            ("a: |\n    x\n  y", 3, "bad indentation in a block scalar"),
+            ('a: "\\q"', 1, "unsupported escape"),
+            ('a: "x', 1, "unterminated quoted value"),
+            ("a: {b: 1}", 1, "flow mappings are not supported"),
+            ("a: 'x' y", 1, "text after a quoted value"),
+            ('a: "x"\'y"', 1, "text after a quoted value"),
+            ("a: &x 1", 1, "unsupported syntax"),
+            ("a: b: c", 1, "':' in a plain value"),
+            ("a: [[1]]", 1, "unsupported flow list item"),
+            ('a: ["x"', 1, "unterminated flow list"),
+            ("a: [1] x", 1, "text after a flow list"),
+            ("- a", 1, "expected a mapping"),
+            ("just text", 1, "expected a mapping"),
+            ("  a: 1\nb: 2", 2, "unexpected content")):
+        _raises(lambda value=text: parse_yaml(value),
+                "config: cannot read agentic-backlog.yaml (line {}: {})".format(line, reason))
+    match, lock = "expected a non-empty match", "expected a lock that is a plain file name"
+    for text, key, reason in (
+            ("commands: 1", "commands", "expected a mapping"),
+            ("locks: [a]", "locks", "expected a mapping"),
+            ('commands:\n  test: ""', "commands.test", "expected a non-empty string"),
+            ("pre_gate: x", "pre_gate", "expected a list of non-empty strings"),
+            ("locks:\n  commands: x", "locks.commands", "expected a list of mappings"),
+            ("locks:\n  commands: [x]", "locks.commands", match),
+            ('locks:\n  commands:\n    - match: ""\n      lock: a', "locks.commands", match),
+            ("locks:\n  commands:\n    - match: 1\n      lock: a", "locks.commands", match),
+            ("locks:\n  commands:\n    - match: a", "locks.commands", lock),
+            ('locks:\n  commands:\n    - match: a\n      lock: ""', "locks.commands", lock),
+            ('locks:\n  commands:\n    - match: a\n      lock: "."', "locks.commands", lock),
+            ('locks:\n  commands:\n    - match: a\n      lock: "a\\nb"', "locks.commands", lock),
+            ("locks:\n  wait_s: -1", "locks.wait_s", "expected an integer, 0 or more")):
+        _raises(lambda value=text: build_config(parse_yaml(value), {}),
+                "config: invalid {} ({})".format(key, reason))
+    entry = "merge_queue: {}\nconflict_keys:\n  a:\n    paths: "
+    for text, detail in (
+            ("merge_queue: {}\nconflict_keys: x", "not a mapping: expected a mapping of names"),
+            ("merge_queue: {}\nconflict_keys:\n  A: 1", "A: name must match [a-z0-9-]+"),
+            ("merge_queue: {}\nconflict_keys:\n  a: 1", "a: expected exactly paths and on_update"),
+            (entry + "[]\n    on_update: x", "a: paths must be a non-empty list"),
+            (entry + "a\n    on_update: x", "a: paths must be a non-empty list"),
+            (entry + "[/a]\n    on_update: x", "a: paths must be repository-relative globs"),
+            (entry + "[a]\n    on_update: 1", "a: on_update must be a non-empty string")):
+        _raises(lambda value=text: build_config(parse_yaml(value), {}),
+                "config: invalid conflict_keys ({})".format(detail))
+    for value in ("[a]", "{}"):
+        _raises(lambda text="commands:\n  test_summary: " + value: build_config(parse_yaml(text), {}),
+                "config: commands.test_summary could not be validated (not a string)")
+    box = _Box(_new(tmp))
+    box.git("switch", "-q", "main")
+    with open(box.path(CONFIG_FILE), "wb") as handle:
+        handle.write(b"a: 1\nb: \xff\n")
+    box.commit({}, "bytes")
+    _eq(box.check()[:2], (3, "config: cannot read agentic-backlog.yaml (line 2: not UTF-8)\n"),
+        "bytes")
+
+
+def _case_helper_contract(tmp: str) -> None:
+    """A test-summary helper that times out, cannot start or answers outside its contract.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    for error, status in (("subprocess.TimeoutExpired(args, 1)", 124), ("OSError(8, 'x')", 127)):
+        box = _Box(_new(tmp), "commands:\n  test_summary: '{}'\n".format(_PATTERN))
+        _patch(box, _FAILING_RUN.format("agentic_test_summary.py", error))
+        _eq(box.check()[:2],
+            (3, "config: commands.test_summary could not be validated (exit {})\n".format(status)),
+            str(status))
+    ok, bad = "test summary: pattern ok", "config: invalid commands.test_summary (x)"
+    for line, status in (("junk", 0), (ok, 1), ("junk", 3), (bad, 2), (bad + "\n" + bad, 3),
+                         (ok + "\n" + ok, 0)):
+        box = _Box(_new(tmp), "commands:\n  test_summary: '{}'\n".format(_PATTERN))
+        box.stub("agentic_test_summary.py", "import sys\nprint({!r})\nsys.exit({})\n".format(line, status))
+        _eq(box.check()[:2],
+            (3, "config: commands.test_summary could not be validated (exit {})\n".format(status)),
+            "{} exit {}".format(line, status))
+
+
+def _case_pipefail(tmp: str) -> None:
+    """A command fails when any part of its pipe fails.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    verdict = _green(tmp, {"test": "false | echo '1 passed'"}).gate()
+    _eq((verdict["verdict"], verdict["gate_exit"]), ("code_failure", 1), "pipe")
+
+
+# Runs self_test() of the script given first with one passing and one failing case.
+_ONE_BROKEN = """import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+gate._CASES = (("good", lambda tmp: None), ("broken", lambda tmp: gate._eq(1, 2)))
+sys.exit(gate.self_test())
+"""
+
+
+def _case_self_test_failure(tmp: str) -> None:
+    """A case that fails is printed and makes self-test exit 1.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    done = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", _ONE_BROKEN, os.path.realpath(__file__)], cwd=tmp,
+        capture_output=True, stdin=subprocess.DEVNULL, timeout=_RUN_TIMEOUT_S)
+    _eq((done.returncode, done.stdout.decode()),
+        (1, "good: ok\nbroken: FAILED AssertionError: value: 1, expected 2\ncases: 2, failed: 1\n"),
+        "self-test")
 
 
 _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
@@ -3939,6 +4478,8 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("config-test-summary", _case_config_test_summary),
     ("config-affected", _case_config_affected),
     ("f09-masked", _case_f09_masked),
+    ("config-one-line", _case_config_one_line),
+    ("fact-length", _case_fact_length),
     ("f09-narrowed", _case_f09_narrowed),
     ("f19-bad-syntax", _case_f19_bad_syntax),
     ("command-option", _case_command_option),
@@ -3955,6 +4496,15 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("exit4-fetch", _case_exit4_fetch),
     ("exit4-out", _case_exit4_out),
     ("exit4-report", _case_exit4_report),
+    ("exit2-arguments", _case_exit2_arguments),
+    ("exit4-merge", _case_exit4_merge),
+    ("exit4-command-log", _case_exit4_command_log),
+    ("exit4-git", _case_exit4_git),
+    ("exit4-files", _case_exit4_files),
+    ("config-reasons", _case_config_reasons),
+    ("helper-contract", _case_helper_contract),
+    ("pipefail", _case_pipefail),
+    ("self-test-failure", _case_self_test_failure),
     ("f03-gate-config", _case_f03_gate_config),
     ("f04-verifier-config", _case_f04_verifier_config),
     ("f05-test-deleted", _case_f05_test_deleted),
@@ -3973,6 +4523,9 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("f18-invalid-config", _case_f18_invalid_config),
     ("f18-subset-guards", _case_f18_subset_guards),
     ("report-lines", _case_report_lines),
+    ("f17-diff-fails", _case_f17_diff_fails),
+    ("f18-helper-output", _case_f18_helper_output),
+    ("f18-helper-options", _case_f18_helper_options),
     ("f21-api-error-in-test", _case_f21_api_error_in_test),
     ("f22-fault-signal", _case_f22_fault_signal),
     ("suite-head", _case_suite_head),
