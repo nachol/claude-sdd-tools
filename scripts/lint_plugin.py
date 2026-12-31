@@ -144,6 +144,12 @@ scripts/agentic_plan_limits.py imports only pinned standard-library modules, par
 and its self-test, run from a temporary directory, passes with every named case; no plan or card
 is read; self-tested on every run.
 
+Shared-sections contract (unnumbered): the consultation protocol, the escalation brief and scoped
+verification each have their own reference file with its marker; every reader skill names that
+file; none of the five skills holds a copy of a marker or names the origin skill's path; a
+covers.txt that declares a reader skill other than agentic-backlog also declares the file it
+reads; self-tested on every run.
+
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
 
@@ -675,7 +681,7 @@ SV_TESTS_LINES: Dict[str, Tuple[str, str]] = {
 SV_RETIRED = "full suite command"                      # compared lower-case, raw text
 SV_DEFERRED = "deferred to gate"
 SV_IMPLEMENT_HEADING = "## Scoped verification"
-SV_ODD_PINS = ["Scoped verification mode", "skills/agentic-implement/SKILL.md"]
+SV_ODD_PINS = ["Scoped verification mode", "references/scoped-verification.md"]
 SV_TEST_AGENT = "agents/test-agent.md"
 SV_TEST_AGENT_HEADING = "### Scoped verification mode:"
 SV_TEST_AGENT_PIN = "Never run the full test suite in this mode."
@@ -769,7 +775,7 @@ def check_scoped_verification_contract(root: Path) -> None:
     """Check 14 — scoped-verification contract: both agentic delivery skills carry
     SV_SENTENCE, the scoped Tests line in their Result block, SV_DEFERRED and never
     SV_RETIRED; agentic-implement has '## Scoped verification'; agentic-odd-deliver
-    names the mode and the agentic-implement section; test-agent has the mode heading
+    names the mode and the scoped-verification reference; test-agent has the mode heading
     and pin; the backlog gate (SV_BACKLOG, its reference file) carries both pins; README has 'Who runs what' with tokens.
 
     Validates:  root -> an existing directory (guaranteed by main())
@@ -6900,6 +6906,167 @@ def check_gate_script_contract(root: Path) -> None:
         report(helper, 1, GS_PREFIX + message, root)
 
 
+# --- Shared-sections contract (card: odd/P390-compiled-skills/outcomes/O-03-shared-sections.md) ---
+
+SH_PREFIX = "shared-sections contract: "
+SH_SKILL = "skills/{}/SKILL.md".format
+# reference file -> (marker, matched on raw text; reader skills)
+SH_FILES: Dict[str, Tuple[str, Tuple[str, ...]]] = {
+    "references/consultation-protocol.md": (
+        "### Decision Brief D-<n>",
+        ("agentic-spec", "agentic-odd-map", "agentic-odd-deliver", "agentic-backlog")),
+    "references/escalation-brief.md": (
+        "### Escalation E-<n>", ("agentic-implement", "agentic-odd-deliver")),
+    "references/scoped-verification.md": (
+        "**Scoped command.**", ("agentic-implement", "agentic-odd-deliver")),
+}
+SH_SKILLS: Tuple[str, ...] = tuple(dict.fromkeys(
+    skill for _, readers in SH_FILES.values() for skill in readers))
+SH_ORIGINS: Tuple[str, ...] = (SH_SKILL("agentic-spec"), SH_SKILL("agentic-implement"))
+SH_UNDECLARED = "agentic-backlog"          # no backlog case declares the protocol's origin today
+
+
+def _shared_sections_findings(root: Path) -> List[Tuple[str, str]]:
+    """(file relative to root, message) per violation of the shared-sections contract.
+
+    Validates:  root -> an existing directory (guaranteed by the caller)
+    Fails with: never raises; a missing or unreadable reference or reader skill is a finding
+                (an unreadable covers.txt is check 19's finding)
+    Invariants: read-only on root
+    """
+    found: List[Tuple[str, str]] = []
+
+    def read(rel: str) -> Optional[str]:
+        try:
+            return (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            found.append((rel, f"missing or unreadable: {type(error).__name__}"))
+            return None
+
+    for rel, (marker, _) in SH_FILES.items():
+        text = read(rel)
+        if text is not None and marker not in text:
+            found.append((rel, f"lacks its marker '{marker}'"))
+
+    for skill in SH_SKILLS:
+        path = SH_SKILL(skill)
+        text = read(path)
+        if text is None:
+            continue
+        for rel, (marker, readers) in SH_FILES.items():
+            pointer = "${CLAUDE_PLUGIN_ROOT}/" + rel
+            if skill in readers and pointer not in text:
+                found.append((path, f"does not name {pointer}"))
+            if marker in text:
+                found.append((path, f"holds a copy of the marker '{marker}'"))
+        found.extend((path, f"names {origin}") for origin in SH_ORIGINS if origin in text)
+
+    for covers in sorted(root.glob(AC_COVERS_GLOB)):
+        try:
+            entries = [entry for _, entry in _ac_entries(covers.read_text(encoding="utf-8"))]
+        except (OSError, UnicodeDecodeError):
+            continue
+
+        def declares(wanted: str) -> bool:
+            return any(_ac_matches(entry, wanted) for entry in entries)
+
+        for rel, (_, readers) in SH_FILES.items():
+            for skill in readers:
+                if skill != SH_UNDECLARED and declares(SH_SKILL(skill)) and not declares(rel):
+                    found.append((covers.relative_to(root).as_posix(),
+                                  f"declares {SH_SKILL(skill)} but not {rel}"))
+    return found
+
+
+def _selftest_shared_sections() -> List[str]:
+    """Synthetic-tree self-test of the shared-sections contract.
+
+    Builds a valid tree in a temporary directory, then changes exactly one thing per case and
+    asserts `_shared_sections_findings` returns exactly the expected (file, message).
+
+    Validates:  none — internal, takes no input
+    Fails with: never raises (an exception becomes a failure text)
+    Invariants: writes only in its temporary directory; never mutates `problems`
+    """
+    covers = "evals/readers/covers.txt"
+    pointers = {skill: ["${CLAUDE_PLUGIN_ROOT}/" + rel
+                        for rel, (_, readers) in SH_FILES.items() if skill in readers]
+                for skill in SH_SKILLS}
+    valid: Dict[str, str] = {rel: f"# Title\n\n{marker}\n" for rel, (marker, _) in SH_FILES.items()}
+    valid.update({SH_SKILL(skill): "\n".join(lines) + "\n" for skill, lines in pointers.items()})
+    declared = [SH_SKILL(s) for s in SH_SKILLS if s != SH_UNDECLARED] + list(SH_FILES)
+    valid[covers] = "\n".join(declared) + "\n"
+    valid["evals/backlog-only/covers.txt"] = SH_SKILL(SH_UNDECLARED) + "\n"
+    valid["evals/folder/covers.txt"] = SH_SKILL("agentic-implement") + "\nreferences/\n"
+
+    # (case id, file changed, new content or None to delete, the one expected message)
+    # "\udcff" is written as the byte 0xFF, so that file is not UTF-8.
+    cases: List[Tuple[str, str, Optional[str], str]] = []
+    for rel in [*SH_FILES, *map(SH_SKILL, SH_SKILLS)]:
+        cases.append((f"missing {rel}", rel, None, "missing or unreadable: FileNotFoundError"))
+        cases.append((f"unreadable {rel}", rel, "\udcff", "missing or unreadable: UnicodeDecodeError"))
+    for rel, (marker, readers) in SH_FILES.items():
+        cases.append((f"no marker {rel}", rel, "# Title\n", f"lacks its marker '{marker}'"))
+        for skill in readers:
+            pointer = "${CLAUDE_PLUGIN_ROOT}/" + rel
+            path = SH_SKILL(skill)
+            cases.append((f"{skill} without {rel}", path,
+                          valid[path].replace(pointer, rel), f"does not name {pointer}"))
+            if skill != SH_UNDECLARED:
+                kept = [line for line in declared if line != rel]
+                # every other declared reader of rel is removed, so one finding remains
+                kept = [line for line in kept
+                        if line == path or line not in map(SH_SKILL, readers)]
+                cases.append((f"covers {skill} without {rel}", covers, "\n".join(kept) + "\n",
+                              f"declares {path} but not {rel}"))
+    for skill in SH_SKILLS:
+        path = SH_SKILL(skill)
+        for marker, _ in SH_FILES.values():
+            cases.append((f"{skill} copies {marker}", path, valid[path] + f"   {marker}: x\n",
+                          f"holds a copy of the marker '{marker}'"))
+        for origin in SH_ORIGINS:
+            cases.append((f"{skill} names {origin}", path,
+                          valid[path] + "${CLAUDE_PLUGIN_ROOT}/" + origin + "\n", f"names {origin}"))
+    cases.insert(0, ("valid", "", None, ""))
+
+    failures: List[str] = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, (case_id, rel, content, message) in enumerate(cases):
+                try:
+                    tree = Path(tmp) / str(index)
+                    files = dict(valid)
+                    if rel and content is None:
+                        del files[rel]
+                    elif rel:
+                        files[rel] = content
+                    for name, text in files.items():
+                        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                        (tree / name).write_text(text, encoding="utf-8", errors="surrogateescape")
+                    found = _shared_sections_findings(tree)
+                    expected = [(rel, message)] if rel else []
+                    if found != expected:
+                        failures.append(f"{case_id}: findings {found!r}, expected {expected!r}")
+                except Exception as error:  # a broken case must fail the self-test, not the lint
+                    failures.append(f"{case_id}: exception {type(error).__name__}: {error}")
+    except OSError as error:
+        failures.append(f"temporary directory unavailable: {error}")
+    return failures
+
+
+def check_shared_sections_contract(root: Path) -> None:
+    """Shared sections live in their own reference files and the skills point to them.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; findings and self-test failures are appended to `problems`
+    Invariants: read-only on root
+    """
+    for rel, message in _shared_sections_findings(root):
+        report(root / rel, 1, SH_PREFIX + message, root)
+    for failure in _selftest_shared_sections():
+        report(root / "scripts" / "lint_plugin.py", 1, f"{SH_PREFIX}self-test {failure}", root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -6934,6 +7101,7 @@ def main() -> int:
     check_review_layout_contract(root)
     check_plan_contracts_contract(root)
     check_gate_script_contract(root)
+    check_shared_sections_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

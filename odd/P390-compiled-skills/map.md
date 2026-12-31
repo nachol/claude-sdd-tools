@@ -74,7 +74,7 @@ No NFRs specified.
 |----|-------------------------------|-----------------------|------------|--------|------|
 | O-01 Dropped (refined 2026-12-31: a 14–23 KB recipe buys only 2–3k tokens more than O-03). `agentic-odd-deliver` ships as one built file, and lint rejects a stale or hand-edited one | `check` fails on an edit of the built file, of the recipe or of an anchored source; the built file is below 31,241 bytes; README sizes and the `CLAUDE.md` convention updated | — | dropped | high |
 | O-02 Dropped (refined 2026-12-31, with O-01). `agentic-odd-map` and `agentic-spec-input-check` ship as built files | Both pass `check`, each is smaller than the files it replaces, sizes in the README | O-01 | dropped | medium |
-| O-03 | A skill that needs the consultation protocol, the escalation brief or scoped verification reads only that text, from its own file in `references/` | Each of the three texts is in one reference file, no skill sends the reader to another skill for it, and the existing smoke cases pass | — | pending | medium |
+| O-03 | A skill that needs the consultation protocol, the escalation brief or scoped verification reads only that text, from its own file in `references/` | Each of the three texts is in one reference file, no skill sends the reader to another skill for it, and the existing smoke cases pass | — | delivered | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
@@ -89,6 +89,7 @@ No NFRs specified.
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
 | 2026-12-31 | O-01 | The card showed the recipe at 14–23 KB against a 15.8 KB hand-written skill; most of the saving comes from not reading whole skills for three short sections | O-01 and O-02 dropped, O-03 added. North-star, SC-1, SC-3 and runway R-1 to R-4 no longer apply; SC-4 replaces them |
+| 2026-12-31 | O-03 | The lint fails now and then on a self-test subprocess that exits -11, unrelated to this outcome | none |
 
 ## 6. Decision Log
 
@@ -99,6 +100,8 @@ No NFRs specified.
 | D-3 | 2 | Granularity and drift (R-1, R-2) | Exact anchors plus hashed section operations | advisor-reviewed | Section-only edits are too coarse |
 | D-4 | 2 | Location and includes (R-3, R-4) | Recipe beside the skill; include only the protocol | advisor-reviewed | Avoids the clash with `SV_ODD_PINS` and a duplicated docs-sweep line |
 | D-6 | refine | Replace the build script with moving the three shared sections to `references/` | Approved by the maintainer; no copies, one PR | from-input | Advisor agreed; a hand-written unified file was rejected (it duplicates the flow) |
+| D-7 | deliver/O-03 | Card approval | Approved, with link retargeting allowed, an exact diff command, and the loop's cases left out of the covers rule | advisor-reviewed | Edits applied directly to the card; the existing eval prompts allow reading a referenced file |
+| D-8 | deliver/O-03 | Backlog changes | No backlog change proposed; no pending outcome is left | from-evidence | — |
 | D-5 | 3 | Slicing | O-01 hardest skill end to end; O-02 the other two | advisor-reviewed | Two PRs, as the maintainer approved |
 
 ## 7. Open Questions for the Requester

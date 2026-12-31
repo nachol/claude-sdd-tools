@@ -1,3 +1,6 @@
 skills/agentic-odd-deliver/SKILL.md
 skills/odd-deliver/SKILL.md
 skills/agentic-spec/SKILL.md
+references/consultation-protocol.md
+references/escalation-brief.md
+references/scoped-verification.md

@@ -14,3 +14,5 @@ references/review-pass-3.md
 references/review-pass-4.md
 references/review-pass-5.md
 references/review-pass-6.md
+references/escalation-brief.md
+references/scoped-verification.md

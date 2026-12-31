@@ -33,7 +33,7 @@ When invoked under `/loop`, pass the same arguments back verbatim in the `Schedu
 
 ## Advisor Consultation Protocol
 
-Use the protocol defined in `${CLAUDE_PLUGIN_ROOT}/skills/agentic-spec/SKILL.md`, section **Advisor Consultation Protocol** (Decision Brief → consult → resolve → record, with sources `from-evidence`, `advisor-reviewed`, `self-decided`; never block on the advisor). Read that section once per tick before the first consultation. In this skill, consult only:
+Use the protocol in `${CLAUDE_PLUGIN_ROOT}/references/consultation-protocol.md` (Decision Brief → consult → resolve → record, with sources `from-evidence`, `advisor-reviewed`, `self-decided`; never block on the advisor). Read that file once per tick before the first consultation. In this skill, consult only:
 
 - when `triage-agent` returns a confidence other than `high`;
 - before marking a unit `blocked` (second failure).

@@ -1,3 +1,5 @@
 skills/agentic-implement/SKILL.md
 skills/spec-implement/SKILL.md
 references/inline-roles.md
+references/escalation-brief.md
+references/scoped-verification.md
