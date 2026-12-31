@@ -1,4 +1,4 @@
-# Outcome Map — Compiled agentic skills
+# Outcome Map — Cheaper skill reads
 
 **Slug:** P390-compiled-skills   **Created:** 2026-12-31   **Last refined:** 2026-12-31
 
@@ -15,6 +15,7 @@ Each derived agentic skill is one committed file with only the unattended rules,
 | SC-1 | An out-of-date or hand-edited built skill is detected | lint exits non-zero | test: lint self-test |
 | SC-2 | The existing smoke cases of the agentic skills pass unchanged | suite exit 0 | test: smoke suite at the gate |
 | SC-3 | A built skill is smaller than the files it replaces, and the sizes are in the README | bytes | inspection |
+| SC-4 | A shared text is read from a file that holds only that text (since the refine of 2026-12-31) | one reference file per text | test: lint |
 
 ### 1.3 Assumptions
 | # | Assumption | Status | Evidence / Accepted risk |
@@ -71,21 +72,23 @@ No NFRs specified.
 
 | ID | Outcome (observable behavior) | Acceptance (one line) | Depends on | Status | Risk |
 |----|-------------------------------|-----------------------|------------|--------|------|
-| O-01 | `agentic-odd-deliver` ships as one built file, and lint rejects a stale or hand-edited one | `check` fails on an edit of the built file, of the recipe or of an anchored source; the built file is below 31,241 bytes; README sizes and the `CLAUDE.md` convention updated | — | pending | high |
-| O-02 | `agentic-odd-map` and `agentic-spec-input-check` ship as built files | Both pass `check`, each is smaller than the files it replaces, sizes in the README | O-01 | pending | medium |
+| O-01 Dropped (refined 2026-12-31: a 14–23 KB recipe buys only 2–3k tokens more than O-03). `agentic-odd-deliver` ships as one built file, and lint rejects a stale or hand-edited one | `check` fails on an edit of the built file, of the recipe or of an anchored source; the built file is below 31,241 bytes; README sizes and the `CLAUDE.md` convention updated | — | dropped | high |
+| O-02 Dropped (refined 2026-12-31, with O-01). `agentic-odd-map` and `agentic-spec-input-check` ship as built files | Both pass `check`, each is smaller than the files it replaces, sizes in the README | O-01 | dropped | medium |
+| O-03 | A skill that needs the consultation protocol, the escalation brief or scoped verification reads only that text, from its own file in `references/` | Each of the three texts is in one reference file, no skill sends the reader to another skill for it, and the existing smoke cases pass | — | pending | medium |
 
 ### 4.1 Requirements Traceability
 | # | Requirement / Success criterion | Delivered by |
 |---|---------------------------------|--------------|
-| SC-1 | Stale or hand-edited output detected | O-01 |
-| SC-2 | Smoke cases pass unchanged | O-01, O-02 |
-| SC-3 | Smaller, sizes in README | O-01, O-02 |
+| SC-4 | Shared sections read from their own files | O-03 |
+| SC-1 | Dropped with the refine of 2026-12-31 | — |
+| SC-2 | Smoke cases pass unchanged | O-03 |
+| SC-3 | Dropped with the refine of 2026-12-31 | — |
 
 ## 5. Learnings Log
 
 | Date | Outcome | Learning | Map change |
 |------|---------|----------|------------|
-| — | — | None yet. | — |
+| 2026-12-31 | O-01 | The card showed the recipe at 14–23 KB against a 15.8 KB hand-written skill; most of the saving comes from not reading whole skills for three short sections | O-01 and O-02 dropped, O-03 added. North-star, SC-1, SC-3 and runway R-1 to R-4 no longer apply; SC-4 replaces them |
 
 ## 6. Decision Log
 
@@ -95,6 +98,7 @@ No NFRs specified.
 | D-2 | 1 | Size baseline and pins | Baseline is the two `SKILL.md` files; keep the three success criteria of the item | advisor-reviewed | Extra criteria would become gate claims |
 | D-3 | 2 | Granularity and drift (R-1, R-2) | Exact anchors plus hashed section operations | advisor-reviewed | Section-only edits are too coarse |
 | D-4 | 2 | Location and includes (R-3, R-4) | Recipe beside the skill; include only the protocol | advisor-reviewed | Avoids the clash with `SV_ODD_PINS` and a duplicated docs-sweep line |
+| D-6 | refine | Replace the build script with moving the three shared sections to `references/` | Approved by the maintainer; no copies, one PR | from-input | Advisor agreed; a hand-written unified file was rejected (it duplicates the flow) |
 | D-5 | 3 | Slicing | O-01 hardest skill end to end; O-02 the other two | advisor-reviewed | Two PRs, as the maintainer approved |
 
 ## 7. Open Questions for the Requester
