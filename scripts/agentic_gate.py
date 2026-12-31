@@ -2676,6 +2676,95 @@ def _case_ec1_no_remote(tmp: str) -> None:
         _eq([line for line in handle if line.startswith("fetch")], [], "fetch")
 
 
+def _case_catch_up_fetch(tmp: str) -> None:
+    """A commit that reached origin from another clone is fetched, merged and named as base.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK}, remote=True)
+    other = os.path.join(box.tmp, "other")
+    box.git("clone", "-q", os.path.join(box.tmp, "origin.git"), other)
+    box.git("-C", other, "-c", "user.name=other", "-c", "user.email=other@example.invalid",
+            "commit", "-q", "--allow-empty", "-m", "elsewhere")
+    box.git("-C", other, "push", "-q", "origin", "main")
+    new = box.git("-C", other, "rev-parse", "HEAD")
+    verdict = box.gate()
+    _eq((verdict["verdict"], verdict["base"]), ("pass", new), "verdict and base")
+    _eq(box.git("rev-parse", "HEAD^2"), new, "merged")
+
+
+def _exits_4(box: _Box, args: Sequence[str], message: str, out: str = _OUT) -> None:
+    """The call ends with exit 4, the GateError `message`, no stdout and no verdict at `out`.
+
+    Validates:  none — internal
+    Fails with: AssertionError
+    Invariants: writes only inside the fixture
+    """
+    status, stdout, error = box.call(*args)
+    _eq((status, stdout, os.path.isfile(box.path(out))), (4, "", False), message + " " + error)
+    _has("gate error: GateError: " + message, error, "stderr")
+
+
+def _case_exit4_check_commands(tmp: str) -> None:
+    """A git command that fails while the config is read is exit 4, not "no config".
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK})
+    box.shim("ls-tree")
+    _exits_4(box, ["check-commands", "--default", "main"], "git ls-tree: exit 128")
+
+
+def _case_exit4_fetch(tmp: str) -> None:
+    """A failed fetch is exit 4; no command runs and the old verdict is gone.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK}, remote=True)
+    box.git("remote", "set-url", "origin", os.path.join(box.tmp, "missing.git"))
+    box.write(_OUT, "old")
+    _exits_4(box, box.arguments(), "git fetch: exit 128")
+    _eq(box.ran(), [], "no command")
+
+
+def _case_exit4_out(tmp: str) -> None:
+    """An --out below a file, or one that is a folder, is exit 4 and leaves no temporary file.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK})
+    folder = STATE_DIR + "/taken"
+    os.makedirs(box.path(folder + "/v.json"))
+    for out in (_REPORT + "/v.json", folder + "/v.json"):
+        # The last --out wins.
+        _exits_4(box, [*box.arguments(), "--out", out], "cannot write the verdict: ", out)
+    _eq(os.listdir(box.path(folder)), ["v.json"], "no temporary file")
+
+
+def _case_exit4_report(tmp: str) -> None:
+    """A held key on a merged-up branch needs the report: one that cannot be read is exit 4.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _behind(tmp)
+    box.commit({"docs/d.md": "unit\n"})
+    box.git("merge", "-q", "--no-edit", "main")
+    os.remove(box.path(_REPORT))
+    os.mkdir(box.path(_REPORT))
+    box.write(_OUT, "old")
+    _exits_4(box, box.arguments(), "cannot read the report: ")
+
+
 # ---------------------------------------------------------------- cases: integrity
 
 
@@ -3145,6 +3234,35 @@ def _case_ec4_lock_off(tmp: str) -> None:
     lines = [line for line in verdict["report"]  # type: ignore[union-attr]
              if str(line).startswith("gate lock not used:")]
     _eq((verdict["verdict"], lines), ("pass", ["gate lock not used: locks.gate is false"]), "line")
+
+
+# Runs the script given first, with a flock that the file system does not support.
+_WITHOUT_FLOCK = """import errno, fcntl, os, runpy, sys
+def refuse(*_):
+    raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+fcntl.flock = refuse
+sys.argv[0] = {!r}
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def _case_ec4_no_flock(tmp: str) -> None:
+    """EC-4: a flock that fails for another reason than "held" runs unlocked, with one line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"build": "echo b", "test": _OK}, "locks:\n  wait_s: 0\n")
+    wrapper = os.path.join(box.tmp, "without_flock.py")
+    with open(wrapper, "w", encoding="utf-8") as handle:
+        handle.write(_WITHOUT_FLOCK.format(box.script))
+    box.script = wrapper
+    verdict = box.gate()
+    lines = [str(line) for line in verdict["report"]  # type: ignore[union-attr]
+             if str(line).startswith("gate lock not used:")]
+    _eq((verdict["verdict"], box.ran(), len(lines)), ("pass", ["build", "test"], 1), "run")
+    _has("gate lock not used: flock is not supported: ", lines[0], "line")
 
 
 # Starts its arguments with the default disposition of SIGINT, whatever the harness inherited.
@@ -3832,6 +3950,11 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("f15-keys-unreadable", _case_f15_keys_unreadable),
     ("f19-dirty-tree", _case_f19_dirty_tree),
     ("ec1-no-remote", _case_ec1_no_remote),
+    ("catch-up-fetch", _case_catch_up_fetch),
+    ("exit4-check-commands", _case_exit4_check_commands),
+    ("exit4-fetch", _case_exit4_fetch),
+    ("exit4-out", _case_exit4_out),
+    ("exit4-report", _case_exit4_report),
     ("f03-gate-config", _case_f03_gate_config),
     ("f04-verifier-config", _case_f04_verifier_config),
     ("f05-test-deleted", _case_f05_test_deleted),
@@ -3856,6 +3979,7 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("ec2-no-test-command", _case_ec2_no_test_command),
     ("ec3-suite-head", _case_ec3_suite_head),
     ("ec4-lock-off", _case_ec4_lock_off),
+    ("ec4-no-flock", _case_ec4_no_flock),
     ("ec5-killed", _case_ec5_killed),
     ("commands-logged", _case_commands_logged),
     ("command-order", _case_command_order),
