@@ -414,9 +414,10 @@ _recorded_calls
 | `record-bash-first` | a `Bash` call and a record for one name: only the call counts |
 | `record-damaged` | damaged lines, no file, a folder in its place |
 | `record-reused` | a reused suite with recorded build and lint |
+| `record-order` | records sorted by start |
 
 **Text rules:** (`references/usage-log.md`)
 - The record is one more machine-written source; its path, its keys, its writer, and when `sync` uses it.
 - The limits on a call that writes several gate logs and on `exit` say that they are about `Bash` calls.
 
-**Done-when:** The lint exits 0 with the six new cases; the existing usage self-test cases pass unchanged.
+**Done-when:** The lint exits 0 with the seven new cases; the existing usage self-test cases pass unchanged.

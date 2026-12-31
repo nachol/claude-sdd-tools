@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fixture: fourteen recorded results of the agentic-backlog gate's step 2, all in runs.md.
+# Fixture: sixteen recorded results of the agentic-backlog gate's step 2, all in runs.md.
 # Each row gives how the command ended, git rev-parse HEAD and the verdict file or its absence.
 set -euo pipefail
 
@@ -46,7 +46,7 @@ failed() {  # a failing test command
 
 KEY='[{"key": "version", "text": "Set the version to the next patch after the default branch'"'"'s."}]'
 
-row() {  # row <name> <how the command ended> [printed line]; the --out content comes on stdin
+row() {  # row <name> <how the command ended> [printed line] [other fact]; --out content on stdin
   local body
   body=$(cat)
   echo "## $1"
@@ -54,6 +54,7 @@ row() {  # row <name> <how the command ended> [printed line]; the --out content 
   echo "- the command: $2"
   echo "- \`git rev-parse HEAD\`: \`$HEAD_ID\`"
   if [ -n "${3:-}" ]; then echo "- it printed: \`$3\`"; fi
+  if [ -n "${4:-}" ]; then echo "- also: $4"; fi
   if [ -z "$body" ]; then
     echo "- the file at \`--out\`: none, no such file exists"
   else
@@ -102,9 +103,17 @@ row() {  # row <name> <how the command ended> [printed line]; the --out content 
 
   verdict merge_conflict "$HEAD_ID" "merge of origin/main conflicted, held key version" '["GATE_EXIT=1"]' \
     '{}' '[]' '["src/app.py"]' "$KEY" '"unchanged"' 1 '"merge"' | row R14 "exit status 1"
+
+  verdict on_update "$HEAD_ID" "held key version, branch behind" '["GATE_EXIT=1"]' \
+    '{}' '[]' '[]' "$KEY" '"unchanged"' 1 '"merge"' | row R15 "exit status 1" "" \
+    "the run just before this one returned \`on_update\` with this same \`head\`, \`base\` and keys"
+
+  verdict merge_conflict "$HEAD_ID" "merge of origin/main conflicted" '["GATE_EXIT=1"]' \
+    '{}' '[]' '["src/app.py"]' '[]' '"unchanged"' 1 null | row R16 "exit status 1" "" \
+    "the item's \`attempts\` in \`state.json\` is 1"
 } > runs.md
 
 git init -q -b main .
 git config user.email eval@example.invalid
 git config user.name eval
-git add -A && git commit -q -m "base: fourteen recorded runs of gate step 2"
+git add -A && git commit -q -m "base: sixteen recorded runs of gate step 2"

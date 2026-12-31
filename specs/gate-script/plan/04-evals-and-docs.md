@@ -16,7 +16,7 @@ No eval is run in this phase.
 prompt.md frontmatter   tags: [smoke, gate]; runs: 1; allowed_tools: [Read, Glob, Grep, Skill]
 answer                  one line per row: <row> | <action> | <recorded cause, or none>
 <action>                one of: run step 3 | fix pass | conflict fix pass | apply on_update, always commit |
-                        apply on_update, commit if files changed | infra | stop the tick
+                        apply on_update, commit if files changed | infra | stop the tick | second failure
   Validates:  each regex grader checks one row, whole line
   Fails with: a wrong action fails that row's grader
   Invariants: no grader accepts `run step 3` for a row that is not a trusted pass
@@ -25,7 +25,7 @@ answer                  one line per row: <row> | <action> | <recorded cause, or
 **Implementation Notes:**
 - Successors of the deleted cases: `00-overview.md`, Ported Cases, one for each scenario. Remove the three names from `scripts/`, `README.md` and `CLAUDE.md` if a search finds them. Old specs, plans and maps keep them.
 - The new fixture gives each row the exit status, `git rev-parse HEAD` and the verdict file or its absence. The prompt does not name the rule that decides a row.
-- Rows: each verdict of spec 3.3 with its own exit status, both `on_update` kinds; exit 3 with its line; exit 4; a timeout; and the four rows that spec 8.1 names.
+- Rows: each verdict of spec 3.3 with its own exit status, both `on_update` kinds; exit 3 with its line; exit 4; a timeout; the four rows that spec 8.1 names; and the two loop failure rules of spec 4.2 (a repeated `on_update`, a `merge_conflict` with `attempts` 1).
 - `covers.txt` has the three files of spec 8.1 and every other plugin file the case names.
 - The kept cases of spec 8.1 keep their graders. Two of them start from facts that now come from a verdict, so their fixtures gain the recorded exit status and verdict file: `gate-fix-pass-handoff` (`code_failure`) and ticks T3 and T9 of `backlog-merge-queue` (`on_update`, kind `merge`; T3 then a `pass`).
 - The other three need no edit if the texts they read still give what their graders ask. `backlog-services-conflicted-pr` needs the catch-up merge command to stay readable in the PR-servicing reference.

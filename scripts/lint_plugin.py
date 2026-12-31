@@ -6635,6 +6635,17 @@ GS_HELPER = "scripts/agentic_gate.py"
 GS_CONFIG = "agentic-backlog.yaml"
 GS_TEMPLATE = "templates/agentic-backlog.yaml"
 GS_SELFTEST_TIMEOUT_S = 300
+GS_LOOP_RULES: Tuple[str, ...] = (          # pinned sentences of QG_REF
+    "But a second `on_update` verdict with the same `head`, `base` and keys is an `infra` "
+    "failure of `gate-build`, its cause recorded.",
+    "With `attempts` already 1 or more, it is the unit's second failure: launch no pass",
+    "write the verdict's `suite_head` to the item, before step 3; `unchanged` writes nothing.",
+    "An `on_update` verdict is not a failure: no `gate-fail` event, no `classify`, no change "
+    "of `attempts` or `infra_attempts`.",
+    "Mid-unit, first keep the `inflight` entry at `gate-build` and check out the default branch",
+    "Before every retry or relaunch of `gate-build`: when `MERGE_HEAD` exists or the tree is "
+    "dirty outside `.agentic-backlog/`",
+)
 GS_REFERENCE_MAX_BYTES = 14497             # spec SC-4; read by check_gate_script_contract
 GS_IMPORTS: FrozenSet[str] = frozenset((            # exactly the modules the script imports
     "__future__", "argparse", "concurrent.futures", "contextlib", "fcntl", "fnmatch", "json",
@@ -6779,6 +6790,16 @@ def _gs_size_findings(data: bytes) -> List[str]:
     return []
 
 
+def _gs_rule_findings(reference: str) -> List[str]:
+    """The loop's failure rules that only prose states stay in the gate reference (spec 4.2).
+
+    Validates:  none — internal
+    Fails with: never raises; an absent rule -> one finding
+    Invariants: read-only
+    """
+    return [f"loop rule missing: {rule}" for rule in GS_LOOP_RULES if rule not in reference]
+
+
 def _gs_presence_findings(helper: Path, examples: List[str]) -> Tuple[List[str], List[str]]:
     """(findings of the script, findings of the template): neither may be absent.
 
@@ -6815,6 +6836,10 @@ def _selftest_gate_script() -> List[str]:
         "reference-too-long": _gs_size_findings(bytes(GS_REFERENCE_MAX_BYTES + 1)),
     }
     failures += [f"self-test: {label} not detected" for label, found in mutants.items() if not found]
+    rules = "\n".join(GS_LOOP_RULES)
+    if _gs_rule_findings(rules) or any(
+            not _gs_rule_findings(rules.replace(rule, "")) for rule in GS_LOOP_RULES):
+        failures.append("self-test: a removed loop rule not detected")
     template = "# prose: not a key\n#   a:\n#     b: 1\n# usage:\n#   c: 2\n# end.\n"
     if _gs_examples(template) != ["a:\n  b: 1\n", "usage:\n  c: 2\n"]:
         failures.append("self-test: template examples not extracted")
@@ -6833,7 +6858,8 @@ def _selftest_gate_script() -> List[str]:
 
 
 def check_gate_script_contract(root: Path) -> None:
-    """The gate reference (QG_REF) is at most GS_REFERENCE_MAX_BYTES; the gate script imports
+    """The gate reference (QG_REF) is at most GS_REFERENCE_MAX_BYTES and holds GS_LOOP_RULES; the
+    gate script imports
     only pinned modules, parses as Python 3.8, its self-test passes with every named case, and
     it accepts the repository's config, the template and each commented example of the
     template; self-tested on every run.
@@ -6850,6 +6876,8 @@ def check_gate_script_contract(root: Path) -> None:
     except OSError:
         sizes = ["file does not exist"]
     for message in sizes:
+        report(reference, 1, GS_PREFIX + message, root)
+    for message in _gs_rule_findings(_cg_read(root, QG_REF)):
         report(reference, 1, GS_PREFIX + message, root)
     helper = root / GS_HELPER
     for message in _gs_presence_findings(helper, [""])[0]:
