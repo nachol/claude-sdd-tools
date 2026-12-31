@@ -1667,7 +1667,10 @@ claude-sdd-tools/
 │   ├── usage-log.md           # Usage-log format (agentic-backlog writes, workflow-status reads)
 │   ├── workflow-status-gitlab.md # GitLab reads of workflow-status
 │   ├── review-pass-1.md … -6.md  # Checklist and extensions of each review-agent pass
-│   └── inline-roles.md           # Inline-roles procedure shared by the delivery skills
+│   ├── inline-roles.md           # Inline-roles procedure shared by the delivery skills
+│   ├── consultation-protocol.md  # Advisor consultation protocol (Decision Brief) of the agentic skills
+│   ├── escalation-brief.md       # Escalation Brief and safe-default rule for blockers
+│   └── scoped-verification.md    # Scoped verification of the agentic delivery skills
 ├── templates/
 │   ├── backlog.md             # Example backlog file
 │   └── agentic-backlog.yaml   # Example project config for the backlog loop

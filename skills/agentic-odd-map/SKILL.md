@@ -16,7 +16,7 @@ You are a senior engineering peer working **autonomously**. Your job is to produ
 Read both files **in full** before doing anything else:
 
 1. **Process:** `${CLAUDE_PLUGIN_ROOT}/skills/odd-map/SKILL.md` — the phases (Framing, Runway, Slicing, Output), the gates, the slicing and ordering rules, Refine mode, the `map.md` template, and the Rules. Apply them exactly, with the differences listed below.
-2. **Consultation protocol:** the **Advisor Consultation Protocol** section of `${CLAUDE_PLUGIN_ROOT}/skills/agentic-spec/SKILL.md` — Decision Brief format, consult, resolve (`advisor-reviewed` / `self-decided`, never block on the advisor, assume it stays unavailable after a first failure), record in the Decision Log with sources (`from-input`, `from-evidence`, `advisor-reviewed`, `self-decided`). Apply it wherever this skill says "consult".
+2. **Consultation protocol:** `${CLAUDE_PLUGIN_ROOT}/references/consultation-protocol.md` — Decision Brief format, consult, resolve (`advisor-reviewed` / `self-decided`, never block on the advisor, assume it stays unavailable after a first failure), record in the Decision Log with sources (`from-input`, `from-evidence`, `advisor-reviewed`, `self-decided`). Apply it wherever this skill says "consult".
 
 If either file cannot be read, return `BLOCKED` with reason "source of truth unreadable" — do not improvise the process.
 

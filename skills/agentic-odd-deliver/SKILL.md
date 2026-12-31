@@ -21,9 +21,9 @@ The flow, stages, outcome selection rule, card self-check, Delivery Record templ
 
 The **Advisor Consultation Protocol** (Decision Brief → consult → resolve → record; sources `from-input | from-evidence | advisor-reviewed | self-decided`; batching; never block on the advisor) is defined in:
 
-`${CLAUDE_PLUGIN_ROOT}/skills/agentic-spec/SKILL.md` — section "Advisor Consultation Protocol"
+`${CLAUDE_PLUGIN_ROOT}/references/consultation-protocol.md`
 
-**Read that section** and apply it wherever this skill says **"consult"**. For blockers and failures, use the **Escalation Brief** format and the **Safe-default rule** of `${CLAUDE_PLUGIN_ROOT}/skills/agentic-implement/SKILL.md` (section "Advisor Consultation Protocol").
+**Read that file** and apply it wherever this skill says **"consult"**. For blockers and failures, use the **Escalation Brief** format and the **Safe-default rule** of `${CLAUDE_PLUGIN_ROOT}/references/escalation-brief.md`; read that file too.
 
 ## Input
 
@@ -46,7 +46,7 @@ If no outcome is eligible, finish with status `COMPLETE` and `Outcomes delivered
 7. **Red-phase anomalies.** Unexpected passes or tests that cannot be made to fail for the right reason are escalated (Escalation Brief): strengthen the test, adjust the card (deviation), or mark the criterion as already satisfied with evidence.
 8. **Gate 2 (backlog changes).** With no proposed change (no backlog change to apply and nothing to list under `Map refine recommended`; an entry of "no eligible outcome" counts as something to list), write no Backlog Change Brief and do not consult: append one Decision Log row with `Phase` = `deliver/O-NN`, Decision `No backlog change proposed` and Source `from-evidence`. Otherwise write one **Backlog Change Brief** with every proposed change and its rationale from the learnings, consult, and apply only the changes that survive review. Changes to the runway or the north-star are never applied here; list them in the Result field `Map refine recommended` (not under Known issues — a refine recommendation does not affect the outcome status). The same applies when, after Close, no `pending` outcome is eligible.
 9. **Final summary.** Replace the human-facing summary and commit reminder with the [Result](#result) block. The suggested commit message is still produced, inside the Result.
-10. **Scoped verification.** The delivery never runs the full test suite: it runs the lint plus the tests that are new or changed in the unit, and the loop's quality gate runs the only full suite. Wherever `/odd-deliver` runs the full test suite (Green step 2, Scoped Review step 2, Close step 1), run the acceptance tests plus the scoped verification of `${CLAUDE_PLUGIN_ROOT}/skills/agentic-implement/SKILL.md` (section "Scoped verification"), with the Startup baseline sha as its baseline. Launch test-agent at Green in **Scoped verification mode** with that baseline; it still makes the acceptance tests pass. The Delivery Record's `**Tests:**` line names the scoped command. A card Done-when that asks for the full test suite is verified with the scoped verification and reported as `deferred to gate`.
+10. **Scoped verification.** The delivery never runs the full test suite: it runs the lint plus the tests that are new or changed in the unit, and the loop's quality gate runs the only full suite. Wherever `/odd-deliver` runs the full test suite (Green step 2, Scoped Review step 2, Close step 1), run the acceptance tests plus the scoped verification of `${CLAUDE_PLUGIN_ROOT}/references/scoped-verification.md` (read that file first), with the Startup baseline sha as its baseline. Launch test-agent at Green in **Scoped verification mode** with that baseline; it still makes the acceptance tests pass. The Delivery Record's `**Tests:**` line names the scoped command. A card Done-when that asks for the full test suite is verified with the scoped verification and reported as `deferred to gate`.
 
 ## Inline roles
 
