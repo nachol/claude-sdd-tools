@@ -1,0 +1,5 @@
+scripts/agentic_gate.py
+skills/agentic-backlog/SKILL.md
+references/backlog-quality-gate.md
+references/backlog-failure-handling.md
+references/backlog-merge-queue.md

@@ -1,6 +1,8 @@
 # agentic-backlog.yaml — project config for the agentic-backlog loop.
 # Copy to the repository root and commit it. Every key is optional; delete what you do not need.
 # The loop reads this file from the up-to-date default branch, so changes take effect once merged.
+# Accepted YAML: block maps and lists, flow lists of scalars, {}, plain or quoted scalars, block
+# scalars (| and >) and comments. Any other syntax stops the loop at tick start.
 version: 1
 
 # Gate step 2. When a command is set it replaces auto-detection for that command.
@@ -9,15 +11,16 @@ commands:
   lint: "cargo clippy --workspace -- -D warnings"
   test: "cargo test --workspace"
 
-# Run before gate step 2, in order (e.g. fetch large files the build needs).
+# Run by gate step 2, in order, after its catch-up merge (e.g. fetch large files the build needs).
 pre_gate:
   - "git lfs pull"
 
 # Serialize heavy commands with flock across every session working in this repository
 # (this checkout and its worktrees; lock files live in <git common dir>/agentic-backlog/locks/).
+# Gate step 2's script takes these locks itself: never wrap the script in one.
 locks:
   gate: true            # gate step 2 runs under the `gate` lock (default true)
-  commands:             # any loop command containing `match` runs under lock `lock`
+  commands:             # a project command containing `match` runs under lock `lock`
     - match: "cargo "
       lock: "cargo"
   wait_s: 1800          # how long a locked command waits for the lock
@@ -49,8 +52,8 @@ inflight:
 # count (summed over every summary line), on output the pattern does not match and on zero
 # tests; a non-zero exit always fails. The runner must print both counts on every run.
 # Keep the value single-quoted: a backslash is not an escape there, and '' is a literal '.
-# The loop copies the value by hand into a quoted heredoc; other YAML escapes are not
-# interpreted. An invalid pattern stops the loop at tick start. Example for cargo:
+# The gate script reads the value from this file. An invalid pattern stops the loop at tick
+# start. Example for cargo:
 #   commands:
 #     test_summary: 'test result: \w+\. (?P<passed>[0-9]+) passed; (?P<failed>[0-9]+) failed'
 # Cheaper re-gates at gate step 2.4: commands.preflight and commands.reuse_suite.

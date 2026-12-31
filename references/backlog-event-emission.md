@@ -58,7 +58,7 @@ EOF
 
 - Call it after appending a `stage-end`, `gate-pass` or `gate-fail` event, before any later command can overwrite a gate log; once after the last event when several are appended together.
 - Call it at End of tick, after the state is persisted, with `--close-tick`.
-- The pattern is copied by hand from the YAML value, as `commands.test_summary` is.
+- Copy the pattern by hand from the YAML value: a single-quoted scalar is copied without its quotes and `''` becomes `'`; no other YAML escape is interpreted.
 - Only the coordinator calls it, never a worker.
 - Never write or type a number, a time or an agent id for it.
 - A non-zero exit, a timeout or a missing `python3` adds `usage log` to `Fallbacks used` and one report line `usage log: not updated (<reason>)`, and nothing else: no retry, no failed or blocked unit, no change of the tick's status.

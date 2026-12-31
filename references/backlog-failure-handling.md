@@ -51,12 +51,10 @@ A failure is `infra` only when the failing output shows an environment cause:
 - a stale `.git/index.lock` with no running `git` process;
 - a stage killed by a signal or by the OOM killer;
 - a `flock` wait timeout;
-- a test-summary helper failure at [Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2.4 (the helper exited outside its contract, timed out, or `python3` is missing);
-- a pre-flight run that ended on an API error ([Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2.4);
 - a stage that died three times ([Reconciliation](../skills/agentic-backlog/SKILL.md#tick-start--reconciliation-and-preconditions));
 - a CI job that failed before any project step ran (runner setup, checkout, cancelled run).
 
-When in doubt it is **not** `infra`: a failing test is never `infra`.
+When in doubt it is **not** `infra`: a failing test is never `infra`. For [Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2 the verdict is the classification, and this list covers the other stages.
 
 1. **Clean up**, without touching tracked files or work the loop did not make:
    - `git worktree prune`;
@@ -66,10 +64,10 @@ When in doubt it is **not** `infra`: a failing test is never `infra`.
    Record what was freed in the report.
 2. **Count it.** Increment `infra_attempts`. `attempts` and `consecutive_blocked` do not change. If `infra_attempts` is still below `infra.max_failures` (default 3), **retry the same stage**:
    - a stage that writes files (`spec`, `map`, `refine`, `deliver`, `implement`, `fix-pass`) first runs [salvage-and-restore](../skills/agentic-backlog/SKILL.md#salvage-and-restore), so the retry starts from the last stage commit, never from partial output;
-   - a gate stage is retried from that step;
+   - a gate stage is retried from that step (`gate-build`: salvage-and-restore first only when [Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2 says);
    - `push-pr` and `ci` are retried with the idempotency checks of [tick-start](../skills/agentic-backlog/SKILL.md#tick-start--reconciliation-and-preconditions) step 5.4.
 3. **When `infra_attempts` reaches `infra.max_failures`:**
-   - Run salvage-and-restore if the stage writes files, so the branch is left at its last stage commit and the tick can return to the default branch.
+   - Run salvage-and-restore if the stage writes files (`gate-build`: on the condition of item 2), so the branch is left at its last stage commit and the tick can return to the default branch.
    - Set `status: blocked`, `block_kind: infra`, `failed_stage: <stage>`, `blocked_at: now`, record the last cause in the report, and remove the `inflight` entry. Push and open a draft PR only if the remote is reachable. GitHub source: if the label or comment cannot be written, queue it in `pending_sync`.
    - Increment `consecutive_blocked`. **This deviates on purpose from "infra never counts"**: when the environment is broken, every remaining item hits the same wall. Counting the final block lets the circuit breaker stop the loop instead of blocking the whole backlog one item at a time.
    - A human fixes the environment and unblocks the item; [Step 1b](../skills/agentic-backlog/SKILL.md#step-1b--resume-unblocked-items) relaunches `failed_stage`.

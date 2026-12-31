@@ -108,17 +108,17 @@ N/A — the verdict file carries the run.
 The loop restarts `run` from the beginning after it resolves a conflict or applies `on_update`.
 
 ### 4.2 What the loop does with the result
-The loop acts on a verdict only when the verdict file parses, its `head` equals `git rev-parse HEAD` and the exit status agrees with 3.2.
+The loop acts on a verdict only when the verdict file parses, its `head` equals `git rev-parse HEAD` and the exit status agrees with 3.2. For every trusted verdict it writes the verdict's `suite_head` to the item; `unchanged` writes nothing. An `on_update` verdict is not a failure. A second one with the same head, base and keys is `infra`; a `merge_conflict` with `attempts` >= 1 is the unit's second failure.
 
 | Result | Loop action |
 |--------|-------------|
-| exit 0, `pass` | record `report`, write `suite_head`, run step 3 with `facts` |
-| exit 1, `code_failure` | record, write `suite_head`, fix-pass handoff from `decided_by` and `logs` |
+| exit 0, `pass` | record `report`, run step 3 with `facts` |
+| exit 1, `code_failure` | record, fix-pass handoff from `decided_by` and `logs` |
 | exit 1, `merge_conflict` | record, conflict fix pass, `on_update` if listed, commit, run again |
 | exit 1, `on_update`, `on_update_kind: merge` | record, apply it, write `on_update applied: ... at <base>`, always commit the merge (also with no file changed), run again |
-| exit 1, `on_update`, `on_update_kind: merged_up` | record, apply it, write the same line, commit only when files changed, run again |
+| exit 1, `on_update`, `on_update_kind: merged_up` | record, apply it, commit only when files changed, then write the same line, run again |
 | exit 1, `infra` | record, Infra failures |
-| exit 3 | stop the tick `STOPPED` with the printed line |
+| exit 3 | stop the tick `STOPPED` with the printed line; a unit in `gate-build` keeps its `inflight` entry |
 | any other: exit 2 or 4, signal, timeout, no `python3`, missing or unparsable verdict, head mismatch, exit and verdict disagree | `infra` failure of `gate-build`, cause recorded; a merge left in progress is aborted by salvage-and-restore. Never a fix pass, never a push |
 
 ### 4.3 Deterministic rules and their fixtures

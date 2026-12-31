@@ -1,2 +1,0 @@
-skills/agentic-backlog/SKILL.md
-references/backlog-quality-gate.md

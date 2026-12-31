@@ -24,8 +24,7 @@ Checks, with the standard library only:
      reference; every marker in the skill and every reference of its on-demand registry,
      OD_SCAN_FILES, names a known type); helper self-tests.
   10. Test-summary contract: test_summary is documented in the skill, the template and
-      README; the skill or its gate reference carries the helper's fixed strings and the SC-4 anchors;
-      helper self-tests.
+      README; the skill says that the command check skips it; helper self-tests.
   11. Plugin-version contract: both parsed Result blocks end with a Plugin version line equal
       to plugin.json; a plugin-version*.md eval grader encodes it; mismatch message; README.
   12. Backlog-archive contract: the agentic-backlog skill keeps both "never writes the
@@ -33,10 +32,8 @@ Checks, with the standard library only:
       (OD_SCAN_FILES) names backlog-archive; skills/backlog-archive/SKILL.md
       exists and carries its five rule phrases.
   13. Cheap-gate contract: commands.preflight and commands.reuse_suite are documented in the skill,
-      the template and README; the skill's gate reference carries both check blocks verbatim, the
-      seven fixed report lines and the rule anchors (one anchor stays in the skill, one is in its
-      failure-handling reference); both blocks are executed in temporary directories (the reuse
-      block on temporary git repositories).
+      the template and README; the gate script's REPORT_LINES holds the seven fixed report lines;
+      the rule anchors are in the skill and in its gate reference.
   14. Scoped-verification contract: both agentic delivery skills carry the scoped-verification
       sentence and the scoped Tests line and never the full-suite wording; test-agent has the
       Scoped verification mode; the gate (its reference file) and README carry who runs the full suite.
@@ -67,8 +64,8 @@ Checks, with the standard library only:
       exist and the self-test Harness prints '--merge-mutant: ok'.
   19. Affected-cases contract: every evals/*/covers.txt has valid entries that exist and covers
       each plugin file its case names; commands.affected_cases is documented in the skill, the
-      template and README; the gate reference carries the selection helper's fixed strings and the
-      rules that depend on the key; README says how a case declares its coverage and the remaining
+      template and README; the gate script's REPORT_LINES holds its affected-cases lines and the
+      gate reference the subset note; README says how a case declares its coverage and the remaining
       risk; the helper (on temporary git repositories) and the check are self-tested on every run.
 
   20. Forge contract: the forge helper's self-test passes with at least one case per group
@@ -125,6 +122,11 @@ Checks, with the standard library only:
   25. Review-layout contract: the review-pass-agent worker declares exactly Read, Grep, Glob; the
       six pass references exist; the pinned texts are present; review-agent never says
       general-purpose; self-tested on every run.
+
+  26. Gate-script contract: the gate reference is at most GS_REFERENCE_MAX_BYTES bytes;
+      scripts/agentic_gate.py imports exactly its pinned modules, parses as Python 3.8, its
+      self-test passes with every named case, and it accepts the repository's config, the
+      template and each commented example; self-tested on every run.
 
   Artifact-notes contract: quality-gate-agent has the '## Artifact notes' section,
   its FAIL sentences and the Artifact notes Result item between the claims table
@@ -1772,8 +1774,8 @@ TS_KEY_FILES: Tuple[str, ...] = (
     "templates/agentic-backlog.yaml",
     "README.md",
 )
-# The one list of fixed strings (spec §3.3, §8.1). Templates with placeholders,
-# required verbatim in TS_SKILL; the self-tests fill them with concrete values.
+# The one list of fixed strings (spec §3.3, §8.1). Templates with placeholders;
+# the self-tests fill them with concrete values.
 TEST_SUMMARY_REASONS: Tuple[str, ...] = (
     "test summary: exit status <n>",
     "test summary: no match",
@@ -1788,19 +1790,8 @@ TEST_SUMMARY_REASONS: Tuple[str, ...] = (
  TS_R_NOTHING, TS_R_PASS, TS_R_OK, TS_R_CONFIG) = range(8)
 # SC-4 anchors (spec §8.1), required verbatim in TS_SKILL, in report order.
 TS_ANCHORS: Tuple[str, ...] = (
-    'agentic_test_summary.py" validate',
     "skips `commands.test_summary`",
-    ".agentic-backlog/gate/<item>-test.log",
-    "infra first, then the exit status, then the summary",
-    "helper failure is `infra`",
-    "summary FAIL is `code-test`",
 )
-# Gate steps live in the quality gate reference (QG_REF); the indices below stay on TS_SKILL
-# (the Project config row, the kept masking bullet, tick start validation); every other index
-# of TEST_SUMMARY_REASONS / TS_ANCHORS is read from TS_GATE_FILE.
-TS_GATE_FILE = QG_REF
-TS_REASONS_IN_CORE = frozenset({TS_R_OK, TS_R_CONFIG})   # "test summary: pattern ok", "config: invalid ..."
-TS_ANCHORS_IN_CORE = frozenset({0, 1})                    # 'agentic_test_summary.py" validate', "skips `commands.test_summary`"
 TS_VALUE_MAX = 40          # rule c: repr(captured)[:40] (plan assumption A-1)
 TS_P = r"(?P<passed>[0-9]+) passed, (?P<failed>[0-9]+) failed"
 TS_PS = TS_P + r"(?:, (?P<skipped>[0-9]+) skipped)?"
@@ -2000,11 +1991,8 @@ def _selftest_test_summary(helper: Path) -> List[str]:
 
 def check_test_summary_contract(root: Path) -> None:
     """Check 10 — test-summary contract: `test_summary` appears in the
-    agentic-backlog skill, the config template and README; every
-    TEST_SUMMARY_REASONS template and every TS_ANCHORS anchor is carried
-    verbatim by the file it is bound to (the skill for the indices in
-    TS_REASONS_IN_CORE / TS_ANCHORS_IN_CORE, the quality gate reference
-    TS_GATE_FILE for the others); the helper exists and passes its self-tests.
+    agentic-backlog skill, the config template and README; the skill carries
+    every TS_ANCHORS anchor verbatim; the helper exists and passes its self-tests.
 
     Validates:  root → an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
@@ -2028,22 +2016,10 @@ def check_test_summary_contract(root: Path) -> None:
         if rel == TS_SKILL:
             skill_text = text
     skill_path = root / TS_SKILL
-    gate_path = root / TS_GATE_FILE
-    try:
-        gate_text: Optional[str] = gate_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        gate_text = None
-        report(gate_path, 1, TS_PREFIX + "file does not exist", root)
-    for i, template in enumerate(TEST_SUMMARY_REASONS):
-        in_core = i in TS_REASONS_IN_CORE
-        text, path = (skill_text, skill_path) if in_core else (gate_text, gate_path)
-        if text is not None and template not in text:
-            report(path, 1, TS_PREFIX + f"missing fixed string '{template}'", root)
-    for i, anchor in enumerate(TS_ANCHORS):
-        in_core = i in TS_ANCHORS_IN_CORE
-        text, path = (skill_text, skill_path) if in_core else (gate_text, gate_path)
-        if text is not None and anchor not in text:
-            report(path, 1, TS_PREFIX + f"missing anchor '{anchor}'", root)
+    if skill_text is not None:
+        for anchor in TS_ANCHORS:
+            if anchor not in skill_text:
+                report(skill_path, 1, TS_PREFIX + f"missing anchor '{anchor}'", root)
     helper = root / TS_HELPER
     if not helper.is_file():
         report(helper, 1, TS_PREFIX + f"{TS_HELPER} does not exist", root)
@@ -2542,37 +2518,15 @@ def check_endpoint_keys_contract(root: Path) -> None:
 GO_PREFIX = "gate-output contract: "
 GO_HELPER = "scripts/agentic_gate_summary.py"
 GO_SKILL = "skills/agentic-backlog/SKILL.md"
-# Gate-output: GO_SECTION span, GO_SENTENCES, GO_CAPTURE_LINE and GO_FILE_ANCHORS are read from GO_GATE.
+# Gate-output: GO_FILE_ANCHORS and GO_HANDOFF_ANCHORS are read from GO_GATE.
 GO_GATE = QG_REF
 GO_FAILURE = FH_REF
-GO_SECTION = "**Gate logs and summary.**"                       # span start (line containing it)
-GO_SECTION_END = "**Test summary (`commands.test_summary` set).**"  # span end, exclusive; absent -> EOF
-GO_CAPTURE_LINE = 'bash -o pipefail -c "$CMD" > .agentic-backlog/gate/<item>-<name>.log 2>&1'
-GO_MKDIR_CMD = "mkdir -p .agentic-backlog/gate"
-GO_MKDIR_SENTENCE = f"Before the first command of step 2.3 or 2.4, run `{GO_MKDIR_CMD}`."   # built from GO_MKDIR_CMD: cannot drift
-# Required verbatim inside the span, in report order.
-GO_SENTENCES: Tuple[str, ...] = (
-    GO_MKDIR_SENTENCE,
-    "`pre_gate-<i>`",
+# The command detection rule's two sentences on an auto-detected chain, required verbatim
+# anywhere in GO_GATE, in report order.
+GO_FILE_ANCHORS: Tuple[str, ...] = (
     "An auto-detected chain is not split: it runs as one command, as today, and is logged as `test`",
     "the remaining non-test part stays one chain and is logged as `build`",
-    "with the redirection outside the whole wrapper (`flock` included)",
-    "the test command still runs once",
-    'agentic_gate_summary.py" summarize',
-    "gate summary never decides pass or fail",
-    "never the reason line of a verdict",
-    "never changes the verdict and is not `infra`",
-    "give the log path only",
-    "When step 2 ends, print the line `GATE_EXIT=<n>`",
-    "also when step 2 fails before any command runs",
-    "0 only when step 2 passes",
-    "or 1 when step 2 failed with no non-zero command",
 )
-# Required verbatim anywhere in GO_GATE.
-GO_FILE_ANCHORS: Tuple[str, ...] = (
-    "as in **Gate logs and summary** in step 2.4",
-)
-GO_CAPTURE_TIMEOUT_S = 30
 
 # Fix-pass handoff (card: odd/P150-gate-output/outcomes/O-02-fix-pass-handoff.md). Whole-file checks.
 GO_HANDOFF_LINE = "Full gate log: <path> (read it by line ranges)"
@@ -2583,10 +2537,9 @@ GO_HANDOFF_ANCHORS: Tuple[str, ...] = (
     f"`{GO_HANDOFF_LINE}`",
     "or the line `gate summary unavailable: <name>` in their place",
     "The fix agent never gets the log body in its prompt",
-    "the `check` line plus the fix-pass handoff of step 2",
     "the fix-pass handoff of [Quality gate](../skills/agentic-backlog/SKILL.md#quality-gate) step 2",
 )
-GO_HANDOFF_IN_FAILURE = frozenset({5})   # Failure handling step 1 (FH)
+GO_HANDOFF_IN_FAILURE = frozenset({4})   # Failure handling step 1 (FH)
 # Must not occur anywhere in GO_RETIRED_FILES (R-5: replaced, not supplemented), in report order.
 GO_HANDOFF_RETIRED: Tuple[str, ...] = (
     "keep the failing output (trimmed)",
@@ -2603,8 +2556,6 @@ GO_HANDOFF_RETIRED: Tuple[str, ...] = (
 #    expected stdout ("{log}" replaced as in args; compared exactly),
 #    stderr rule: "" (must be empty) | a prefix stderr must start with)
 GoCase = Tuple[str, Tuple[str, ...], Optional[str], Optional[bytes], int, str, str]
-# One capture self-test case: (id, <name> substitute, $CMD, expected bash status, expected log bytes)
-GoCaptureCase = Tuple[str, str, str, int, bytes]
 
 
 def _go_cases() -> List[GoCase]:
@@ -2690,21 +2641,6 @@ def _go_cases() -> List[GoCase]:
     ]
 
 
-def _go_capture_cases() -> List[GoCaptureCase]:
-    """The capture-line self-test table (card section 5.2).
-
-    Validates:  none - internal
-    Fails with: never fails
-    Invariants: pure; ids are unique
-    """
-    return [
-        ("C-exit0", "exit0", "printf 'out 1\\n'; printf 'err 1\\n' >&2; exit 0", 0,
-         b"out 1\nerr 1\n"),
-        ("C-exit3", "exit3", "printf 'out 3\\n'; printf 'err 3\\n' >&2; exit 3", 3,
-         b"out 3\nerr 3\n"),
-    ]
-
-
 def _go_compare(helper: Path, case: GoCase, tmp: Path) -> Optional[str]:
     """Run one helper case and return the first mismatch as text, or None.
 
@@ -2767,70 +2703,13 @@ def _selftest_gate_summary(helper: Path) -> List[str]:
     return failures
 
 
-def _go_capture_one(case: GoCaptureCase) -> Optional[str]:
-    """Run mkdir then the capture line for one case in a fresh empty directory
-    and return the first mismatch as text, or None.
-
-    Validates:  none - internal
-    Fails with: never raises - timeout/OSError becomes 'exception <error>'
-    Invariants: writes only inside its own TemporaryDirectory
-    """
-    case_id, name, cmd, status, log_bytes = case
-    env = {"PATH": os.environ.get("PATH", os.defpath), "CMD": cmd}
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        try:
-            made = subprocess.run(["bash", "-c", GO_MKDIR_CMD], env=env, cwd=str(tmp),
-                                  capture_output=True, timeout=GO_CAPTURE_TIMEOUT_S)
-            if made.returncode != 0:
-                return f"mkdir status {made.returncode}"
-            line = GO_CAPTURE_LINE.replace("<item>", "T1").replace("<name>", name)
-            done = subprocess.run(["bash", "-c", line], env=env, cwd=str(tmp),
-                                  capture_output=True, timeout=GO_CAPTURE_TIMEOUT_S)
-        except (subprocess.TimeoutExpired, OSError) as error:
-            return f"exception {error}"
-        if done.returncode != status:
-            return f"status {done.returncode}, expected {status}"
-        if done.stdout:
-            return f"stdout {done.stdout!r}, expected empty"
-        log = tmp / ".agentic-backlog" / "gate" / f"T1-{name}.log"
-        try:
-            got = log.read_bytes()
-        except OSError:
-            return "log missing"
-        if got != log_bytes:
-            return f"log {got!r}, expected {log_bytes!r}"
-    return None
-
-
-def _selftest_capture_line() -> List[str]:
-    """Execute the pinned capture line (GO_MKDIR_CMD then GO_CAPTURE_LINE) in
-    bash for every _go_capture_cases() case. Returns one failure text per failed
-    case. The caller checks that bash exists.
-
-    Validates:  none - internal
-    Fails with: never raises - per-case exceptions become '<id>: exception <error>'
-    Invariants: every file written is under a TemporaryDirectory removed on return;
-                subprocesses get a timeout
-    """
-    failures: List[str] = []
-    for case in _go_capture_cases():
-        try:
-            detail = _go_capture_one(case)
-        except Exception as error:  # a self-test must never abort the lint
-            detail = f"exception {error}"
-        if detail:
-            failures.append(f"{case[0]}: {detail}")
-    return failures
-
-
 def check_gate_output_contract(root: Path) -> None:
-    """Gate-output contract: the quality gate reference (GO_GATE) carries the Gate
-    logs and summary block (sentences, capture line, anchors); the fix-pass handoff
-    anchors are present (the one in GO_HANDOFF_IN_FAILURE in the failure-handling
-    reference GO_FAILURE, the others in GO_GATE) and the retired handoff wording is absent from the skill
-    and every reference of its on-demand registry (GO_RETIRED_FILES = OD_SCAN_FILES); the helper
-    exists and passes its self-tests; the pinned capture line works in bash.
+    """Gate-output contract: the quality gate reference (GO_GATE) says how an auto-detected
+    command chain is run and split; the fix-pass handoff anchors are present (those in
+    GO_HANDOFF_IN_FAILURE in the failure-handling reference GO_FAILURE, the others in GO_GATE)
+    and the retired handoff wording is absent from the skill and every reference of its
+    on-demand registry (GO_RETIRED_FILES = OD_SCAN_FILES); the helper exists and passes its
+    self-tests.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
@@ -2846,29 +2725,11 @@ def check_gate_output_contract(root: Path) -> None:
         except (OSError, UnicodeDecodeError):
             texts[rel] = None
             report(root / rel, 1, GO_PREFIX + "file does not exist", root)
-    gate_path = root / GO_GATE
     gate_text = texts[GO_GATE]
     if gate_text is not None:
-        lines = gate_text.splitlines()
-        start = next((i for i, ln in enumerate(lines) if GO_SECTION in ln), None)
-        if start is None:
-            report(gate_path, 1, GO_PREFIX + f"missing section '{GO_SECTION}'", root)
-        else:
-            end = next((i for i in range(start + 1, len(lines)) if GO_SECTION_END in lines[i]),
-                       None)
-            if end is None:
-                report(gate_path, start + 1, GO_PREFIX + f"section not before '{GO_SECTION_END}'", root)
-                end = len(lines)
-            span = lines[start:end]
-            span_text = "\n".join(span)
-            for sentence in GO_SENTENCES:
-                if sentence not in span_text:
-                    report(gate_path, start + 1, GO_PREFIX + f"missing sentence '{sentence}'", root)
-            if not any(ln.strip() == GO_CAPTURE_LINE for ln in span):
-                report(gate_path, start + 1, GO_PREFIX + f"missing capture line '{GO_CAPTURE_LINE}'", root)
         for anchor in GO_FILE_ANCHORS:
             if anchor not in gate_text:
-                report(gate_path, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
+                report(root / GO_GATE, 1, GO_PREFIX + f"missing anchor '{anchor}'", root)
     for i, anchor in enumerate(GO_HANDOFF_ANCHORS):
         rel = GO_FAILURE if i in GO_HANDOFF_IN_FAILURE else GO_GATE
         text = texts[rel]
@@ -2888,24 +2749,18 @@ def check_gate_output_contract(root: Path) -> None:
     else:
         for failure in _selftest_gate_summary(helper):
             report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"self-test {failure}", root)
-    if shutil.which("bash") is None:
-        report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + "capture self-test: bash not found", root)
-    else:
-        for failure in _selftest_capture_line():
-            report(root / "scripts" / "lint_plugin.py", 1, GO_PREFIX + f"capture self-test {failure}", root)
 
 
 # --- Cheap-gate contract (spec: specs/cheap-regates/spec.md) ---
 
 CG_PREFIX = "cheap-gate contract: "
-CG_LINT = "scripts/lint_plugin.py"
 CG_SKILL = "skills/agentic-backlog/SKILL.md"
 CG_TEMPLATE = "templates/agentic-backlog.yaml"
 CG_README = "README.md"
 CG_KEY_FILES: Tuple[str, ...] = (CG_SKILL, CG_TEMPLATE, CG_README)   # each must mention every CG_KEYS entry
-# Cheap-gate: CG_REUSE_BLOCK, CG_PREFLIGHT_BLOCK and CG_LINES are read from CG_GATE.
+# Cheap-gate: CG_LINES must be entries of REPORT_LINES in CG_SCRIPT; the second anchor is read from CG_GATE.
 CG_GATE = QG_REF
-CG_FAILURE = FH_REF
+CG_SCRIPT = "scripts/agentic_gate.py"
 CG_KEYS: Tuple[str, ...] = ("commands.preflight", "commands.reuse_suite")  # raw substrings
 # Whole lines of the template, trailing whitespace ignored, in report order.
 CG_TEMPLATE_LINES: Tuple[str, ...] = (
@@ -2916,35 +2771,7 @@ CG_ROW_BEFORE = "| `commands.test_summary` |"     # line prefix: the row both ne
 CG_ROWS: Tuple[str, ...] = ("| `commands.preflight` |", "| `commands.reuse_suite` |")  # line prefixes
 CG_ROW_FILES: Tuple[str, ...] = (CG_SKILL, CG_README)   # where each CG_ROWS prefix starts a line
 CG_STATE_ROW = "| `suite_head` |"                 # README state-field row, line prefix
-# The thirteen lines of the reuse check (spec §3.2 (a)), verbatim.
-CG_REUSE_BLOCK: Tuple[str, ...] = (
-    'base="<suite_head>"',
-    'head="$(git rev-parse HEAD)"',
-    'all="$(git diff --no-renames --name-only "$base"..HEAD 2>/dev/null)" && all_ok=1 || all_ok=0',
-    r'''outside="$(git diff --no-renames --name-only "$base"..HEAD -- . ':!specs' ':!odd' 2>/dev/null)" && out_ok=1 || out_ok=0''',
-    'if [ -z "$base" ]; then',
-    '  echo "Suite not reused: no passing test run is recorded"',
-    'elif [ "$all_ok$out_ok" != "11" ]; then',
-    '  echo "Suite not reused: git cannot diff $base..HEAD"',
-    'elif [ -z "$outside" ]; then',
-    r'''  echo "Suite reused: $base (gate head $head) - $(printf '%s\n' "$all" | grep -c .) changed path(s) since, all under specs/ or odd/"''',
-    'else',
-    r'''  echo "Suite not reused: $(printf '%s\n' "$outside" | grep -c .) path(s) outside specs/ and odd/ since $base (first: $(printf '%s\n' "$outside" | head -n 1))"''',
-    'fi',
-)
-# The nine lines of the pre-flight check (spec §3.2 (b)), verbatim.
-CG_PREFLIGHT_BLOCK: Tuple[str, ...] = (
-    "status=<preflight exit status>",
-    'log=".agentic-backlog/gate/<item>-preflight.log"',
-    'if [ "$status" -eq 0 ]; then',
-    '  echo "Pre-flight: exit 0"',
-    r'''elif grep -q -F -e 'API Error:' -e 'ended on an API error' "$log"; then''',
-    r'''  echo "Pre-flight: exit $status, infra (API error) - the test command did not run"''',
-    'else',
-    r'''  echo "Pre-flight: exit $status, not infra - the test command runs and decides"''',
-    'fi',
-)
-# L-1 ... L-7 (spec §3.2 (c)), verbatim; every expected self-test line is built from these.
+# L-1 ... L-7 (spec §3.2 (c)): the fixed report lines of suite reuse and pre-flight.
 CG_LINES: Tuple[str, ...] = (
     "Suite reused: <suite_head> (gate head <head>) - <n> changed path(s) since, all under specs/ or odd/",
     "Suite not reused: no passing test run is recorded",
@@ -2954,46 +2781,14 @@ CG_LINES: Tuple[str, ...] = (
     "Pre-flight: exit <n>, infra (API error) - the test command did not run",
     "Pre-flight: exit <n>, not infra - the test command runs and decides",
 )
-(CG_L_REUSE, CG_L_NOBASE, CG_L_NODIFF, CG_L_OUTSIDE,
- CG_L_PF_PASS, CG_L_PF_INFRA, CG_L_PF_NOTINFRA) = range(7)
 # Rule anchors (spec §3.2 (d)), required verbatim in CG_GATE, in report order, except the
-# indices in CG_ANCHORS_IN_CORE, which are required in CG_SKILL, and in CG_ANCHORS_IN_FAILURE,
-# which are required in CG_FAILURE.
+# indices in CG_ANCHORS_IN_CORE, which are required in CG_SKILL.
 CG_ANCHORS: Tuple[str, ...] = (
     "Only the literal `true` turns it on",
-    "40 lowercase hexadecimal characters",
-    "renames are not followed",
-    "is identical to the tree that passed",
-    "`null` when the run fails",
     "A new unit starts with `suite_head: null`",
-    "never in a gate that reused the test run",
-    "the pre-flight never decides the gate",
-    "Exit status 75",
-    "fixed strings, case-sensitive",
-    "a pre-flight run that ended on an API error",
 )
 CG_ANCHORS_IN_CORE = frozenset({0})        # "Only the literal `true` turns it on" (Project config row)
-CG_ANCHORS_IN_FAILURE = frozenset({10})    # "a pre-flight run that ended on an API error" (Infra failures)
 CG_SELFTEST_TIMEOUT_S = 60
-
-# --- Self-test data ---
-# The base commit of every reuse self-test repository: path -> content.
-CG_BASE_FILES: Dict[str, str] = {
-    "specs/unit/spec.md": "# Spec\n\nUnit.\n",
-    "odd/unit/map.md": "# Map\n\nUnit.\n",
-    "scripts/x.py": "def x():\n    return 1\n",
-    "evals/c/prompt.md": "Case prompt.\n",
-    "specx/f.txt": "similar 1\n",
-    "oddx/f.txt": "similar 2\n",
-}
-CG_ZERO_ID = "0" * 40   # a well-formed id of an object that does not exist (R-missing)
-# One reuse self-test case:
-#   (id, suite_head source: "base" | "empty" | "zeros",
-#    change committed after the base: a name _cg_commit_change() knows,
-#    expected CG_LINES index, placeholder values for the expected line)
-CgReuseCase = Tuple[str, str, str, int, Dict[str, str]]
-# One pre-flight self-test case: (id, exit status, log bytes, expected CG_LINES index)
-CgPreCase = Tuple[str, int, bytes, int]
 
 
 def _cg_read(root: Path, rel: str) -> str:
@@ -3007,19 +2802,6 @@ def _cg_read(root: Path, rel: str) -> str:
         return (root / rel).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
-
-
-def _cg_fill(template: str, values: Dict[str, str]) -> str:
-    """Replace each placeholder key of `values` ("<n>", "<suite_head>", ...) in `template`,
-    longest key first.
-
-    Validates:  none — internal, templates are CG_LINES entries, values are literals
-    Fails with: never fails
-    Invariants: pure
-    """
-    for key in sorted(values, key=len, reverse=True):
-        template = template.replace(key, values[key])
-    return template
 
 
 def _cg_env() -> Dict[str, str]:
@@ -3078,287 +2860,46 @@ def _cg_git(repo: Path, *args: str) -> str:
     return out[:-1] if out.endswith("\n") else out
 
 
-def _cg_commit_change(repo: Path, change: str) -> None:
-    """Apply `change` to the working tree of `repo` and commit it as one commit.
+def _literal_tuple(source: str, name: str) -> Optional[Tuple[str, ...]]:
+    """The module-level tuple of strings that `source` assigns to `name`.
 
-    Validates: change → one of the seven names below, else ValueError
-    Fails with: RuntimeError (from _cg_git) when a git command fails
-    Invariants: touches only files under `repo`; one new commit per call, none for `none`
+    Validates:  none — internal, unreadable text arrives as ""
+    Fails with: never raises; an absent name or a non-literal value -> None
+    Invariants: pure; reads the source as _usage_constants does, never imports it
     """
-    #   none           nothing; no commit is made
-    #   docs-only      modify specs/unit/spec.md; add specs/unit/plan/00.md; modify odd/unit/map.md
-    #   code           modify scripts/x.py; modify specs/unit/spec.md
-    #   rename-in      git mv scripts/x.py specs/unit/x.py
-    #   similar        modify specx/f.txt, oddx/f.txt and specs/unit/spec.md
-    #   rename-out     git mv specs/unit/spec.md scripts/spec.md
-    #   rename-inside  git mv specs/unit/spec.md specs/unit/spec-v2.md (A-4)
-    writes: Dict[str, str] = {}
-    move: Optional[Tuple[str, str]] = None
-    if change == "none":
-        return
-    elif change == "docs-only":
-        writes = {"specs/unit/spec.md": "# Spec\n\nUnit, revised.\n",
-                  "specs/unit/plan/00.md": "# Overview\n\nUnit plan.\n",
-                  "odd/unit/map.md": "# Map\n\nUnit, revised.\n"}
-    elif change == "code":
-        writes = {"scripts/x.py": "def x():\n    return 2\n",
-                  "specs/unit/spec.md": "# Spec\n\nUnit, revised.\n"}
-    elif change == "similar":
-        writes = {"specx/f.txt": "similar 1, revised\n",
-                  "oddx/f.txt": "similar 2, revised\n",
-                  "specs/unit/spec.md": "# Spec\n\nUnit, revised.\n"}
-    elif change == "rename-in":
-        move = ("scripts/x.py", "specs/unit/x.py")
-    elif change == "rename-out":
-        move = ("specs/unit/spec.md", "scripts/spec.md")
-    elif change == "rename-inside":
-        move = ("specs/unit/spec.md", "specs/unit/spec-v2.md")
-    else:
-        raise ValueError(f"unknown change '{change}'")
-    for rel, content in writes.items():
-        path = repo / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-    if move is not None:
-        _cg_git(repo, "mv", *move)
-    _cg_git(repo, "add", "-A")
-    _cg_git(repo, "commit", "-q", "-m", change)
-
-
-def _cg_repo(tmp: Path, change: str) -> Tuple[str, str]:
-    """Build the repository of one reuse self-test inside `tmp/repo`:
-    `git init -q -b main`, the base commit (CG_BASE_FILES), then one commit by
-    `_cg_commit_change(repo, change)`. Returns (full id of the base, full id of HEAD).
-
-    Validates:  none — internal, `change` is checked by _cg_commit_change
-    Fails with: RuntimeError (from _cg_git); ValueError (unknown change)
-    Invariants: writes only inside `tmp`
-    """
-    repo = tmp / "repo"
-    repo.mkdir()
-    _cg_git(repo, "init", "-q", "-b", "main")
-    for rel, content in CG_BASE_FILES.items():
-        path = repo / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-    _cg_git(repo, "add", "-A")
-    _cg_git(repo, "commit", "-q", "-m", "base")
-    base = _cg_git(repo, "rev-parse", "HEAD")
-    _cg_commit_change(repo, change)
-    return base, _cg_git(repo, "rev-parse", "HEAD")
-
-
-def _cg_block_at(lines: List[str], block: Tuple[str, ...]) -> Tuple[Optional[int], Optional[int]]:
-    """Locate `block` in `lines`, comparing each line after strip().
-    Returns (1-based start line of the first line equal to block[0], None) when every
-    line matches; (that start line, 0-based offset of the first differing or missing
-    line) when it does not; (None, None) when no line equals block[0].
-
-    Validates:  none — internal
-    Fails with: never fails
-    Invariants: pure; the first matching start line decides
-    """
-    for start, line in enumerate(lines):
-        if line.strip() != block[0].strip():
+    try:
+        body = ast.parse(source).body
+    except (SyntaxError, ValueError):
+        return None
+    found: Optional[Tuple[str, ...]] = None
+    for node in body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
             continue
-        for offset, wanted in enumerate(block):
-            at = start + offset
-            if at >= len(lines) or lines[at].strip() != wanted.strip():
-                return start + 1, offset
-        return start + 1, None
-    return None, None
-
-
-def _cg_reuse_cases() -> List[CgReuseCase]:
-    """The reuse self-test table below, in its order; every expected line is built
-    from CG_LINES by _cg_fill (never a second copy of a fixed string).
-
-    Validates:  none — internal
-    Fails with: never fails
-    Invariants: pure; ids are unique; the spec's eight rows keep their order
-    """
-    # <suite_head> and <head> are added at run time: the base id (or "" / CG_ZERO_ID) and HEAD.
-    return [
-        ("R-docs-only", "base", "docs-only", CG_L_REUSE, {"<n>": "3"}),
-        ("R-head-equal", "base", "none", CG_L_REUSE, {"<n>": "0"}),
-        ("R-code", "base", "code", CG_L_OUTSIDE, {"<k>": "1", "<path>": "scripts/x.py"}),
-        ("R-rename", "base", "rename-in", CG_L_OUTSIDE, {"<k>": "1", "<path>": "scripts/x.py"}),
-        ("R-similar", "base", "similar", CG_L_OUTSIDE, {"<k>": "2", "<path>": "oddx/f.txt"}),
-        ("R-out-of-folders", "base", "rename-out", CG_L_OUTSIDE,
-         {"<k>": "1", "<path>": "scripts/spec.md"}),
-        ("R-rename-inside", "base", "rename-inside", CG_L_REUSE, {"<n>": "2"}),
-        ("R-empty", "empty", "none", CG_L_NOBASE, {}),
-        ("R-missing", "zeros", "none", CG_L_NODIFF, {}),
-    ]
-
-
-def _cg_pre_cases() -> List[CgPreCase]:
-    """The pre-flight self-test table below, in its order; expected lines are built
-    from CG_LINES.
-
-    Validates:  none — internal
-    Fails with: never fails
-    Invariants: pure; ids are unique; order as in the table
-    """
-    api_log = b"error: exit 1: API Error: Request rejected (429)\n"   # P-api-prefix and P-status-2
-    return [
-        ("P-pass", 0,
-         b"case a: score 1.00\ncase b: score 1.00\nsummary: 2 of 2 cases passed\n", CG_L_PF_PASS),
-        ("P-api-prefix", 1, api_log, CG_L_PF_INFRA),
-        ("P-api-summary", 1,
-         b"summary: 1 runs ended on an API error and scored 0 without grading\n", CG_L_PF_INFRA),
-        ("P-fail-no-literal", 1,
-         b"run 1: score 0.00\nassertion failed: expected line not found\n"
-         b"retry later: too many requests (429); possible api error\n", CG_L_PF_NOTINFRA),
-        ("P-empty-log", 1, b"", CG_L_PF_NOTINFRA),
-        ("P-pass-with-literal", 0,
-         b"case a: score 1.00\ncase b: score 1.00\n"
-         b"summary: 2 of 2 cases passed (an earlier attempt logged: API Error: Request rejected (429))\n",
-         CG_L_PF_PASS),
-        ("P-status-2", 2, api_log, CG_L_PF_INFRA),
-    ]
-
-
-def _cg_reuse_one(case: CgReuseCase) -> Optional[str]:
-    """Run the reuse block for one case inside its own TemporaryDirectory and return
-    the first mismatch as text, or None. The block text is
-    "\\n".join(CG_REUSE_BLOCK).replace("<suite_head>", <suite_head>) + "\\n", written
-    to <tmp>/reuse.sh and run as `bash <tmp>/reuse.sh` with cwd = <tmp>/repo.
-
-    Validates:  none — internal, case comes from _cg_reuse_cases()
-    Fails with: RuntimeError (from _cg_git; also when the block's process times out or
-                cannot start), ValueError (unknown change) and OSError propagate;
-                _selftest_reuse_block() reports them as "<id>: exception <error>", an
-                OSError as "<id>: temporary directory unavailable: <error>"
-    Invariants: writes only inside its TemporaryDirectory, removed on return
-    """
-    case_id, source, change, index, values = case
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        base, head = _cg_repo(tmp, change)
-        suite_head = {"base": base, "empty": "", "zeros": CG_ZERO_ID}[source]
-        script = tmp / "reuse.sh"   # next to the repository, never inside it
-        script.write_text("\n".join(CG_REUSE_BLOCK).replace("<suite_head>", suite_head) + "\n",
-                          encoding="utf-8")
-        code, out, err = _cg_run(["bash", str(script)], tmp / "repo")
-    expected = _cg_fill(CG_LINES[index], {**values, "<suite_head>": suite_head, "<head>": head}) + "\n"
-    first_err = err.strip().partition("\n")[0].strip()
-    if code == -1 and not out:
-        # _cg_run's sentinel: the block's process timed out or could not start. An exception,
-        # which _selftest_reuse_block() reports as "<id>: exception <error>".
-        raise RuntimeError(first_err)
-    if code != 0:
-        return f"exit {code}, expected 0; stderr: {first_err}"
-    if out != expected:
-        return f"stdout {out!r}, expected {expected!r}"
-    if err:
-        return f"stderr {first_err!r}, expected empty"
-    return None
-
-
-def _cg_pre_one(case: CgPreCase) -> Optional[str]:
-    """Run the pre-flight block for one case inside its own TemporaryDirectory:
-    create <tmp>/.agentic-backlog/gate/, write <tmp>/.agentic-backlog/gate/T1-preflight.log
-    with the case's log bytes, write "\\n".join(CG_PREFLIGHT_BLOCK) with `<item>` replaced
-    by "T1" and `<preflight exit status>` by str(status), plus "\\n", to <tmp>/pre.sh and
-    run it as `bash <tmp>/pre.sh` with cwd = <tmp>. Return the first mismatch, or None.
-
-    Validates:  none — internal, case comes from _cg_pre_cases()
-    Fails with: RuntimeError (when the block's process times out or cannot start) and
-                OSError propagate; _selftest_preflight_block() reports them as
-                "<id>: exception <error>", an OSError as
-                "<id>: temporary directory unavailable: <error>"
-    Invariants: writes only inside its TemporaryDirectory, removed on return
-    """
-    case_id, status, log_bytes, index = case
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        gate_dir = tmp / ".agentic-backlog" / "gate"
-        gate_dir.mkdir(parents=True)
-        (gate_dir / "T1-preflight.log").write_bytes(log_bytes)
-        script = tmp / "pre.sh"
-        script.write_text("\n".join(CG_PREFLIGHT_BLOCK)
-                          .replace("<item>", "T1")
-                          .replace("<preflight exit status>", str(status)) + "\n",
-                          encoding="utf-8")
-        code, out, err = _cg_run(["bash", str(script)], tmp)
-    expected = _cg_fill(CG_LINES[index], {"<n>": str(status)}) + "\n"
-    first_err = err.strip().partition("\n")[0].strip()
-    if code == -1 and not out:
-        # _cg_run's sentinel: the block's process timed out or could not start. An exception,
-        # which _selftest_preflight_block() reports as "<id>: exception <error>".
-        raise RuntimeError(first_err)
-    if code != 0:
-        return f"exit {code}, expected 0; stderr: {first_err}"
-    if out != expected:
-        return f"stdout {out!r}, expected {expected!r}"
-    if err:
-        return f"stderr {first_err!r}, expected empty"
-    return None
-
-
-def _selftest_reuse_block() -> List[str]:
-    """Run every _cg_reuse_cases() row. Returns one failure text per failed row
-    ('<id>: <detail>'); [] when all pass.
-
-    Validates:  none — internal, tools checked by the caller
-    Fails with: never raises — an OSError anywhere in a row (creating its temporary
-                directory, a write in it, its removal) becomes
-                'temporary directory unavailable: <error>'; any other exception becomes
-                'exception <error>'
-    Invariants: the working tree is unchanged; no file outlives the call
-    """
-    failures: List[str] = []
-    for case in _cg_reuse_cases():
+        if not any(isinstance(target, ast.Name) and target.id == name for target in targets):
+            continue
         try:
-            detail = _cg_reuse_one(case)
-        except OSError as error:   # the row's temporary directory: creation, a write in it, removal
-            detail = f"temporary directory unavailable: {error}"
-        except Exception as error:  # a self-test must never abort the lint
-            detail = f"exception {error}"
-        if detail:
-            failures.append(f"{case[0]}: {detail}")
-    return failures
-
-
-def _selftest_preflight_block() -> List[str]:
-    """Run every _cg_pre_cases() row. Returns one failure text per failed row
-    ('<id>: <detail>'); [] when all pass.
-
-    Validates:  none — internal, tools checked by the caller
-    Fails with: never raises — an OSError anywhere in a row (creating its temporary
-                directory, a write in it, its removal) becomes
-                'temporary directory unavailable: <error>'; any other exception becomes
-                'exception <error>'
-    Invariants: the working tree is unchanged; no file outlives the call
-    """
-    failures: List[str] = []
-    for case in _cg_pre_cases():
-        try:
-            detail = _cg_pre_one(case)
-        except OSError as error:   # the row's temporary directory: creation, a write in it, removal
-            detail = f"temporary directory unavailable: {error}"
-        except Exception as error:  # a self-test must never abort the lint
-            detail = f"exception {error}"
-        if detail:
-            failures.append(f"{case[0]}: {detail}")
-    return failures
+            literal = ast.literal_eval(value)
+        except (ValueError, TypeError, SyntaxError):
+            return None
+        found = (literal if isinstance(literal, tuple)
+                 and all(isinstance(item, str) for item in literal) else None)
+    return found
 
 
 def check_cheap_gate_contract(root: Path) -> None:
     """Check 13 — cheap-gate contract: commands.preflight and commands.reuse_suite
-    are documented in the skill, the template and README; the quality gate reference
-    (CG_GATE) carries both check blocks verbatim and the seven fixed report lines,
-    and the rule anchors are carried by CG_GATE or, for CG_ANCHORS_IN_CORE, by the skill, or, for
-    CG_ANCHORS_IN_FAILURE, by the failure-handling reference (CG_FAILURE); both
-    blocks are executed in temporary directories (the reuse block on temporary git
-    repositories).
+    are documented in the skill, the template and README; every CG_LINES entry is an
+    element of REPORT_LINES of the gate script (CG_SCRIPT); the rule anchors are carried
+    by the quality gate reference (CG_GATE) or, for CG_ANCHORS_IN_CORE, by the skill.
 
     Validates:  root → an existing directory (guaranteed by main())
     Fails with: never raises; every violation becomes one report(...) line
                 prefixed CG_PREFIX
-    Invariants: additive — reads files under root, writes only inside
-                TemporaryDirectory instances, appends to `problems` only, never
+    Invariants: additive — reads files under root, appends to `problems` only, never
                 alters the behaviour of any other check
     """
     texts = {rel: _cg_read(root, rel) for rel in CG_KEY_FILES}
@@ -3366,10 +2907,7 @@ def check_cheap_gate_contract(root: Path) -> None:
     skill, skill_lines = texts[CG_SKILL], lines[CG_SKILL]
     skill_path = root / CG_SKILL
     gate = _cg_read(root, CG_GATE)
-    gate_lines = gate.splitlines()
     gate_path = root / CG_GATE
-    failure = _cg_read(root, CG_FAILURE)
-    failure_path = root / CG_FAILURE
 
     # 1. Key mentions.
     for rel in CG_KEY_FILES:
@@ -3397,37 +2935,15 @@ def check_cheap_gate_contract(root: Path) -> None:
     # 4. State row.
     if not any(line.startswith(CG_STATE_ROW) for line in lines[CG_README]):
         report(root / CG_README, 1, CG_PREFIX + f"README missing line starting '{CG_STATE_ROW}'", root)
-    # 5. Blocks.
-    for name, block in (("reuse", CG_REUSE_BLOCK), ("preflight", CG_PREFLIGHT_BLOCK)):
-        start, offset = _cg_block_at(gate_lines, block)
-        if start is None:
-            report(gate_path, 1, CG_PREFIX + f"missing block '{name}'", root)
-        elif offset is not None:
-            report(gate_path, start + offset,
-                   CG_PREFIX + f"block '{name}' differs at line {start + offset}", root)
-    # 6. Fixed strings, then 7. anchors.
+    # 5. Fixed report lines of the script, then 6. anchors.
+    written = _literal_tuple(_cg_read(root, CG_SCRIPT), "REPORT_LINES") or ()
     for fixed in CG_LINES:
-        if fixed not in gate:
-            report(gate_path, 1, CG_PREFIX + f"missing fixed string '{fixed}'", root)
+        if fixed not in written:
+            report(root / CG_SCRIPT, 1, CG_PREFIX + f"missing fixed string '{fixed}'", root)
     for i, anchor in enumerate(CG_ANCHORS):
-        if i in CG_ANCHORS_IN_CORE:
-            text, path = skill, skill_path
-        elif i in CG_ANCHORS_IN_FAILURE:
-            text, path = failure, failure_path
-        else:
-            text, path = gate, gate_path
+        text, path = (skill, skill_path) if i in CG_ANCHORS_IN_CORE else (gate, gate_path)
         if anchor not in text:
             report(path, 1, CG_PREFIX + f"missing anchor '{anchor}'", root)
-    # 8. Self-tests: each failed row is one problem on this file.
-    lint_path = root / CG_LINT
-    missing = [tool for tool in ("bash", "git") if shutil.which(tool) is None]
-    for tool in missing:
-        report(lint_path, 1, CG_PREFIX + f"self-test: {tool} not found", root)
-    if not missing:
-        for failure in _selftest_reuse_block():
-            report(lint_path, 1, CG_PREFIX + f"reuse self-test {failure}", root)
-        for failure in _selftest_preflight_block():
-            report(lint_path, 1, CG_PREFIX + f"preflight self-test {failure}", root)
 
 
 BA_PREFIX = "backlog-archive contract: "
@@ -4135,9 +3651,8 @@ OD_SECTIONS: Tuple[OnDemandSection, ...] = (
                  "relaunched, before handing a gate failure to a fix pass, and at tick start step 3 when the project "
                  "config on `origin/<default>` leaves `commands.build`, `commands.lint` or `commands.test` unset, "
                  "because it holds the detection of those commands and the gate's steps in order: step 1, Result "
-                 "block validation; step 2, the up-to-date, fresh build, lint and full test suite (verifier "
-                 "integrity, `pre_gate`, gate logs and summary, test summary, suite reuse, pre-flight and the "
-                 "fix-pass handoff); step 3, `quality-gate-agent`; step 4, PR CI."),
+                 "block validation; step 2, the script run (`scripts/agentic_gate.py`), the action for each verdict "
+                 "and the fix-pass handoff; step 3, `quality-gate-agent`; step 4, PR CI."),
         when=("Before running any gate step (a committed delivery stage, a re-gate after a fix pass, a merge-in or "
              "a red CI, a relaunched `gate-build`, `gate-qga` or `push-pr` stage); before handing a gate failure to a fix "
              "pass; at tick start when `commands.build`, `commands.lint` or `commands.test` is unset (command "
@@ -4404,7 +3919,7 @@ CC_PREFIX = "core-ceiling contract: "
 CORE_SKILL = "skills/agentic-backlog/SKILL.md"
 CORE_BASELINE_BYTES = 126717   # v1.5.0 size (map A-1); never changes
 # Ratchet (map R-4): an outcome may only LOWER this, to the core's new `wc -c`. Never raise it.
-CORE_CEILING_BYTES = 74148
+CORE_CEILING_BYTES = 71410
 
 
 def _core_size(path: Path) -> Optional[int]:
@@ -4800,6 +4315,7 @@ AC_SKILL = "skills/agentic-backlog/SKILL.md"
 AC_TEMPLATE = "templates/agentic-backlog.yaml"
 AC_README = "README.md"
 AC_GATE = QG_REF
+AC_RUNNER = "scripts/agentic_gate.py"
 AC_KEY = "commands.affected_cases"
 AC_KEY_FILES: Tuple[str, ...] = (AC_SKILL, AC_TEMPLATE, AC_README, AC_GATE)
 AC_ROW = "| `commands.affected_cases` |"                  # line prefix in AC_SKILL and AC_README
@@ -4807,30 +4323,13 @@ AC_TEMPLATE_LINES: Tuple[str, ...] = (                     # whole lines, traili
     "#     affected_cases:",
     '#       command: "claude plugin eval . --case {case} --ablation none --runs 1 --trust-plugin --no-publish --scaffold"',
 )
-AC_GATE_STRINGS: Tuple[str, ...] = (                       # raw substrings of AC_GATE, report order
-    "When `commands.affected_cases` is unset, skip this block: nothing in it applies.",
-    "**Case declarations changed.** Applies only when `commands.affected_cases` is set",
-    "When `commands.affected_cases` is set, the selection of **Affected cases** runs between the reuse check and the pre-flight.",
-    "when `commands.affected_cases` is set and the test run was a subset",
-    'agentic_affected_cases.py" select',
-    "affected cases: full run - <reason>",
-    "affected cases: <k> of <n> suite cases, <c> changed path(s) since <base, 12 characters>",
-    'run: <names sorted, separated by ", ", or "none">',
-    'skip: <names sorted, separated by ", ", or "none">',
-    "full-run path changed: <path>",
-    "case left the suite: <name>",
-    "unsupported case layout: <path>",
-    "no suite case found",
-    "no case declares <path>",
-    "config: invalid commands.affected_cases (<reason>)",
+AC_RUNNER_STRINGS: Tuple[str, ...] = (                     # elements of REPORT_LINES of AC_RUNNER
     "affected cases: full run - helper failed (exit <n>)",
-    "bash -o pipefail .agentic-backlog/gate/<item>-affected.sh",
     "affected cases: full run - commands.test is unset",
     "affected cases: full run - commands.test_summary is set",
-    "A helper failure is never `infra` and never passes a unit",
-    "leaves `suite_head` unchanged",
-    "a failing subset sets it to `null`",
-    "which ends with `GATE_EXIT=0` when they passed",
+)
+AC_GATE_STRINGS: Tuple[str, ...] = (                       # raw substrings of AC_GATE, report order
+    "when `commands.affected_cases` is set and the test run was a subset",
 )
 AC_README_STRINGS: Tuple[str, ...] = (                     # raw substrings of AC_README (SC-7)
     "A case declares what it covers in a `covers.txt` file in its folder",
@@ -4990,10 +4489,10 @@ def _ac_tree_findings(root: Path) -> List[Tuple[str, int, str]]:
 
 def _ac_doc_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
     """The documentation contract: key mentions, template lines, config rows, the gate's fixed
-    strings and the README sentences (SC-4, SC-7, SC-9).
+    string, the runner's fixed report lines and the README sentences (SC-4, SC-7, SC-9).
 
-    Validates:  none — internal; texts has the four AC_KEY_FILES, unreadable ones as ""
-    Fails with: never raises; each violation is one (file, message)
+    Validates:  none — internal; texts has the four AC_KEY_FILES and AC_RUNNER, unreadable ones as ""
+    Fails with: never raises; one (file, message) per missing string
     Invariants: pure
     """
     findings = [(rel, f"no mention of '{AC_KEY}'") for rel in AC_KEY_FILES if AC_KEY not in texts[rel]]
@@ -5004,6 +4503,9 @@ def _ac_doc_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
                  if not any(line.startswith(AC_ROW) for line in texts[rel].splitlines())]
     findings += [(AC_GATE, f"missing fixed string '{fixed}'")
                  for fixed in AC_GATE_STRINGS if fixed not in texts[AC_GATE]]
+    written = _literal_tuple(texts[AC_RUNNER], "REPORT_LINES") or ()
+    findings += [(AC_RUNNER, f"missing fixed string '{fixed}'")
+                 for fixed in AC_RUNNER_STRINGS if fixed not in written]
     findings += [(AC_README, f"missing sentence '{sentence}'")
                  for sentence in AC_README_STRINGS if sentence not in texts[AC_README]]
     return findings
@@ -5426,6 +4928,7 @@ def _selftest_affected_docs() -> List[str]:
             AC_TEMPLATE: "\n".join((AC_KEY, *AC_TEMPLATE_LINES)) + "\n",
             AC_README: "\n".join((AC_ROW, *AC_README_STRINGS)) + "\n",
             AC_GATE: "\n".join((AC_KEY, *AC_GATE_STRINGS)) + "\n",
+            AC_RUNNER: f"REPORT_LINES = {AC_RUNNER_STRINGS!r}\n",
         }
         # (file, constant removed from it, expected message)
         mutants = [(rel, AC_KEY, f"no mention of '{AC_KEY}'") for rel in AC_KEY_FILES]
@@ -5433,6 +4936,7 @@ def _selftest_affected_docs() -> List[str]:
         mutants += [(rel, AC_ROW, f"missing config row '{AC_ROW}'") for rel in (AC_SKILL, AC_README)]
         mutants += [(AC_GATE, text, f"missing fixed string '{text}'") for text in AC_GATE_STRINGS]
         mutants += [(AC_README, text, f"missing sentence '{text}'") for text in AC_README_STRINGS]
+        mutants += [(AC_RUNNER, text, f"missing fixed string '{text}'") for text in AC_RUNNER_STRINGS]
         found = _ac_doc_findings(clean)
         failures = [f"clean: findings {found!r}, expected none"] if found else []
         for rel, removed, message in mutants:
@@ -5446,7 +4950,8 @@ def _selftest_affected_docs() -> List[str]:
 
 def check_affected_cases_contract(root: Path) -> None:
     """Check 19 — affected-cases contract: the declarations of the eval cases, the
-    documentation of commands.affected_cases and the gate's fixed strings, plus the selection
+    documentation of commands.affected_cases, the gate's fixed string and the gate script's
+    fixed report lines, plus the selection
     helper's self-tests on temporary git repositories.
 
     Validates:  root -> an existing directory (guaranteed by main())
@@ -5455,7 +4960,8 @@ def check_affected_cases_contract(root: Path) -> None:
     """
     for rel, line, message in _ac_tree_findings(root):
         report(root / rel, line, AC_PREFIX + message, root)
-    for rel, message in _ac_doc_findings({rel: _cg_read(root, rel) for rel in AC_KEY_FILES}):
+    for rel, message in _ac_doc_findings(
+            {rel: _cg_read(root, rel) for rel in (*AC_KEY_FILES, AC_RUNNER)}):
         report(root / rel, 1, AC_PREFIX + message, root)
     helper = root / AC_HELPER
     if not helper.is_file():
@@ -6342,6 +5848,8 @@ USAGE_CASES: Tuple[str, ...] = (
     "flaky-same-commit", "flaky-artifact-changes", "flaky-covered-case", "flaky-no-covers",
     "flaky-not-judged", "flaky-never-breaks-sync", "gate-summary", "gate-summary-not-counted",
     "gate-summary-absent", "gate-damaged-lines",
+    "record-one-run", "record-two-runs", "record-other-window", "record-bash-first",
+    "record-damaged", "record-reused",
 )
 USAGE_KEY_ROW = re.compile(r"^\| `([^`]+)` \|", re.M)
 USAGE_VOCABULARIES: Tuple[Tuple[str, str], ...] = (   # (label in the reference, helper constant)
@@ -7120,6 +6628,223 @@ def check_plan_contracts_contract(root: Path) -> None:
         report(helper, 1, PC_PREFIX + message, root)
 
 
+# --- Gate-script contract (spec: specs/gate-script/spec.md) ---
+
+GS_PREFIX = "gate-script contract: "
+GS_HELPER = "scripts/agentic_gate.py"
+GS_CONFIG = "agentic-backlog.yaml"
+GS_TEMPLATE = "templates/agentic-backlog.yaml"
+GS_SELFTEST_TIMEOUT_S = 300
+GS_REFERENCE_MAX_BYTES = 14497             # spec SC-4; read by check_gate_script_contract
+GS_IMPORTS: FrozenSet[str] = frozenset((            # exactly the modules the script imports
+    "__future__", "argparse", "concurrent.futures", "contextlib", "fcntl", "fnmatch", "json",
+    "os", "re", "shutil", "signal", "subprocess", "sys", "tempfile", "time", "typing",
+))
+GS_CASES: Tuple[str, ...] = (
+    "config-syntax", "config-values", "config-queue", "config-source", "config-test-summary",
+    "config-affected", "f09-masked", "f09-narrowed", "f19-bad-syntax", "command-option",
+    "catch-up-clean", "f13-conflict", "f14-key-clean", "f14-key-conflict", "f14-merged-up",
+    "f15-keys-unreadable", "f19-dirty-tree", "ec1-no-remote", "f03-gate-config",
+    "f04-verifier-config", "f05-test-deleted", "f06-deletion-named", "f07-test-weakened",
+    "f08-covers-changed", "f20-mask-added", "f01-pass", "f02-build-lint", "f10-nothing-ran",
+    "f12-helper-fails", "f15-lock-timeout", "f15-signal", "f15-log-cause", "f18-full",
+    "f18-invalid-config", "f21-api-error-in-test", "f22-fault-signal", "suite-head",
+    "ec2-no-test-command", "ec3-suite-head", "ec4-lock-off", "ec5-killed", "commands-logged",
+    "command-order", "helper-lines", "summary-helper-fails", "verdict-format", "gate-exit",
+    "crash-no-verdict", "git-writes", "command-record",
+    "f17-r-docs-only", "f17-r-head-equal", "f17-r-code", "f17-r-rename", "f17-r-similar",
+    "f17-r-out-of-folders", "f17-r-rename-inside", "f17-r-empty", "f17-r-missing",
+    "f16-p-pass", "f16-p-api-prefix", "f16-p-api-summary", "f16-p-fail-no-literal",
+    "f16-p-empty-log", "f16-p-pass-with-literal", "f16-p-status-2",
+    "f17-regate-a-reused", "f17-regate-b-code-path", "f17-regate-c-rename",
+    "f17-regate-d-reuse-off",
+    "f16-regate-e-preflight-pass", "f16-regate-f-preflight-api-error",
+    "f16-regate-g-preflight-not-infra", "f16-regate-h-no-preflight",
+    "f11-summary-a-summed-failure", "f11-summary-b-no-match",
+    "f18-affected-a-subset-pass", "f18-affected-b-subset-fail", "f18-affected-c-helper-failed",
+    "f18-affected-d-zero-cases", "f18-affected-e-option-unset",
+)
+
+
+def _gs_examples(template: str) -> List[str]:
+    """Each commented example of the config template, uncommented with its relative
+    indentation. An example starts at a commented top-level key (`#   key:`, or `# key:` alone)
+    and runs to the last commented line indented at least three spaces.
+
+    Validates:  none — internal, any text
+    Fails with: never fails
+    Invariants: pure
+    """
+    examples: List[str] = []
+    lines = template.split("\n")
+    index = 0
+    while index < len(lines):
+        found = (re.match(r"#(   )[a-z_]+:(?: |$)", lines[index])
+                 or re.match(r"#( )[a-z_]+:$", lines[index]))
+        if found is None:
+            index += 1
+            continue
+        dedent = len(found.group(1))
+        block = [lines[index][1 + dedent:]]
+        index += 1
+        while index < len(lines) and lines[index].startswith("#   "):
+            block.append(lines[index][1 + dedent:])
+            index += 1
+        examples.append("\n".join(block) + "\n")
+    return examples
+
+
+def _gs_source_findings(helper: str) -> List[str]:
+    """The script parses as Python 3.8 and imports exactly GS_IMPORTS.
+
+    Validates:  none — internal, the source of the script
+    Fails with: never raises; a source that does not parse is one finding
+    Invariants: pure; never imports the script
+    """
+    try:
+        tree = ast.parse(helper, feature_version=(3, 8))
+    except (SyntaxError, ValueError) as error:
+        return [f"does not parse as Python 3.8: {error}"]
+    names: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.add("." * node.level + (node.module or ""))
+    if names != GS_IMPORTS:
+        return [f"imports differ from the pinned list: {sorted(names ^ GS_IMPORTS)}"]
+    return []
+
+
+def _gs_run_findings(code: int, out: str, err: str) -> List[str]:
+    """Judge one run of the script's self-test.
+
+    Validates:  none — internal
+    Fails with: never raises; a non-zero exit or a last line without "failed: 0" -> one finding;
+                each case without its "<case>: ok" line -> one finding
+    Invariants: pure
+    """
+    findings: List[str] = []
+    lines = out.splitlines()
+    if code != 0 or not lines or not re.fullmatch(r"cases: \d+, failed: 0", lines[-1]):
+        detail = next((line for line in lines if ": FAILED " in line), err.strip().split("\n")[-1])
+        findings.append(f"self-test failed (exit {code}): {detail}")
+    passed = set(lines)
+    findings += [f"self-test has no passing case '{case}'"
+                 for case in GS_CASES if f"{case}: ok" not in passed]
+    return findings
+
+
+def _gs_config_findings(helper: Path, configs: List[Tuple[str, str]]) -> List[str]:
+    """`check-commands` accepts each (label, config text) as agentic-backlog.yaml on the default
+    branch of a temporary repository.
+
+    Validates:  none — internal; the helper exists
+    Fails with: never raises; a git or file error is one finding
+    Invariants: writes only inside a TemporaryDirectory
+    """
+    findings: List[str] = []
+    try:
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw)
+            _cg_git(repo, "init", "-q", "-b", "main")
+            for label, text in configs:
+                (repo / GS_CONFIG).write_text(text, encoding="utf-8")
+                _cg_git(repo, "add", "-A")
+                _cg_git(repo, "commit", "-q", "--allow-empty", "-m", "config")
+                code, out, err = _cg_run([sys.executable, "-I", "-B", str(helper),
+                                          "check-commands", "--default", "main"], repo)
+                if code != 0:
+                    detail = (out or err).strip().partition("\n")[0]
+                    findings.append(f"check-commands on {label} exits {code}: {detail}")
+    except (OSError, RuntimeError) as error:
+        findings.append(f"config check: {error}")
+    return findings
+
+
+def _gs_size_findings(data: bytes) -> List[str]:
+    """The gate reference stays within GS_REFERENCE_MAX_BYTES (spec SC-4).
+
+    Validates:  none — internal, the bytes of the reference
+    Fails with: never raises; a reference above the limit is one finding
+    Invariants: pure
+    """
+    if len(data) > GS_REFERENCE_MAX_BYTES:
+        return [f"{len(data)} bytes, above the limit of {GS_REFERENCE_MAX_BYTES}"]
+    return []
+
+
+def _selftest_gate_script() -> List[str]:
+    """Clean inputs give no finding; each mutant gives at least one.
+
+    Validates:  none — internal
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: pure, in memory
+    """
+    source = "".join(f"import {name}\n" for name in sorted(GS_IMPORTS - {"__future__"}))
+    source = "from __future__ import annotations\n" + source
+    ok = [f"{case}: ok" for case in GS_CASES]
+    total = f"cases: {len(ok)}, failed: 0"
+    failures: List[str] = []
+    if (_gs_source_findings(source) or _gs_run_findings(0, "\n".join((*ok, total)), "")
+            or _gs_size_findings(bytes(GS_REFERENCE_MAX_BYTES))):
+        failures.append("self-test: clean input not detected as clean")
+    mutants = {
+        "import-added": _gs_source_findings(source + "import socket\n"),
+        "import-removed": _gs_source_findings(source.replace("import fcntl\n", "")),
+        "syntax-after-3.8": _gs_source_findings(source + "match 1:\n    case 1:\n        pass\n"),
+        "exit-1": _gs_run_findings(1, "\n".join((*ok, total)), ""),
+        "no-total": _gs_run_findings(0, "\n".join(ok), ""),
+        "case-removed": _gs_run_findings(0, "\n".join((*ok[1:], total)), ""),
+        "reference-too-long": _gs_size_findings(bytes(GS_REFERENCE_MAX_BYTES + 1)),
+    }
+    failures += [f"self-test: {label} not detected" for label, found in mutants.items() if not found]
+    template = "# prose: not a key\n#   a:\n#     b: 1\n# usage:\n#   c: 2\n# end.\n"
+    if _gs_examples(template) != ["a:\n  b: 1\n", "usage:\n  c: 2\n"]:
+        failures.append("self-test: template examples not extracted")
+    return failures
+
+
+def check_gate_script_contract(root: Path) -> None:
+    """The gate reference (QG_REF) is at most GS_REFERENCE_MAX_BYTES; the gate script imports
+    only pinned modules, parses as Python 3.8, its self-test passes with every named case, and
+    it accepts the repository's config, the template and each commented example of the
+    template; self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation is one report line with GS_PREFIX
+    Invariants: never imports the script; writes only in temporary directories
+    """
+    for message in _selftest_gate_script():
+        report(root / "scripts" / "lint_plugin.py", 1, GS_PREFIX + message, root)
+    reference = root / QG_REF
+    try:
+        sizes = _gs_size_findings(reference.read_bytes())
+    except OSError:
+        sizes = ["file does not exist"]
+    for message in sizes:
+        report(reference, 1, GS_PREFIX + message, root)
+    helper = root / GS_HELPER
+    if not helper.is_file():
+        report(helper, 1, GS_PREFIX + f"{GS_HELPER} does not exist", root)
+        return
+    for message in _gs_source_findings(_cg_read(root, GS_HELPER)):
+        report(helper, 1, GS_PREFIX + message, root)
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = _run_helper(helper, ["self-test"], "", Path(tmp), GS_SELFTEST_TIMEOUT_S)
+    for message in _gs_run_findings(code, out, err):
+        report(helper, 1, GS_PREFIX + message, root)
+    template = _cg_read(root, GS_TEMPLATE)
+    examples = _gs_examples(template)
+    if not examples:
+        report(root / GS_TEMPLATE, 1, GS_PREFIX + "no commented example found", root)
+    configs = [(GS_CONFIG, _cg_read(root, GS_CONFIG)), (GS_TEMPLATE, template)]
+    configs += [("template example '{}'".format(" ".join(text.split())[:40]), text)
+                for text in examples]
+    for message in _gs_config_findings(helper, configs):
+        report(helper, 1, GS_PREFIX + message, root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -7153,6 +6878,7 @@ def main() -> int:
     check_bench_contract(root)
     check_review_layout_contract(root)
     check_plan_contracts_contract(root)
+    check_gate_script_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")

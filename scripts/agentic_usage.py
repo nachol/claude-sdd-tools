@@ -15,7 +15,8 @@ Usage:
 
 `sync` derives the lines of `.agentic-backlog/usage.jsonl` from files that machines wrote: the
 event log (which stage runs exist, their times and tick), the Claude Code transcripts (tokens,
-agents and commands), the stage commits of a unit branch and the gate logs (command cost). It
+agents and commands), the stage commits of a unit branch, the gate logs (command cost) and the
+command record of agentic_gate.py (gate commands that no `Bash` call ran). It
 appends the lines that are not yet in the file, rewrites `.agentic-backlog/usage-summary.md` and
 prints `usage: <n> lines added`. `--close-tick` also writes the coordinator line of that tick.
 It also appends to `.agentic-backlog/gate-causes.jsonl` a `flaky` record for each failed gate
@@ -1271,11 +1272,42 @@ def _command_line(run: Run, session: Session, name: str, calls: List[Call],
         cost_source=None if cost is None else "command-log", reasons=reasons)
 
 
+def _recorded_calls(root: str, item: str, name: str) -> List[Call]:
+    """The runs of one gate command in the command record that agentic_gate.py writes
+    (.agentic-backlog/gate/<item>-commands.jsonl). A call has no text.
+
+    Validates:  each line of the record -> the keys, types and time format of Gate.record; `end`
+                not before `start`
+    Fails with: never fails; a damaged line is skipped, an absent, unreadable or non-regular file
+                gives []
+    Invariants: read-only; sorted by start
+    """
+    path = os.path.join(root, STATE_DIR, "gate", f"{item}-commands.jsonl")
+    calls: List[Call] = []
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return []
+        for number, text in enumerate(_lines(path)):
+            row = _json_object(text) or {}
+            if set(row) != {"name", "start", "end", "exit"} or row["name"] != name:
+                continue
+            if not (_is_stamp(row["start"]) and _is_stamp(row["end"]) and type(row["exit"]) is int
+                    and 0 <= row["exit"] <= 255):
+                continue
+            start, end = _time(row["start"]), _time(row["end"])
+            if start is None or end is None or end < start:
+                continue
+            calls.append(Call(f"record-{number}", "Bash", start, "", end, row["exit"] == 0, None))
+    except OSError:  # no record: the name has no run from this source
+        return []
+    return sorted(calls, key=lambda call: call.at)
+
+
 def _gate_lines(run: Run, session: Session, root: str, report: str,
                 pattern: Optional["re.Pattern[str]"], invalid: bool) -> List[Dict[str, object]]:
     """The gate command lines of a run: the `Bash` calls of any thread that redirect to
-    the item's gate logs, and a `test` line for a reused suite. A call that writes several gate
-    logs has no end of its own.
+    the item's gate logs, else the runs of the command record, and a `test` line for a reused
+    suite. A call that writes several gate logs has no end of its own.
 
     Validates:  none — internal; run.end is not None
     Fails with: never fails; an unreadable session has no line
@@ -1294,6 +1326,16 @@ def _gate_lines(run: Run, session: Session, root: str, report: str,
         writers = sorted((call for call in shell if redirect.search(call.text)),
                          key=lambda call: call.at)
         calls = [call for call in writers if _contains(run, call.at)]
+        path = os.path.join(root, *log.split("/"))
+        recorded = [] if calls else _recorded_calls(root, run.item, name)
+        window = [call for call in recorded if _contains(run, call.at)]
+        if window:
+            later = any(call.at > window[-1].at for call in (*recorded, *writers))
+            cost, reason = _gate_cost(path, window, later, run.end, pattern, invalid)
+            lines.append(_command_line(
+                run, session, name, window, [call.end for call in window], cost,
+                set() if reason is None else {reason}))
+            continue
         if not calls:
             found = _SUITE_RE.findall(report) if name == "test" else []
             if (run.stage == "gate-build" and run.closed_by == "gate-pass"
@@ -1305,7 +1347,6 @@ def _gate_lines(run: Run, session: Session, root: str, report: str,
                     runs=0, cost_usd=0, cost_source="reused", reused_sha=found[-1][1],
                     reasons=set()))
             continue
-        path = os.path.join(root, *log.split("/"))
         ends: List[Optional[float]] = []
         for call in calls:
             shared = len(set(_ANY_GATE_LOG_RE.findall(call.text))) > 1
@@ -5448,6 +5489,105 @@ def _case_gate_damaged_lines(tmp: str) -> None:
     _expect([record["reason"] for record in read_records(path)], [None, "build"])
 
 
+def _records(box: _Fixture, *runs: Tuple[str, int, int, int]) -> None:
+    """Write the command record: (name, start, end, exit), times in seconds after _BASE.
+
+    Validates:  none — internal
+    Fails with: OSError
+    Invariants: writes only inside the fixture
+    """
+    _put(os.path.join(box.state, "gate", f"{_ITEM}-commands.jsonl"), "".join(
+        json.dumps({"name": name, "start": _stamp(_BASE + start), "end": _stamp(_BASE + end),
+                    "exit": status}) + "\n" for name, start, end, status in runs))
+
+
+def _case_record_one_run(tmp: str) -> None:
+    """A recorded command has its name, cost, duration, runs and exit.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _gate_box(tmp, [_said(20, "m1")])
+    _records(box, ("test", 20, 30, 0))
+    _log(box, "test", "x · $1.50\n", 30)
+    _expect(_commands(box), [("test", 1.5, "command-log", 1, 10, 0, [])])
+
+
+def _case_record_two_runs(tmp: str) -> None:
+    """Two recorded runs in one window: durations summed, log overwritten.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _gate_box(tmp, [_said(20, "m1")])
+    _records(box, ("test", 20, 30, 0), ("test", 40, 45, 1))
+    _log(box, "test", "x · $1.00\n", 45)
+    _expect(_commands(box), [("test", None, None, 2, 15, None, ["log overwritten"])])
+
+
+def _case_record_other_window(tmp: str) -> None:
+    """A recorded run outside the window is not counted.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _gate_box(tmp, [_said(20, "m1")])
+    _records(box, ("test", 200, 210, 0))
+    _expect(_commands(box), [])
+
+
+def _case_record_bash_first(tmp: str) -> None:
+    """A `Bash` call and a record for one name: only the call counts.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _gate_box(tmp, [_said(20, "m1", _gate("test")), _result(30, "g1")])
+    _records(box, ("test", 50, 70, 1))
+    _log(box, "test", "x · $1.00\n", 30)
+    _expect(_commands(box), [("test", 1.0, "command-log", 1, 10, 0, [])])
+
+
+def _case_record_damaged(tmp: str) -> None:
+    """Damaged lines, no file and a folder in its place give no line.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    good = {"name": "test", "start": _stamp(_BASE + 20), "end": _stamp(_BASE + 30), "exit": 0}
+    damaged = ["junk", "[1]", json.dumps({**good, "more": 1}), json.dumps({**good, "exit": True}),
+               json.dumps({**good, "exit": "0"}), json.dumps({**good, "start": "yesterday"}),
+               json.dumps({**good, "end": _stamp(_BASE + 10)}),
+               json.dumps({key: value for key, value in good.items() if key != "end"})]
+    box = _gate_box(tmp, [_said(20, "m1")])
+    _put(os.path.join(box.state, "gate", f"{_ITEM}-commands.jsonl"), "\n".join(damaged) + "\n")
+    _expect(_commands(box), [])
+    _expect(_commands(_gate_box(tmp, [_said(20, "m1")])), [])
+    folder = _gate_box(tmp, [_said(20, "m1")])
+    os.makedirs(os.path.join(folder.state, "gate", f"{_ITEM}-commands.jsonl"))
+    _expect(_commands(folder), [])
+
+
+def _case_record_reused(tmp: str) -> None:
+    """A reused suite with recorded build and lint runs.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _gate_box(tmp, [_said(20, "m1")])
+    _records(box, ("build", 20, 25, 0), ("lint", 26, 29, 0))
+    _put(os.path.join(box.state, "reports", _ITEM + ".md"),
+         f"Suite reused: {'a' * 40} (gate head x) - 1\n")
+    _expect([row[:4] for row in _commands(box)],
+            [("build", None, None, 1), ("lint", None, None, 1), ("test", 0, "reused", 0)])
+
+
 _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("totals-once-per-message", _case_totals_once_per_message),
     ("totals-depth-3", _case_totals_depth_3),
@@ -5465,6 +5605,12 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("stage-not-finished", _case_stage_not_finished),
     ("no-end-time", _case_no_end_time),
     ("log-overwritten", _case_log_overwritten),
+    ("record-one-run", _case_record_one_run),
+    ("record-two-runs", _case_record_two_runs),
+    ("record-other-window", _case_record_other_window),
+    ("record-bash-first", _case_record_bash_first),
+    ("record-damaged", _case_record_damaged),
+    ("record-reused", _case_record_reused),
     ("message-in-two-files", _case_message_in_two_files),
     ("second-sync", _case_second_sync),
     ("unknown-format", _case_unknown_format),

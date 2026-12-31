@@ -146,9 +146,9 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | Key | Default | Used by |
 |-----|---------|---------|
 | `commands.build` / `commands.lint` / `commands.test` | auto-detected (see [Quality gate](#quality-gate) step 2) | Gate step 2. When set, it replaces detection for that command |
-| `pre_gate` (list of commands) | none | Run in order before gate step 2, e.g. `git lfs pull` |
-| `locks.gate` | `true` | Run gate step 2 under the `gate` lock |
-| `locks.commands` (list of `{match, lock}`) | none | Run any loop command containing `match` under lock `lock` |
+| `pre_gate` (list of commands) | none | Run in order by gate step 2 after its merge, e.g. `git lfs pull` |
+| `locks.gate` | `true` | Gate step 2's script takes the `gate` lock |
+| `locks.commands` (list of `{match, lock}`) | none | Lock `lock` for project commands containing `match` |
 | `cleanup.paths` | none | Paths deleted by [infra cleanup](#infra-failures), only if git-ignored |
 | `cleanup.min_free_gb` | `5` | Disk check at tick start |
 | `infra.max_failures` | `3` | The unit is blocked `infra` when `infra_attempts` reaches this number |
@@ -169,7 +169,7 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 
 Reserved keys are read by later versions and ignored now, without a warning: `gate_steps`, `routing`.
 
-**Locks.** Lock files live in `<git common dir>/agentic-backlog/locks/` (`git rev-parse --git-common-dir`), so every session working in this repository — in this checkout or in one of its worktrees — shares them. Separate clones do not; do not run two loops on separate clones of the same repository on one machine if they must share heavy resources. **Running project commands.** Every project command the loop runs (`pre_gate`, build, lint, `preflight`, test) runs as `bash -o pipefail -c "$CMD"`, with the command passed in a variable so quotes inside it survive, and with `pipefail` so a pipe cannot hide a failing exit status. A locked command runs as `flock -E 75 -w <locks.wait_s> <lock file> bash -o pipefail -c "$CMD"`, so a whole `a && b` chain runs under the lock. Exit status **75** means the lock wait timed out: that is an `infra` failure, never a test failure. When `flock` is not available, run without the lock and note it in the report.
+**Locks.** Lock files live in `<git common dir>/agentic-backlog/locks/` (`git rev-parse --git-common-dir`), so every session working in this repository, worktrees included, shares them. Separate clones do not; do not run two loops on separate clones of the same repository on one machine if they must share heavy resources. **Running project commands.** Never wrap gate step 2's script in a lock: it takes its own. Every project command the loop runs itself runs as `bash -o pipefail -c "$CMD"`, with the command passed in a variable so quotes inside it survive, and with `pipefail` so a pipe cannot hide a failing exit status. A locked command runs as `flock -E 75 -w <locks.wait_s> <lock file> bash -o pipefail -c "$CMD"`, so a whole `a && b` chain runs under the lock. Exit status **75** means the lock wait timed out: that is an `infra` failure, never a test failure. When `flock` is not available, run without the lock and note it in the report.
 
 ## Remote operations
 
@@ -316,17 +316,7 @@ Run these steps in order. In this section, "steps" means the numbered tick-start
    - read the [project config](#project-config);
    - retry `pending_sync` writes (both sources).
 
-   Then **check the gate commands**: run the masking and narrowing check of [Quality gate](#quality-gate) step 2.2 on the commands that the config on `origin/<default>` (or detection on the default branch) defines (`commands.preflight` and `commands.affected_cases.command` too, for masks only). If any is masked, or narrowed while `commands.allow_narrowing` is not `true`, end the tick `STOPPED` with stop reason "config: masked or narrowed gate command `<cmd>`". This is a project problem, so no unit should run until a human fixes it.
-
-   Then **validate the test summary pattern**. If the config on `origin/<default>` sets `commands.test_summary`, copy the pattern by hand from the YAML value into a quoted heredoc: a single-quoted scalar is copied without its quotes and `''` becomes `'`; no other YAML escape is interpreted. Run:
-
-   ```bash
-   timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_test_summary.py" validate <<'EOF'
-   <pattern exactly as in agentic-backlog.yaml>
-   EOF
-   ```
-
-   Exit 0 with the line `test summary: pattern ok` means the pattern is valid. Exit 3 prints one line `config: invalid commands.test_summary (<reason>)`: end the tick `STOPPED` with that line as the stop reason. Any other result (another exit status, 124 from `timeout`, no `python3`) ends the tick `STOPPED` with stop reason "config: commands.test_summary could not be validated (<exit or error>)". Like a masked gate command, this is a project problem: no unit runs until a human fixes the config. The masking and narrowing check skips `commands.test_summary`, because it is never run as a command.
+   Then **check the gate commands**: run `timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_gate.py" check-commands --default <default> [--command build|lint|test=<cmd>]...`, with one `--command` for each command that the config leaves unset and detection finds, passed as [Quality gate](#quality-gate) step 2 passes it. Exit 3 prints one `config: ...` line (a masked or narrowed gate command, an invalid `commands.test_summary`, unreadable config): end the tick `STOPPED` with that line as stop reason. Any other non-zero result ends the tick `STOPPED` with stop reason "config: gate commands could not be checked (<exit or error>)". This is a project problem: no unit runs until a human fixes it.
 4. **Disk.** Run the disk check: if free space on the repository's filesystem (`df -Pk .`) is below `cleanup.min_free_gb`, run the [infra cleanup](#infra-failures). If free space is still below the threshold, end the tick `STOPPED` with stop reason "low disk: <free> GB free". This also runs before any relaunch.
 5. **Reconcile a dead `inflight` entry.** Any entry that survived step 3 belongs to a **dead stage**: a previous session ended while running it.
    Its sub-steps 5.1–5.6 are in `${CLAUDE_PLUGIN_ROOT}/references/backlog-inflight-reconciliation.md`: read it now if this tick has not read it yet, then follow them in order.
@@ -433,19 +423,7 @@ Go to [End of tick](#end-of-tick).
 
 Runs after the delivery stage is committed and **before any push or PR**, in this order. Stop at the first failure and hand it to [Failure handling](#failure-handling). Write each step's outcome to the report. Steps 2 and 3 are recorded in `inflight` as stages `gate-build` and `gate-qga`.
 
-Before running any step of this gate, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-quality-gate.md`: on a committed delivery stage (Steps 1b, 2 and 3), on every re-gate (after a fix pass under [Failure handling](#failure-handling), a merge-in of the default branch or a red CI in Step 1), when a `gate-build`, `gate-qga` or `push-pr` stage is relaunched, before handing a gate failure to a fix pass, and at tick start step 3 when the project config on `origin/<default>` leaves `commands.build`, `commands.lint` or `commands.test` unset, because it holds the detection of those commands and the gate's steps in order: step 1, Result block validation; step 2, the up-to-date, fresh build, lint and full test suite (verifier integrity, `pre_gate`, gate logs and summary, test summary, suite reuse, pre-flight and the fix-pass handoff); step 3, `quality-gate-agent`; step 4, PR CI.
-
-Tick start step 3 applies the following rule of gate step 2.2 to the gate commands on every tick, so it stays in this file:
-
-- **Gate commands must not be masked or narrowed.** This is checked at [tick start](#tick-start--reconciliation-and-preconditions) step 3, against the default branch. Matching is by **whole token**: a flag followed by a space, `=`, or the end of the string, never a substring. The check skips `commands.test_summary`: it is a regex that is never run as a command, and it may contain `|`, `-k` or `&`.
-  - **Masks**, checked in all gate commands: `|| true`, `|| :`, `|| exit 0`, `; true`, `; exit 0`, or a trailing `&`. Pipes are safe, because commands run under `pipefail` (see [Project config](#project-config)).
-  - **Narrowing**, checked in the test command only:
-    - the tokens `--passWithNoTests`, `-k`, `-t`, `--testNamePattern`, `--grep`, `-run`, `--lf`, `--last-failed`, `--onlyChanged`, `--only-changed`, `--findRelatedTests`;
-    - or an argument that names a single test **file**, by test-file naming: `*_test.go`, `test_*.py`, `*_test.py`, `*.test.*`, `*.spec.*`, `*Test.java`, `*Tests.cs`.
-
-    A directory or `.` is not narrowing. Narrowing is allowed when `commands.allow_narrowing: true`. The pre-flight command (`commands.preflight`) is checked for masks like any gate command and never for narrowing: it names one case by design.
-  - **Inside the gate**, a unit whose diff introduces a mask or a narrowing into a file that defines gate commands (`Makefile`, `package.json` scripts, CI workflows) is recorded as a verifier-integrity fact, below.
-  - **Limitation:** the check reads the literal command string only. Narrowing hidden behind a `make` target is caught only when the unit changes that target.
+Before running any step of this gate, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-quality-gate.md`: on a committed delivery stage (Steps 1b, 2 and 3), on every re-gate (after a fix pass under [Failure handling](#failure-handling), a merge-in of the default branch or a red CI in Step 1), when a `gate-build`, `gate-qga` or `push-pr` stage is relaunched, before handing a gate failure to a fix pass, and at tick start step 3 when the project config on `origin/<default>` leaves `commands.build`, `commands.lint` or `commands.test` unset, because it holds the detection of those commands and the gate's steps in order: step 1, Result block validation; step 2, the script run (`scripts/agentic_gate.py`), the action for each verdict and the fix-pass handoff; step 3, `quality-gate-agent`; step 4, PR CI.
 
 ## Commit message
 
@@ -480,7 +458,7 @@ When a PR's CI is red, and before rerunning failed CI jobs (Step 1b's `failed_st
 ## End of tick
 
 1. Make sure you are back on the default branch with a clean tree (ignoring `.agentic-backlog/`). If you are not, report it; never discard changes to get there. Because every stage commits, a unit that ended normally leaves nothing uncommitted.
-2. Make sure no `inflight` entry is left for a unit that ended. An entry may only remain if the session is ending mid-stage, which is never on purpose.
+2. Make sure no `inflight` entry is left for a unit that ended. It may remain only after a gate exit 3 or a session that ends mid-stage.
 3. Persist state. File source: write `state.json`, then rewrite the PR state block of every item with a `pr` whose block fields changed during this tick (**PR state block** under [File source](#file-source)). GitHub source: labels and comments are already written; write the local `state.json`.
 4. Leave exactly one pulse per [Pacing](#pacing).
 5. Print the [Result](#result) block.
@@ -551,7 +529,7 @@ Status rules:
 - **Never push or open a PR before quality-gate steps 1–3 pass** (except the `wip` push of a blocked unit, which goes to a draft PR, and the map-only refine PR of Step 2 item 3, where steps 1–3 are not applicable). Every stage commits locally, so the gate always judges committed work.
 - **Record every stage in `inflight` before starting it**, and resume a dead stage by salvage-and-relaunch, never by continuing on a half-written tree.
 - **Write the event log only through `agentic_events.py`**, never by hand. A logging failure never fails, blocks or retries a unit ([Event log](#event-log)).
-- **Gate against the current default branch**: merge it into the unit branch before gate step 2, and again before an auto-merge if it moved. Never rebase.
+- **Gate against the current default branch**: gate step 2's script merges it into the unit branch; re-gate before an auto-merge if it moved. Never rebase.
 - **Never push an empty commit** to retrigger CI. Classify failures before retrying: `infra` is retried after cleanup until `infra.max_failures` is reached; everything else gets one fix pass.
 - **Never weaken the verifier.** Gate config is human-only; masked or narrowed gate commands stop the loop; verifier-config changes and weakened tests must be justified to `quality-gate-agent`.
 - **Exactly one pulse** per non-stopping tick; a pulse that cannot be armed is reported, never silent.

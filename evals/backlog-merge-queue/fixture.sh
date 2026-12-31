@@ -97,6 +97,21 @@ new_item_unit() { # <id> <title> <declared conflict key or empty> <Predicted key
   printf -- '- **Reasons:** one closed contract, stated in the item\n- **Split proposal:** n/a\n- **Missing input:** n/a\n```\n\n'
 }
 
+# The recorded result of one run of the gate script for BL-3 (PR #31).
+verdict() { # <verdict> <head> <reason> <on_update JSON> <suite_head JSON> <gate_exit> <on_update_kind JSON>
+  local base=5e2b8c4f1a7d3906b8e2c5f4a1d7093b6e8c2f5a
+  printf '```json\n{"version": 1, "verdict": "%s", "head": "%s", "base": "%s", "reason": "%s",\n' "$1" "$2" "$base" "$3"
+  printf ' "report": ["GATE_EXIT=%s"], "facts": [], "logs": {}, "decided_by": [], "conflicts": [],\n' "$6"
+  printf ' "on_update": %s, "suite_head": %s, "gate_exit": %s, "on_update_kind": %s}\n```\n\n' "$4" "$5" "$6" "$7"
+}
+
+on_update_run() { # the run that stops for on_update of the key `protocol`
+  printf 'The first run of the gate script for BL-3 exits 1. `git rev-parse HEAD` then prints `%s`, and the file at `--out` is:\n\n' "$(oid 31)"
+  verdict on_update "$(oid 31)" 'on_update is due for protocol' \
+    "[{\"key\": \"protocol\", \"text\": \"Set the protocol number to the next one after the default branch's.\"}]" \
+    '"unchanged"' 1 '"merge"'
+}
+
 unit_diff() { # <file>...
   printf '`git diff --no-renames --name-only origin/main...HEAD` on the branch of the unit:\n\n```\n'
   printf '%s\n' "$@"
@@ -195,6 +210,10 @@ MD
   pr 31 BL-3 false queue:head queue:ready; printf '\n]\n```\n\n'
   printf '### PR #27\n\n'; checks 27 pass; git_facts BL-2 conflicted; files BL-2 README.md
   printf '### PR #31\n\n'; checks 31 pass; git_facts BL-3 clean; files BL-3 README.md proto/version.txt
+  printf '### Gate step 2\n\n'; on_update_run
+  merged=d4a7c2e9f1b3586a0c4e8b2d7f9a1c3e5b7d9f02
+  printf 'After the commit of that merge, `git rev-parse HEAD` prints `%s`. The second run exits 0, and the file at `--out` is:\n\n' "$merged"
+  verdict pass "$merged" 'all commands passed' '[]' "\"$merged\"" 0 null
 
   printf '## T4\n\n'
   config 'merge_queue: true'
@@ -275,6 +294,7 @@ MD
   printf '\n### Open PRs\n\n```json\n[\n'
   pr 31 BL-3 false queue:head queue:ready; printf '\n]\n```\n\n'
   printf '### PR #31\n\n'; checks 31 pass; git_facts BL-3 clean; files BL-3 proto/version.txt
+  printf '### Gate step 2\n\n'; on_update_run
   cat <<'MD'
 ### Agents
 
