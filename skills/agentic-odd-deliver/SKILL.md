@@ -1,7 +1,7 @@
 ---
 name: agentic-odd-deliver
 description: Use when an agent (or an unattended session, such as agentic-backlog or agentic-odd-map --then deliver-*) needs to deliver one or more outcomes of an ODD outcome map without a human in the loop. Agentic variant of /odd-deliver — card, red acceptance tests, implementation, green, scoped review and docs per outcome, with every gate resolved through the advisor instead of the user. Never commits.
-argument-hint: "<path to map.md> [O-id | --next | --all]"
+argument-hint: "<path to map.md> [O-id | --next | --all] [--review-by-risk '<json>']"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Agent, Skill, TaskCreate, TaskGet, TaskList, TaskUpdate
 ---
 
@@ -32,6 +32,7 @@ The **Advisor Consultation Protocol** (Decision Brief → consult → resolve �
   - `O-id` — deliver exactly that outcome (it must be eligible per the selection rule; otherwise `BLOCKED`).
   - `--next` — deliver the next eligible outcome (an `in-progress` outcome is resumed first).
   - `--all` — deliver eligible outcomes one after another, in backlog order, **each fully closed (Close stage done) before the next starts**. Stop at the first outcome that ends `BLOCKED` or `PARTIAL`, and do not start further outcomes on top of it.
+- **`--review-by-risk '<json>'`** (optional): review by risk, see difference 11. Do not validate or change the JSON; it never fails the delivery.
 
 If no outcome is eligible, finish with status `COMPLETE` and `Outcomes delivered: none`, listing the remaining outcomes and why they are not eligible.
 
@@ -47,6 +48,14 @@ If no outcome is eligible, finish with status `COMPLETE` and `Outcomes delivered
 8. **Gate 2 (backlog changes).** With no proposed change (no backlog change to apply and nothing to list under `Map refine recommended`; an entry of "no eligible outcome" counts as something to list), write no Backlog Change Brief and do not consult: append one Decision Log row with `Phase` = `deliver/O-NN`, Decision `No backlog change proposed` and Source `from-evidence`. Otherwise write one **Backlog Change Brief** with every proposed change and its rationale from the learnings, consult, and apply only the changes that survive review. Changes to the runway or the north-star are never applied here; list them in the Result field `Map refine recommended` (not under Known issues — a refine recommendation does not affect the outcome status). The same applies when, after Close, no `pending` outcome is eligible.
 9. **Final summary.** Replace the human-facing summary and commit reminder with the [Result](#result) block. The suggested commit message is still produced, inside the Result.
 10. **Scoped verification.** The delivery never runs the full test suite: it runs the lint plus the tests that are new or changed in the unit, and the loop's quality gate runs the only full suite. Wherever `/odd-deliver` runs the full test suite (Green step 2, Scoped Review step 2, Close step 1), run the acceptance tests plus the scoped verification of `${CLAUDE_PLUGIN_ROOT}/references/scoped-verification.md` (read that file first), with the Startup baseline sha as its baseline. Launch test-agent at Green in **Scoped verification mode** with that baseline; it still makes the acceptance tests pass. The Delivery Record's `**Tests:**` line names the scoped command. A card Done-when that asks for the full test suite is verified with the scoped verification and reported as `deferred to gate`.
+11. **Review by risk.** With `--review-by-risk '<json>'`, every `review-agent` launch of Scoped Review, or its inline role, carries these two lines, where the baseline is the Startup baseline sha:
+
+    ```text
+    Review by risk: <json>
+    Review baseline: <the run's baseline sha>
+    ```
+
+    The option holds for every outcome of an `--all` run. Without it, the `review-agent` launch has neither line.
 
 ## Inline roles
 

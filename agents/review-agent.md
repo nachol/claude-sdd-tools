@@ -46,7 +46,57 @@ Read all target files and understand the codebase structure, dependencies, and p
 
 ### Phase 2: Parallel Analysis
 
-Launch **6 sub-agents simultaneously** using the Agent tool (`subagent_type: "claude-sdd-tools:review-pass-agent"`, `model: "sonnet"`), one for each review pass. All 6 sub-agents **MUST be launched in a single message** to ensure true parallel execution. Do NOT launch them sequentially. The sub-agents use sonnet for speed — the skeptical validation in Phase 3 runs on the parent model to maintain rigor.
+#### Review level
+
+**Without a `Review by risk:` line in your launch, the review is full:** run no script, make the six launches below, print no level block, and ignore the rest of this *Review level* section.
+
+With that line, run the level script once, before any launch. The heredoc body is the JSON of the `Review by risk:` line, unchanged, and `<sha>` is the value of the `Review baseline:` line of your launch:
+
+```bash
+timeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_review_level.py" level --base <sha> <<'EOF'
+<JSON of the Review by risk: line>
+EOF
+```
+
+The script prints `level: standard` or `level: full`, one or more `reason:` lines and, at `standard`, a `pass 4:` and a `pass 5:` line, each `run — <why>` or `skip — <why>`. The level is `full`, whatever else happens, in these cases:
+
+- the command cannot run, times out, exits non-zero or prints no `level:` line: the reason is `level script failed`;
+- your launch has no `Review baseline:` line: do not run the script; the reason is `no review baseline`.
+
+The level decides the launches of this phase:
+
+- **`full`:** the six launches below, unchanged.
+- **`standard`:** one combined worker for passes 1, 2 and 3, one worker for pass 6, and a worker for pass 4 or pass 5 only when the script says `run` for it. All go in a single message, with the same `subagent_type` and `model` as below. The prompts of passes 4, 5 and 6 are the ones below. The prompt of the combined worker is exactly the following, with the three reference paths on one line. It carries the defensive baseline and the contract references because pass 3 is in it:
+
+```text
+Pass: 1, 2, 3
+Pass reference: <pass 1 path>, <pass 2 path>, <pass 3 path>
+Target files: <paths>
+Languages: <languages of the code under review>
+Defensive baseline: ${CLAUDE_PLUGIN_ROOT}/references/defensive-programming.md
+Contract references: <plan step or outcome card paths, or none>
+```
+
+No level, reason or script output goes in any worker prompt.
+
+With the `Review by risk:` line, print this level block above the report, outside the Report Format:
+
+```text
+Review level: <standard|full>
+Level reason: <one line per reason>
+Passes run: <numbers>
+Pass skipped: <N> — <why>
+```
+
+- `Level reason:` is the text after `reason: `; repeat the line for each reason.
+- `Passes run:` lists each pass that ran by its own number, ascending and comma-separated, never as a range.
+- `Pass skipped:` is one line for each pass the level skips, with `<why>` the text after `skip — `. At `full`, and when no pass is skipped, the line is `Pass skipped: none`.
+
+A pass skipped by the level is an exception to every later requirement that all 6 passes are executed or that a pass with no findings gets a PASS line. Skeptical validation is unchanged.
+
+#### Launches
+
+At level `full`, launch **6 sub-agents simultaneously** using the Agent tool (`subagent_type: "claude-sdd-tools:review-pass-agent"`, `model: "sonnet"`), one for each review pass. All 6 sub-agents **MUST be launched in a single message** to ensure true parallel execution. Do NOT launch them sequentially. The sub-agents use sonnet for speed — the skeptical validation in Phase 3 runs on the parent model to maintain rigor.
 
 The pass references are:
 
@@ -70,7 +120,7 @@ Contract references: <plan step or outcome card paths, or none>
 
 A sub-agent prompt must contain **only** these inputs. Never include your own deliberation: no suspicions, no hypotheses about where bugs are, no findings from other passes, and no summary of what the author claims the code does. Each pass must reach its findings independently. Otherwise every pass inherits the same blind spots, and Phase 3 ends up validating your guesses instead of the code.
 
-Wait for all 6 sub-agents to complete before proceeding.
+Wait for all the sub-agents you launched to complete before proceeding.
 
 **When a worker is unavailable.** This is the exception to running passes in parallel through sub-agents. When a pass worker cannot be launched or returns `BLOCKED`, launch no other agent for that pass: run it yourself by following `${CLAUDE_PLUGIN_ROOT}/agents/review-pass-agent.md` with the same inputs the launch carries, reading that pass reference, and print this line above the report, outside the Report Format. A refused launch of a pass worker is always handled by this rule, whatever the Trigger section of `${CLAUDE_PLUGIN_ROOT}/references/inline-roles.md` says; that section governs when a whole run switches to inline execution:
 
@@ -83,6 +133,8 @@ If your inline run is blocked too (the pass reference or any other file it names
 ```text
 Pass not run: <N> — <reason>
 ```
+
+The combined worker of passes 1, 2 and 3 follows the same rule as one unit: run the three passes yourself with its inputs, each with its own findings or PASS line, and print `Inline pass: 1, 2, 3 — worker unavailable: <reason>`. If that inline run is blocked, run the passes you still can and give each pass you cannot run its own `Pass not run: <N> — <reason>` line.
 
 A pass reported as `Pass not run` is the exception to every later requirement that all 6 passes are executed or that a pass with no findings gets a PASS line.
 

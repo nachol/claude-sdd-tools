@@ -150,6 +150,16 @@ file; none of the five skills holds a copy of a marker or names the origin skill
 covers.txt that declares a reader skill other than agentic-backlog also declares the file it
 reads; self-tested on every run.
 
+Review-level contract (unnumbered): scripts/agentic_review_level.py imports exactly its pinned
+standard-library modules, parses as Python 3.8 and its self-test passes with every named case;
+review-agent holds, above its Final Gate, the script command, the launch labels, the combined
+launch and inline lines, the script-failure reason and the level block; review-pass-agent names
+the pass combination; the review row of inline-roles names the level; the loop skill's `review`
+row follows the usage.command_cost row; backlog-review names the option and the invalid-value
+line; the three delivery skills carry both launch lines (the two agentic ones also the option on
+their argument-hint line); the config template has the commented `review` example before the
+Reserved line; README has the three config rows; self-tested on every run.
+
 Exit 0 when clean, 1 when any check fails. Output: one line per problem,
 "<file>:<line>: <message>", then a summary line.
 
@@ -7067,6 +7077,256 @@ def check_shared_sections_contract(root: Path) -> None:
         report(root / "scripts" / "lint_plugin.py", 1, f"{SH_PREFIX}self-test {failure}", root)
 
 
+# --- Review-level contract (spec: specs/review-by-risk/spec.md) ---
+
+RL_PREFIX = "review-level contract: "
+RL_HELPER = "scripts/agentic_review_level.py"
+RL_SELFTEST_TIMEOUT_S = 120
+RL_IMPORTS: FrozenSet[str] = frozenset((            # exactly the modules the script imports
+    "__future__", "contextlib", "fnmatch", "io", "json", "os", "re", "shutil", "stat",
+    "subprocess", "sys", "tempfile", "threading", "time", "typing",
+))
+RL_CASES: Tuple[str, ...] = (
+    "options-defaults", "options-invalid", "baseline-invalid", "git-fails",
+    "empty-diff", "symlink", "submodule", "binary", "not-utf8", "unreadable", "too-large",
+    "unknown-language", "max-lines", "critical-path", "critical-path-docs",
+    "sensitive-path", "sensitive-line", "sensitive-removed-line", "sql-file", "bare-key",
+    "bare-token",
+    "contract-file", "contract-path", "route", "public-declaration", "private-declaration",
+    "no-trigger", "docs-only", "test-file", "untracked-file",
+    "pass4-run", "pass4-removed-line", "pass4-pointers", "pass5-run", "passes-skip",
+    "bench-seeded-review", "bench-clean-refactor", "bench-clean-rename",
+    "no-write", "no-diff-driver", "path-escaped", "self-test-failure",
+)
+RL_AGENT = "agents/review-agent.md"
+RL_ROLES = "references/inline-roles.md"
+RL_CORE = "skills/agentic-backlog/SKILL.md"
+RL_REFERENCE = "references/backlog-review.md"
+RL_TEMPLATE = "templates/agentic-backlog.yaml"
+RL_AGENTIC_SKILLS: Tuple[str, str] = (
+    "skills/agentic-implement/SKILL.md", "skills/agentic-odd-deliver/SKILL.md")
+RL_DELIVERY_SKILLS: Tuple[str, ...] = (*RL_AGENTIC_SKILLS, "skills/odd-deliver/SKILL.md")
+RL_FINAL_GATE = "\n## Final Gate"          # the level rules must be above this heading
+RL_ROW_BEFORE = "| `usage.command_cost` |"  # the core row is the line after this one
+RL_HINT = "argument hint"                   # label of the pins read on the argument-hint line
+# (file, label, text), each read in the scope that _rl_scope gives; a text between newlines is
+# a whole line, or whole consecutive lines
+RL_PINS: Tuple[Tuple[str, str, str], ...] = (
+    (RL_AGENT, "script command",
+     '\ntimeout 120 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/' + RL_HELPER
+     + "\" level --base <sha> <<'EOF'\n"),
+    (RL_AGENT, "Review by risk launch label",
+     "**Without a `Review by risk:` line in your launch, the review is full:** run no script"),
+    (RL_AGENT, "Review baseline launch label",
+     "`<sha>` is the value of the `Review baseline:` line of your launch"),
+    (RL_AGENT, "combined Pass line", "\nPass: 1, 2, 3\n"),
+    (RL_AGENT, "combined inline line",
+     "`Inline pass: 1, 2, 3 — worker unavailable: <reason>`"),
+    (RL_AGENT, "script-failure reason", "the reason is `level script failed`"),
+    (RL_AGENT, "no-baseline reason",
+     "your launch has no `Review baseline:` line: do not run the script; the reason is "
+     "`no review baseline`"),
+    (RL_AGENT, "Review level label", "\nReview level: <standard|full>\n"),
+    (RL_AGENT, "Level reason label", "\nLevel reason: <one line per reason>\n"),
+    (RL_AGENT, "Passes run label", "\nPasses run: <numbers>\n"),
+    (RL_AGENT, "Pass skipped label", "\nPass skipped: <N> — <why>\n"),
+    (RL_AGENT, "skipped-none line",
+     "when no pass is skipped, the line is `Pass skipped: none`"),
+    ("agents/review-pass-agent.md", "pass combination",
+     "It is a single pass, or `1, 2, 3`, the only combination."),
+    (RL_ROLES, "level on the review row",
+     "it runs the passes of the level that `review-agent.md` decides, and all six without the "
+     "`Review by risk:` line"),
+    (RL_CORE, "review row",
+     "\n| `review` | unset | Review by risk: when set, read "
+     "`${CLAUDE_PLUGIN_ROOT}/" + RL_REFERENCE + "` right after this config |\n"),
+    (RL_REFERENCE, "option name", "`--review-by-risk '<json>'`"),
+    (RL_REFERENCE, "invalid-value line",
+     "`config: invalid review.by_risk (<value>); using false`"),
+    (RL_REFERENCE, "non-mapping line",
+     "A `review` that is not a mapping gets the same line, with that value"),
+    *((rel, label, text) for rel in RL_DELIVERY_SKILLS for label, text in (
+        ("Review by risk line", "\nReview by risk: <json>\n"),
+        ("Review baseline line", "\nReview baseline: <the run's baseline sha>\n"))),
+    *((rel, RL_HINT, "[--review-by-risk '<json>']") for rel in RL_AGENTIC_SKILLS),
+    (RL_TEMPLATE, "example lines",
+     '\n# review:\n#   by_risk: true\n#   max_lines: 400\n'
+     '#   critical_paths: ["src/billing/**"]\n'),
+    ("README.md", "review.by_risk row", "\n| `review.by_risk` | `false` |"),
+    ("README.md", "review.max_lines row", "\n| `review.max_lines` | `400` |"),
+    ("README.md", "review.critical_paths row", "\n| `review.critical_paths` | `[]` |"),
+)
+
+
+def _rl_scope(rel: str, label: str, text: str) -> str:
+    """The part of a file in which one pin must be.
+
+    Validates:  none — internal, any text
+    Fails with: never fails; a missing anchor (Final Gate heading, Reserved line, row before)
+                gives ""
+    Invariants: pure
+    """
+    lines = text.split("\n")
+    if rel == RL_AGENT:
+        head, found, _ = text.partition(RL_FINAL_GATE)
+        return head if found else ""
+    if rel == RL_ROLES:
+        return "\n".join(line for line in lines if line.startswith("| review |"))
+    if rel == RL_CORE:
+        return "\n".join(following for line, following in zip(lines, lines[1:])
+                         if line.startswith(RL_ROW_BEFORE))
+    if rel == RL_TEMPLATE:
+        for index, line in enumerate(lines):
+            if line.startswith(MQT_RESERVED):
+                return "\n".join(lines[:index])
+        return ""
+    if rel in RL_DELIVERY_SKILLS:
+        if label == RL_HINT:
+            return "\n".join(line for line in lines if line.startswith("argument-hint:"))
+        return "\n".join(line.strip() for line in lines)
+    return text
+
+
+def _rl_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
+    """Pure core of the review-level text and source rules: (repo-relative file, message without
+    RL_PREFIX).
+
+    Validates:  none — internal, inputs read by check_review_level_contract (unreadable or
+                missing text arrives as "")
+    Fails with: never raises; a script source that does not parse is one finding
+    Invariants: pure, in memory; never imports the script
+    """
+    found: List[Tuple[str, str]] = [
+        (rel, f"missing {label} '{' '.join(pin.split())}'")
+        for rel, label, pin in RL_PINS
+        if pin not in "\n" + _rl_scope(rel, label, texts.get(rel, "")) + "\n"]
+    try:
+        tree = ast.parse(texts.get(RL_HELPER, ""), feature_version=(3, 8))
+    except (SyntaxError, ValueError) as error:
+        return found + [(RL_HELPER, f"does not parse as Python 3.8: {error}")]
+    names: Set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.add("." * node.level + (node.module or ""))
+    if names != RL_IMPORTS:
+        found.append((RL_HELPER,
+                      f"imports differ from the pinned list: {sorted(names ^ RL_IMPORTS)}"))
+    return found
+
+
+def _rl_run_findings(code: int, out: str, err: str) -> List[str]:
+    """Judge one run of the level script's self-test.
+
+    Validates:  none — internal, called by check_review_level_contract
+    Fails with: never raises; a non-zero exit or a last line without "failed: 0" -> one finding;
+                each case without its "<case>: ok" line -> one finding
+    Invariants: pure
+    """
+    findings: List[str] = []
+    lines = out.splitlines()
+    if code != 0 or not lines or not re.fullmatch(r"cases: \d+, failed: 0", lines[-1]):
+        detail = next((line for line in lines if ": FAILED " in line), err.strip().split("\n")[-1])
+        findings.append(f"self-test failed (exit {code}): {detail}")
+    passed = set(lines)
+    findings += [f"self-test has no passing case '{case}'"
+                 for case in RL_CASES if f"{case}: ok" not in passed]
+    return findings
+
+
+def _selftest_review_level() -> List[str]:
+    """Clean fixtures give no finding; each mutant (every pin removed, every scoped pin moved
+    out of its scope, every case line removed, a foreign or a lost import, newer syntax, a
+    failed run) gives at least one.
+
+    Validates:  none — internal, called by check_review_level_contract
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: pure, in memory
+    """
+    pins = {(rel, label): pin.strip("\n") for rel, label, pin in RL_PINS}
+    clean: Dict[str, str] = {}
+    for (rel, label), pin in pins.items():
+        line = f"argument-hint: {pin}" if label == RL_HINT else pin
+        clean[rel] = clean.get(rel, "") + line + "\n"
+    clean[RL_AGENT] += RL_FINAL_GATE + "\n"
+    clean[RL_ROLES] = f"| review | {clean[RL_ROLES].strip()} |\n"
+    clean[RL_CORE] = f"{RL_ROW_BEFORE} unset |\n{clean[RL_CORE]}"
+    clean[RL_TEMPLATE] += f"\n{MQT_RESERVED} (ignored now): x\n"
+    clean[RL_HELPER] = "from __future__ import annotations\n" + "".join(
+        f"import {name}\n" for name in sorted(RL_IMPORTS - {"__future__"}))
+
+    mutants: List[Tuple[str, str, str]] = [        # (label, file, mutated text)
+        (f"{label} removed from {rel}", rel, clean[rel].replace(pin, ""))
+        for (rel, label), pin in pins.items()]
+    mutants += [
+        (f"{label} below the Final Gate", rel,
+         clean[rel].replace(pin, "") + pin + "\n")
+        for (rel, label), pin in pins.items() if rel == RL_AGENT]
+    mutants += [
+        (f"{label} off the argument-hint line", rel,
+         clean[rel].replace(f"argument-hint: {pin}", f"argument-hint: x\n- {pin}"))
+        for (rel, label), pin in pins.items() if label == RL_HINT]
+    row = pins[(RL_CORE, "review row")]
+    block = pins[(RL_TEMPLATE, "example lines")]
+    level = pins[(RL_ROLES, "level on the review row")]
+    helper = clean[RL_HELPER]
+    mutants += [
+        ("level on another row", RL_ROLES, f"| review | x |\n| docs | {level} |\n"),
+        ("core row moved", RL_CORE, clean[RL_CORE].replace(row, "| `x` |\n" + row)),
+        ("template lines split", RL_TEMPLATE,
+         clean[RL_TEMPLATE].replace("\n#   max_lines", "\n\n#   max_lines")),
+        ("template lines after Reserved", RL_TEMPLATE,
+         f"{MQT_RESERVED} (ignored now): x\n{block}\n"),
+        ("import-added", RL_HELPER, helper + "import socket\n"),
+        ("import-removed", RL_HELPER, helper.replace("import fnmatch\n", "")),
+        ("syntax-after-3.8", RL_HELPER, helper + "match 1:\n    case 1:\n        pass\n"),
+    ]
+    failures: List[str] = []
+    if _rl_findings(clean):
+        failures.append("self-test: clean fixture not detected as clean")
+    failures += [f"self-test: {label} not detected"
+                 for label, rel, text in mutants
+                 if not _rl_findings({**clean, rel: text})]
+    ok = [f"{case}: ok" for case in RL_CASES]
+    total = f"cases: {len(ok)}, failed: 0"
+    if _rl_run_findings(0, "\n".join((*ok, total)), ""):
+        failures.append("self-test: clean run not detected as clean")
+    runs: List[Tuple[str, int, str]] = [("exit 1", 1, "\n".join((*ok, total))),
+                                        ("no total line", 0, "\n".join(ok))]
+    runs += [(f"'{line}' removed", 0, "\n".join((*(o for o in ok if o != line), total)))
+             for line in ok]
+    failures += [f"self-test: {label} not detected"
+                 for label, code, out in runs if not _rl_run_findings(code, out, "")]
+    return failures
+
+
+def check_review_level_contract(root: Path) -> None:
+    """The review level is wired from the config to the launch: the pinned texts of the review
+    agents, the loop, the delivery skills, the template and README are in place; the level
+    script imports exactly its pinned modules, parses as Python 3.8 and its self-test passes with
+    every named case; self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation -> one report line with RL_PREFIX
+    Invariants: changes no file; runs the script's self-test through _run_helper from a
+                temporary directory
+    """
+    rels = {*(rel for rel, _, _ in RL_PINS), RL_HELPER}
+    for rel, message in _rl_findings({rel: _cg_read(root, rel) for rel in rels}):
+        report(root / rel, 1, RL_PREFIX + message, root)
+    for message in _selftest_review_level():
+        report(root / "scripts" / "lint_plugin.py", 1, RL_PREFIX + message, root)
+    helper = root / RL_HELPER
+    if not helper.is_file():
+        report(helper, 1, RL_PREFIX + f"{RL_HELPER} does not exist", root)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err = _run_helper(helper, ["self-test"], "", Path(tmp), RL_SELFTEST_TIMEOUT_S)
+    for message in _rl_run_findings(code, out, err):
+        report(helper, 1, RL_PREFIX + message, root)
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -7102,6 +7362,7 @@ def main() -> int:
     check_plan_contracts_contract(root)
     check_gate_script_contract(root)
     check_shared_sections_contract(root)
+    check_review_level_contract(root)
     for p in problems:
         print(p)
     print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
