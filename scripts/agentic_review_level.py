@@ -123,14 +123,16 @@ ROUTE_RE = re.compile(
 RAILS_ROUTE_RE = re.compile(
     r"\s*(?:resources?\b|(?:get|post|put|patch|delete|match)\b\s*\(?\s*[\"'])"
 )
-EXPORT_RE = re.compile(r"\s*(?:export\b|module\.exports\b|exports\.)")
-RUST_PUBLIC_RE = re.compile(r"\s*pub\b")
+# Searched, not matched: a decorator, an attribute or a modifier may come first on the line.
+EXPORT_RE = re.compile(r"\bexport\b|\bmodule\.exports\b|\bexports\.")
+RUST_PUBLIC_RE = re.compile(r"\bpub\b")
 GO_PUBLIC_RE = re.compile(
     r"\s*(?:func\s+(?:\([^)]*\)\s*)?[A-Z]|type\s+[A-Z]|[A-Z]\w*\s+(?:struct|interface)\b)"
 )
 PUBLIC_RE = re.compile(r"\bpublic\b")
 PYTHON_PUBLIC_RE = re.compile(r"\s*(?:(?:async\s+)?def|class)\s+(?!_)\w")
-RUBY_PUBLIC_RE = re.compile(r"\s*(?:def\s+(?!(?:self\.)?_)[^\s_]|class\s+[A-Za-z])")
+RUBY_DEF_RE = re.compile(r"\bdef\s+(?!(?:self\.)?_)[^\s_]")
+RUBY_CLASS_RE = re.compile(r"\s*class\s+[A-Za-z]")
 KOTLIN_DECLARATION_RE = re.compile(r"\b(?:fun|class|object|interface)\b")
 
 # --- passes 4 and 5 -----------------------------------------------------------------------
@@ -144,7 +146,8 @@ CONCURRENCY_RE = re.compile(
     r"|@(?:Service|Component|Controller|RestController|Bean|Repository)\b"
     r"|Sync\(|JSON\.(?:parse|stringify)"
 )
-# Module-level mutable state: these match at column 0 only.
+# Module-level mutable state and singletons. The Python and script patterns match at column 0
+# only; the Ruby one at any indentation; the Kotlin and Scala one is searched.
 PYTHON_STATE_RE = re.compile(
     r"[A-Za-z_]\w*[ \t]*(?::[^=]{0,200})?=[ \t]*(?:\[|\{|[\w.]{1,200}\()"
 )
@@ -152,17 +155,23 @@ SCRIPT_STATE_RE = re.compile(
     r"(?:export[ \t]+)?(?:(?:let|var)\b"
     r"|const\b[^=]{1,200}=[ \t]*(?:\[|\{|new[ \t]+(?:Weak)?(?:Map|Set|Array)\b))"
 )
-KOTLIN_STATE_RE = re.compile(r"(?:(?:private|internal|public)[ \t]+)?(?:lateinit[ \t]+)?var\b")
-RUBY_STATE_RE = re.compile(r"[ \t]*\$\w+[ \t]*=")
+KOTLIN_STATE_RE = re.compile(r"\b(?:var|object)\b")
+KOTLIN_STATE_EXTENSIONS = frozenset((".kt", ".kts", ".scala"))
+# A global variable, or a constant that holds a collection or a new object.
+RUBY_STATE_RE = re.compile(
+    r"[ \t]*(?:\$\w+[ \t]*="
+    r"|[A-Z]\w*[ \t]*(?:\|\|)?=[ \t]*(?:\[|\{|(?:::)?[A-Z][\w:]{0,200}\.new\b))"
+)
 SHELL_BACKGROUND_RE = re.compile(r"(?<!&)&[ \t]*$|\bwait\b")
 
 WIRING_RE = re.compile(
     r"(?i:middleware|interceptor|pool|default|builder|config|settings|options|transaction"
     r"|normali[sz])"
-    r"|\.(?:strip|lstrip|rstrip|trim|trimStart|trimEnd|lower|upper|casefold|toLowerCase"
-    r"|toUpperCase|toLower|toUpper|ToLower|ToUpper|lowercase|uppercase|downcase|upcase|split"
-    r"|Split|Fields|Trim\w{0,20})\b"
-    r"|\b(?:trim|strtolower|strtoupper|explode)\("
+    # Input normalisation: any method or function call with one of these words in its name, and
+    # a method passed by reference ("::name", "&:name").
+    r"|(?:\.|::|&:)\w{0,40}(?i:lower|upper|trim|strip|split)"
+    r"|(?i:lower|upper|trim|strip|split)\w{0,40}\("
+    r"|(?:\.|::|&:)(?:casefold|downcase|upcase|Fields)\b|\bexplode\("
     r"|\basync\b|\.use\(|__init__|\bconstructor\b|\bfunc New|getenv|environ\b|process\.env"
     r"|\bdef[ \t]+\w{1,100}\([^)=]{0,200}="
 )
@@ -639,6 +648,18 @@ def _is_sensitive(change: Change) -> bool:
     )
 
 
+def _code_part(line: str) -> str:
+    """Return ``line`` without leading comments, "" when the whole line is a comment.
+
+    For the languages with "//" and "/* */" comments. A line that starts with "*" is taken as
+    the inside of a block comment.
+    """
+    code = line.lstrip()
+    if code.startswith(("/*", "*")):
+        code = code.partition("*/")[2].lstrip()
+    return "" if code.startswith("//") else code
+
+
 def _is_public_line(line: str, extension: str) -> bool:
     """Tell whether ``line`` registers a route or declares a public symbol."""
     if ROUTE_RE.search(line):
@@ -646,18 +667,22 @@ def _is_public_line(line: str, extension: str) -> bool:
     if extension == ".py":
         return bool(PYTHON_PUBLIC_RE.match(line))
     if extension == ".rb":
-        return bool(RAILS_ROUTE_RE.match(line) or RUBY_PUBLIC_RE.match(line))
+        if RAILS_ROUTE_RE.match(line) or RUBY_CLASS_RE.match(line):
+            return True
+        method = None if line.lstrip().startswith("#") else RUBY_DEF_RE.search(line)
+        return bool(method) and "private" not in line[:method.start()].split()
     if extension == ".go":
-        return bool(GO_PUBLIC_RE.match(line))
+        return bool(GO_PUBLIC_RE.match(_code_part(line)))
     if extension == ".rs":
-        return bool(RUST_PUBLIC_RE.match(line))
+        return bool(RUST_PUBLIC_RE.search(_code_part(line)))
     if extension in SCRIPT_EXTENSIONS:
         # TypeScript also declares public members.
         member = extension in (".ts", ".tsx") and PUBLIC_RE.search(line)
-        return bool(EXPORT_RE.match(line) or member)
-    if extension in (".kt", ".kts") and not line.lstrip().startswith(("//", "*", "/*")):
-        declaration = KOTLIN_DECLARATION_RE.search(line)
-        if declaration and "private" not in line[:declaration.start()].split():
+        return bool(EXPORT_RE.search(_code_part(line)) or member)
+    if extension in (".kt", ".kts"):
+        code = _code_part(line)
+        declaration = KOTLIN_DECLARATION_RE.search(code)
+        if declaration and "private" not in code[:declaration.start()].split():
             return True
     return extension in PUBLIC_KEYWORD_EXTENSIONS and bool(PUBLIC_RE.search(line))
 
@@ -677,13 +702,13 @@ def _is_contract(change: Change) -> bool:
 def _has_shared_state(change: Change) -> bool:
     """Pass 4: concurrency or shared state in the post-change content or a removed line."""
     extension = os.path.splitext(change.path)[1]
-    state_re = {".py": PYTHON_STATE_RE, ".rb": RUBY_STATE_RE,
-                ".kt": KOTLIN_STATE_RE, ".kts": KOTLIN_STATE_RE}.get(extension)
+    state_re = {".py": PYTHON_STATE_RE, ".rb": RUBY_STATE_RE}.get(extension)
     if extension in SCRIPT_EXTENSIONS:
         state_re = SCRIPT_STATE_RE
     return any(
         CONCURRENCY_RE.search(line)
         or (state_re is not None and state_re.match(line))
+        or (extension in KOTLIN_STATE_EXTENSIONS and KOTLIN_STATE_RE.search(line))
         or (extension in (".sh", ".bash") and SHELL_BACKGROUND_RE.search(line))
         for line in change.content.split("\n") + list(change.removed)
     )
@@ -1110,6 +1135,55 @@ def _case_other_defaults(directory: str) -> None:
         assert not _has_parameter_default(line, extension), line
 
 
+def _case_normalisation_calls(directory: str) -> None:
+    for line, extension in (
+        ("let y = x.to_lowercase();", ".rs"), ("let y = x.to_ascii_uppercase();", ".rs"),
+        ("let y = x.lowercased()", ".swift"), ("var y = x.ToLowerInvariant();", ".cs"),
+        ("y = x.TrimEnd();", ".cs"), ("y = x.rsplit", ".rb"), ("y = x.lstrip!", ".rb"),
+        ("$y = mb_strtolower($x);", ".php"), ("$y = rtrim($x);", ".php"),
+        ("y = x.casefold()", ".py"), ("y = x.downcase", ".rb"),
+        ("names.map(&:strip)", ".rb"), ("names.map(&:downcase)", ".rb"),
+        ("xs.stream().map(String::trim)", ".java"), ("xs.iter().map(str::to_lowercase)", ".rs"),
+    ):
+        change = Change("f" + extension, (), (), line)
+        assert _pass5([change]) != PASS5_SKIP, line
+    assert _pass5([Change("a.py", (), (), "y = x.lowest()")]) == PASS5_SKIP
+
+
+def _case_module_state(directory: str) -> None:
+    for extension, signature in (
+        (".kt", "object Registry {"), (".kt", "    var n = 0"), (".kts", "companion object {"),
+        (".scala", "object Registry"), (".scala", "  private[this] var n = 0"),
+        (".rb", "CACHE = {}"), (".rb", "  ITEMS ||= []"), (".rb", "POOL = A::Pool.new"),
+    ):
+        path = "a" + extension
+        # Only an unrelated line changes.
+        _expect_standard(
+            _after(directory, {path: signature + "\n# 1\n"}, {path: signature + "\n# 2\n"}),
+            "run — concurrency or shared state in " + path,
+        )
+    for extension, line in ((".kt", "    val n = 0"), (".rb", "LIMIT = 3"),
+                            (".rb", "OK == [1]"), (".rb", "  items = []")):
+        assert not _has_shared_state(Change("a" + extension, (), (), line)), line
+
+
+def _case_leading_tokens(directory: str) -> None:
+    """A public declaration is found after a decorator, attribute, modifier or comment."""
+    for line, extension in (
+        ("#[inline] pub fn run() {}", ".rs"), ("@Injectable() export class A {}", ".ts"),
+        ("@dec() module.exports = a;", ".js"), ("/** @internal */ export function f() {}", ".ts"),
+        (" */ pub fn run() {}", ".rs"), ("/* a */ func Run() {}", ".go"),
+        ("/** a */ fun run()", ".kt"), ("memoize def run", ".rb"), ("public def run", ".rb"),
+    ):
+        assert _is_public_line(line, extension), line
+    for line, extension in (
+        ("// export a", ".ts"), (" * export a", ".js"), ("/* export a */", ".ts"),
+        ("// pub fn run", ".rs"), ("// fun run", ".kt"), ("private def run", ".rb"),
+        ("memoize def _run", ".rb"), ("# def run", ".rb"), ("x.class if y", ".rb"),
+    ):
+        assert not _is_public_line(line, extension), line
+
+
 def _case_max_lines(directory: str) -> None:
     sha = _repo(directory, {"a.py": PLAIN})
     _write({"a.py": PLAIN_AFTER, "README.md": "x\n" * 9})
@@ -1232,6 +1306,24 @@ def _bench_standard(pass4: str, pass5: str) -> Callable[[List[str]], None]:
     return lambda lines: _expect_standard(lines, pass4, pass5)
 
 
+def _case_self_test_failure(directory: str) -> None:
+    """A case that raises gives its FAILED line, the failure count and EXIT_FAILED."""
+    def broken(_directory: str) -> None:
+        raise ValueError("broken")
+
+    global CASES
+    cases, output = CASES, io.StringIO()
+    CASES = {"broken": broken}
+    try:
+        # Captured: the caller of the real run reads its output line by line.
+        with contextlib.redirect_stdout(output):
+            code = _self_test()
+    finally:
+        CASES = cases
+    expected = "broken: FAILED ValueError: broken\ncases: 1, failed: 1\n"
+    assert (code, output.getvalue()) == (1, expected), (code, output.getvalue())
+
+
 CASES: Dict[str, Callable[[str], None]] = {
     "options-defaults": _case_options_defaults,
     "options-invalid": _case_options_invalid,
@@ -1299,6 +1391,9 @@ CASES: Dict[str, Callable[[str], None]] = {
     ),
     "public-declaration": _each(
         _line_case("async def run():\n    pass", CONTRACT),
+        _line_case("@Injectable() export class A {}", CONTRACT, "a.ts"),
+        _line_case("#[inline] pub fn run() {}", CONTRACT, "a.rs"),
+        _case_leading_tokens,
         _line_case("export const a = 1;", CONTRACT, "a.ts"),
         _line_case("  pub fn run() {}", CONTRACT, "a.rs"),
         _line_case("func (s *S) Run() {}", CONTRACT, "a.go"),
@@ -1340,6 +1435,7 @@ CASES: Dict[str, Callable[[str], None]] = {
         _standard_case({"a.rb": ""}, {"a.rb": "$_a = 0\n"}, "run"),
         _standard_case({"a.kt": ""}, {"a.kt": "private var _a = 0\n"}, "run"),
         _standard_case({"a.sh": ""}, {"a.sh": "sleep 1 &\n"}, "run"),
+        _case_module_state,
     ),
     "pass4-removed-line": _case_pass4_removed_line,
     "pass4-pointers": _standard_case(
@@ -1358,6 +1454,7 @@ CASES: Dict[str, Callable[[str], None]] = {
         ),
         _case_parameter_defaults,
         _case_other_defaults,
+        _case_normalisation_calls,
     ),
     "passes-skip": _standard_case(
         {"a.py": PLAIN}, {"a.py": PLAIN_AFTER}, PASS4_SKIP, PASS5_SKIP,
@@ -1370,6 +1467,7 @@ CASES: Dict[str, Callable[[str], None]] = {
     "no-write": _case_no_write,
     "no-diff-driver": _case_no_diff_driver,
     "path-escaped": _case_path_escaped,
+    "self-test-failure": _case_self_test_failure,
 }
 
 

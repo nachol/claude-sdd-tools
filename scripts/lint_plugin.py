@@ -7096,7 +7096,7 @@ RL_CASES: Tuple[str, ...] = (
     "no-trigger", "docs-only", "test-file", "untracked-file",
     "pass4-run", "pass4-removed-line", "pass4-pointers", "pass5-run", "passes-skip",
     "bench-seeded-review", "bench-clean-refactor", "bench-clean-rename",
-    "no-write", "no-diff-driver", "path-escaped",
+    "no-write", "no-diff-driver", "path-escaped", "self-test-failure",
 )
 RL_AGENT = "agents/review-agent.md"
 RL_ROLES = "references/inline-roles.md"

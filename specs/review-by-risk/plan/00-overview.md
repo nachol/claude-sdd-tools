@@ -126,6 +126,7 @@ parse_options, collect -> LevelError; the other functions: none — internal, in
 | passes 4 and 5 | `pass4-run`, `pass4-removed-line`, `pass4-pointers`, `pass5-run`, `passes-skip` |
 | bench | `bench-seeded-review`, `bench-clean-refactor`, `bench-clean-rename` |
 | safety | `no-write`, `no-diff-driver`, `path-escaped` |
+| self-test runner | `self-test-failure` |
 
 **Done-when:**
 - `python3 -I -B scripts/agentic_review_level.py self-test`, run from a temporary directory, exits 0 and prints an `ok` line for every case above.
