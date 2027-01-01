@@ -250,11 +250,22 @@ class Decision(NamedTuple):
 
 
 def _full(*reasons: str) -> Decision:
+    """Return a full Decision with ``reasons``.
+
+    Validates:  none -- internal, reasons from decide and _level
+    Fails with: never raises
+    Invariants: pure; passes 4 and 5 are None
+    """
     return Decision("full", reasons, None, None)
 
 
 def _escape(path: str) -> str:
-    """Return ``path`` with every non-printable character escaped, so it stays on one line."""
+    """Return ``path`` with every non-printable character escaped, so it stays on one line.
+
+    Validates:  none -- internal, any string
+    Fails with: never raises
+    Invariants: pure
+    """
     return "".join(
         char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
         for char in path
@@ -266,11 +277,11 @@ def _escape(path: str) -> str:
 def parse_options(text: str) -> Options:
     """Parse and validate the options JSON.
 
-    Validates:  text -> a JSON object; keys only max_lines and critical_paths; max_lines an
-                integer of 1 or more (a bool is not one); critical_paths a list of strings
-                that are not blank, each repository-relative: no surrounding whitespace, no
-                leading "/" or "./" and no ".." segment
-    Fails with: any violation -> LevelError, which names the key and never the value
+    Validates:  text -> a JSON object; keys only max_lines and critical_paths; max_lines an integer
+                of 1 or more (a bool is not one); critical_paths a list of strings that are not
+                blank, each repository-relative: no surrounding whitespace, no leading "/" or "./"
+                and no ".." segment
+    Fails with: any violation -> LevelError, whose reason never holds a value
     Invariants: pure
     """
     try:
@@ -351,11 +362,11 @@ def _git(args: Sequence[str], cwd: Optional[str], deadline: float,
          env: Optional[Dict[str, str]] = None) -> bytes:
     """Run one git command that leaves the repository unchanged and return its output.
 
-    Validates:  none -- internal, arguments built by collect
-    Fails with: no git, a non-zero exit, the deadline passed or more than MAX_DIFF_BYTES of
-                output -> LevelError
-    Invariants: takes no optional lock; runs no fsmonitor; an index is written only where
-                env points GIT_INDEX_FILE, at the private copy of collect
+    Validates:  none -- internal, arguments built by collect and its helpers
+    Fails with: no git, a non-zero exit, the deadline passed or more than MAX_DIFF_BYTES of output
+                -> LevelError
+    Invariants: takes no optional lock; runs no fsmonitor; an index is written only where env
+                points GIT_INDEX_FILE, at the private copy of collect
     """
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -396,6 +407,11 @@ def _private_index(top: str, directory: str, deadline: float) -> Dict[str, str]:
     "git diff" lists a file with only new timestamps as changed until the index is
     refreshed, and it refreshes by rewriting the index, which --no-optional-locks does
     not stop.
+
+    Validates:  none -- internal, arguments from collect
+    Fails with: a failed git command or an index that cannot be copied -> LevelError
+    Invariants: writes the index copy in directory and nothing in the repository; no index to copy
+                is not an error
     """
     output = _git(["rev-parse", "--git-path", "index"], top, deadline)
     source = os.path.join(top, os.fsdecode(output.rstrip(b"\r\n")))
@@ -414,6 +430,13 @@ def _private_index(top: str, directory: str, deadline: float) -> Dict[str, str]:
 
 def _diff(base: str, top: str, deadline: float, env: Dict[str, str],
           *formats: str) -> bytes:
+    """Return the output of ``git diff`` against ``base`` in the given ``formats``.
+
+    Validates:  none -- internal, base validated by collect
+    Fails with: see _git -> LevelError
+    Invariants: writes nothing in the repository (see _git); no external diff, textconv or
+                rename detection
+    """
     return _git(
         ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
          "--no-relative", "--ignore-submodules=none", *formats, base, "--"],
@@ -422,7 +445,12 @@ def _diff(base: str, top: str, deadline: float, env: Dict[str, str],
 
 
 def _raw_entries(output: bytes) -> List[Tuple[str, str, str, str]]:
-    """Parse ``--raw -z`` output into ``(old mode, new mode, status, path)``."""
+    """Parse ``--raw -z`` output into ``(old mode, new mode, status, path)``.
+
+    Validates:  none -- internal, output of git
+    Fails with: a header that is not ASCII or not five fields -> ValueError
+    Invariants: pure
+    """
     fields = output.split(b"\0")[:-1]
     entries = []
     for header, path in zip(fields[::2], fields[1::2]):
@@ -432,7 +460,12 @@ def _raw_entries(output: bytes) -> List[Tuple[str, str, str, str]]:
 
 
 def _numstat(output: bytes) -> Dict[str, Optional[Tuple[int, int]]]:
-    """Parse ``--numstat -z`` output into ``{path: (added, removed)}``, None for binary."""
+    """Parse ``--numstat -z`` output into ``{path: (added, removed)}``, None for binary.
+
+    Validates:  none -- internal, output of git
+    Fails with: a record without three fields or a count that is not a number -> ValueError
+    Invariants: pure
+    """
     counts: Dict[str, Optional[Tuple[int, int]]] = {}
     for record in output.split(b"\0")[:-1]:
         added, removed, path = record.split(b"\t", 2)
@@ -445,6 +478,11 @@ def _patch_sections(output: bytes) -> List[Tuple[List[bytes], List[bytes]]]:
 
     Hunks are consumed by the counts of their ``@@`` line, so a removed line that starts
     with ``--`` is not read as a header.
+
+    Validates:  none -- internal, output of git
+    Fails with: a hunk header that does not parse or precedes every file section, or a patch that
+                ends inside a hunk -> LevelError
+    Invariants: pure
     """
     sections: List[Tuple[List[bytes], List[bytes]]] = []
     old = new = 0
@@ -501,7 +539,12 @@ def _read_file(top: str, path: str) -> bytes:
 
 
 def _text(data: bytes, path: str) -> str:
-    """Decode the bytes of a changed file; binary or non-UTF-8 data -> LevelError."""
+    """Decode the bytes of a changed file.
+
+    Validates:  data -> no NUL byte, UTF-8 (a leading byte order mark is dropped)
+    Fails with: binary or non-UTF-8 data -> LevelError
+    Invariants: pure
+    """
     if b"\0" in data:
         raise LevelError(f"binary file: {_escape(path)}")
     try:
@@ -511,6 +554,13 @@ def _text(data: bytes, path: str) -> str:
 
 
 def _lines(lines: Sequence[bytes], path: str) -> Tuple[str, ...]:
+    """Decode the added or removed lines of one file.
+
+    Validates:  lines -> at most MAX_FILE_BYTES plus one with their newlines; each line -> see
+                _text
+    Fails with: too large, binary or non-UTF-8 -> LevelError
+    Invariants: pure
+    """
     if sum(len(line) + 1 for line in lines) > MAX_FILE_BYTES + 1:
         raise LevelError(f"larger than 1 MB: {_escape(path)}")
     return tuple(_text(line, path) for line in lines)
@@ -520,12 +570,18 @@ def _bounded_reader(top: str) -> Callable[[str], bytes]:
     """Return _read_file for ``top`` with one running total over every file it reads.
 
     Validates:  none -- internal
-    Fails with: see _read_file; more than MAX_DIFF_BYTES in total -> LevelError
-    Invariants: read-only
+    Fails with: nothing; the returned reader raises LevelError
+    Invariants: reads nothing itself; each reader has its own total
     """
     total = 0
 
     def read(path: str) -> bytes:
+        """Read one changed file and add its size to the total.
+
+        Validates:  none -- internal, path from git
+        Fails with: see _read_file, or more than MAX_DIFF_BYTES in total -> LevelError
+        Invariants: read-only for files; adds to total even when the total is then too large
+        """
         nonlocal total
         data = _read_file(top, path)
         total += len(data)
@@ -538,7 +594,14 @@ def _bounded_reader(top: str) -> Callable[[str], bytes]:
 
 def _tracked(base: str, top: str, deadline: float, env: Dict[str, str],
              read: Callable[[str], bytes]) -> List[Change]:
-    """Return the changes of the tracked files against ``base``."""
+    """Return the changes of the tracked files against ``base``.
+
+    Validates:  entries -> no submodule, status A, M, D or T; outside documentation no symlink and
+                no binary file; raw, numstat and patch output pair up
+    Fails with: a violation, a failed git command or a file that read or the decoding refuses ->
+                LevelError; git output that does not parse -> ValueError
+    Invariants: writes nothing in the repository; a documentation file carries its path only
+    """
     entries = _raw_entries(_diff(base, top, deadline, env, "--raw", "-z"))
     counts = _numstat(_diff(base, top, deadline, env, "--numstat", "-z"))
     kept = []
@@ -582,7 +645,13 @@ def _tracked(base: str, top: str, deadline: float, env: Dict[str, str],
 
 def _untracked(top: str, deadline: float, env: Dict[str, str],
                read: Callable[[str], bytes]) -> List[Change]:
-    """Return the untracked files that git does not ignore, every line of each as added."""
+    """Return the untracked files that git does not ignore, every line of each as added.
+
+    Validates:  entries -> no nested repository
+    Fails with: a nested repository, a failed git command or a file that read or the decoding
+                refuses -> LevelError
+    Invariants: writes nothing in the repository; a documentation file is not read
+    """
     output = _git(["ls-files", "-z", "--others", "--exclude-standard"], top, deadline, env)
     changes = []
     for name in output.split(b"\0")[:-1]:
@@ -603,15 +672,17 @@ def _untracked(top: str, deadline: float, env: Dict[str, str],
 def collect(base: str, options: Options) -> List[Change]:
     """Return the changes of the whole working tree against ``base``, in path order.
 
-    Validates:  base -> 7 to 64 hex digits that git resolves to a commit; the current
-                directory -> inside a git working tree
-    Fails with: invalid baseline, a git failure, or a changed non-documentation file that is
-                a symlink, a submodule, binary, not UTF-8, unreadable or larger than 1 MB,
-                or more than MAX_DIFF_BYTES of file content read in total
-                -> LevelError (a submodule fails whatever its name)
-    Invariants: writes nothing in the repository (the index is refreshed in a temporary
-                copy); runs no external diff, textconv or fsmonitor; git calls share a
-                budget of GIT_BUDGET_S seconds
+    Validates:  base -> 7 to 64 hex digits that git resolves to a commit; the current directory ->
+                inside a git working tree
+    Fails with: invalid baseline, a git failure, an unmerged or unknown change, diff output that is
+                not understood or does not pair up, or a changed non-documentation file that is a
+                symlink, a submodule, binary, not UTF-8, unreadable or larger than 1 MB, or more
+                than MAX_DIFF_BYTES of file content read in total -> LevelError (a submodule fails
+                whatever its name); any other exception is unexpected and left to the catch-all of
+                _level
+    Invariants: writes nothing in the repository (the index is refreshed in a temporary copy); runs
+                no external diff, textconv or fsmonitor; git calls share a budget of GIT_BUDGET_S
+                seconds
     """
     if not BASE_RE.fullmatch(base):
         raise LevelError("invalid baseline: not a commit sha")
@@ -632,10 +703,22 @@ def collect(base: str, options: Options) -> List[Change]:
 # --- deciding -----------------------------------------------------------------------------
 
 def _words(text: str) -> List[str]:
+    """Split ``text`` into lower-case words, camelCase included.
+
+    Validates:  none -- internal
+    Fails with: never raises
+    Invariants: pure
+    """
     return [word.lower() for word in WORD_RE.findall(text)]
 
 
 def _has_sensitive_word(text: str, vocabulary: frozenset) -> bool:
+    """Tell whether ``text`` holds a word of ``vocabulary`` or a sensitive pair.
+
+    Validates:  none -- internal
+    Fails with: never raises
+    Invariants: pure
+    """
     words = _words(text)
     # The unsplit runs catch names that camelCase would cut apart, such as PayPal and OAuth.
     return (
@@ -646,7 +729,12 @@ def _has_sensitive_word(text: str, vocabulary: frozenset) -> bool:
 
 
 def _is_sensitive(change: Change) -> bool:
-    """Rule 7: authentication, authorization, secrets, payments or migrations."""
+    """Rule 7: authentication, authorization, secrets, payments or migrations.
+
+    Validates:  none -- internal, a collected Change
+    Fails with: never raises
+    Invariants: pure; the lines of a test file are not read
+    """
     if change.path.endswith(".sql") or _has_sensitive_word(change.path, SENSITIVE_PATH_WORDS):
         return True
     return not is_test(change.path) and any(
@@ -659,6 +747,10 @@ def _code_part(line: str) -> str:
 
     For the languages with "//" and "/* */" comments. A line that starts with "*" is taken as
     the inside of a block comment.
+
+    Validates:  none -- internal, one line
+    Fails with: never raises
+    Invariants: pure
     """
     code = line.lstrip()
     if code.startswith(("/*", "*")):
@@ -667,7 +759,12 @@ def _code_part(line: str) -> str:
 
 
 def _is_public_line(line: str, extension: str) -> bool:
-    """Tell whether ``line`` registers a route or declares a public symbol."""
+    """Tell whether ``line`` registers a route or declares a public symbol.
+
+    Validates:  none -- internal, one line and its file extension
+    Fails with: never raises
+    Invariants: pure
+    """
     if ROUTE_RE.search(line):
         return True
     if extension == ".py":
@@ -695,7 +792,12 @@ def _is_public_line(line: str, extension: str) -> bool:
 
 
 def _is_contract(change: Change) -> bool:
-    """Rule 8: a contract file or path, a route or a public declaration."""
+    """Rule 8: a contract file or path, a route or a public declaration.
+
+    Validates:  none -- internal, a collected Change
+    Fails with: never raises
+    Invariants: pure; the lines of a test file are not read
+    """
     if change.path.endswith(CONTRACT_SUFFIXES):
         return True
     if not CONTRACT_PATH_WORDS.isdisjoint(_words(change.path)):
@@ -707,7 +809,12 @@ def _is_contract(change: Change) -> bool:
 
 
 def _has_shared_state(change: Change) -> bool:
-    """Pass 4: concurrency or shared state in the post-change content or a removed line."""
+    """Pass 4: concurrency or shared state in the post-change content or a removed line.
+
+    Validates:  none -- internal
+    Fails with: never raises
+    Invariants: pure
+    """
     extension = os.path.splitext(change.path)[1]
     state_re = {
         ".py": PYTHON_STATE_RE, ".rb": RUBY_STATE_RE, ".swift": SWIFT_STATE_RE,
@@ -724,6 +831,12 @@ def _has_shared_state(change: Change) -> bool:
 
 
 def _pass4(reviewable: Sequence[Change]) -> str:
+    """Return the verdict of pass 4 for the ``reviewable`` files.
+
+    Validates:  none -- internal
+    Fails with: never raises
+    Invariants: pure; names the first file that runs the pass
+    """
     for change in reviewable:
         if os.path.splitext(change.path)[1] in POINTER_EXTENSIONS:
             return f"run — Go, C or C++ pointers in {_escape(change.path)}"
@@ -733,7 +846,12 @@ def _pass4(reviewable: Sequence[Change]) -> str:
 
 
 def _has_parameter_default(line: str, extension: str) -> bool:
-    """Pass 5: a parameter or constructor default, or a JavaScript or shell fallback."""
+    """Pass 5: a parameter or constructor default, or a JavaScript or shell fallback.
+
+    Validates:  none -- internal, one line and its file extension
+    Fails with: never raises
+    Invariants: pure
+    """
     if extension in TYPED_EXTENSIONS:
         return bool(TYPED_DEFAULT_RE.search(line))
     if extension in STATEMENT_EXTENSIONS:
@@ -762,6 +880,12 @@ def _has_parameter_default(line: str, extension: str) -> bool:
 
 
 def _pass5(reviewable: Sequence[Change]) -> str:
+    """Return the verdict of pass 5 for the ``reviewable`` files.
+
+    Validates:  none -- internal
+    Fails with: never raises
+    Invariants: pure; names the first file that runs the pass
+    """
     for change in reviewable:
         lines = change.content.split("\n") + list(change.removed)
         extension = os.path.splitext(change.path)[1]
@@ -786,7 +910,12 @@ def decide(changes: Sequence[Change], options: Options) -> Decision:
 
     def first(label: str, candidates: Sequence[Change],
               applies: Callable[[Change], bool]) -> None:
-        """Add one reason that names the first of ``candidates`` the rule applies to."""
+        """Add one reason that names the first of ``candidates`` the rule applies to.
+
+        Validates:  none -- internal, arguments from decide
+        Fails with: whatever applies raises; the rules that decide passes raise nothing
+        Invariants: appends at most one entry to reasons
+        """
         for change in candidates:
             if applies(change):
                 reasons.append(f"{label}: {_escape(change.path)}")
@@ -815,7 +944,7 @@ def decide(changes: Sequence[Change], options: Options) -> Decision:
 def render(decision: Decision) -> str:
     """Return the output of the ``level`` command, one item per line.
 
-    Validates:  none -- internal, a Decision of decide or main
+    Validates:  none -- internal, inputs validated by main
     Fails with: never raises
     Invariants: pure; paths inside the reasons are already escaped
     """
@@ -834,7 +963,8 @@ def _level(args: Sequence[str]) -> int:
     Validates:  args -> exactly ``--base <sha>``; stdin -> see parse_options, at most
                 MAX_OPTIONS_BYTES of UTF-8
     Fails with: never fails: every problem prints level: full with a reason
-    Invariants: changes nothing in the repository; never prints an option value or a diff line
+    Invariants: changes nothing in the repository; never prints a diff line; prints no
+                configuration value except max_lines, as the limit of the output format (spec 3.4)
     """
     try:
         if len(args) != 2 or args[0] != "--base":
@@ -864,7 +994,12 @@ PLAIN_AFTER = "def _double(x):\n    return x + x\n"
 
 
 def _write(files: Dict[str, object]) -> None:
-    """Write ``{path: str or bytes}`` below the current directory; None deletes the file."""
+    """Write ``{path: str or bytes}`` below the current directory; None deletes the file.
+
+    Validates:  none -- internal, self-test files
+    Fails with: a failed remove, folder creation or write -> OSError
+    Invariants: makes missing folders
+    """
     for path, content in files.items():
         if content is None:
             os.remove(path)
@@ -875,19 +1010,36 @@ def _write(files: Dict[str, object]) -> None:
 
 
 def _run_git(*args: str) -> str:
+    """Run git in the current directory and return its stripped output.
+
+    Validates:  none -- internal, self-test arguments
+    Fails with: OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: bounded by GIT_BUDGET_S seconds; a non-zero exit raises
+    """
     return subprocess.run(
         ["git", *args], check=True, capture_output=True, timeout=GIT_BUDGET_S,
     ).stdout.decode("utf-8").strip()
 
 
 def _commit() -> str:
+    """Commit everything in the current repository and return the commit sha.
+
+    Validates:  none -- internal
+    Fails with: OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: commits even when nothing changed
+    """
     _run_git("add", "-A")
     _run_git("commit", "-qm", "base", "--allow-empty")
     return _run_git("rev-parse", "HEAD")
 
 
 def _repo(directory: str, files: Dict[str, object]) -> str:
-    """Create a repository with ``files`` committed, enter it and return the commit sha."""
+    """Create a repository with ``files`` committed, enter it and return the commit sha.
+
+    Validates:  none -- internal, self-test files
+    Fails with: OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     os.chdir(tempfile.mkdtemp(dir=directory))
     _run_git("init", "-q")
     _write(files)
@@ -895,7 +1047,12 @@ def _repo(directory: str, files: Dict[str, object]) -> str:
 
 
 def _call(args: List[str], stdin: bytes = b"{}") -> Tuple[int, List[str], str]:
-    """Run ``main(args)`` and return ``(exit code, stdout lines, stderr)``."""
+    """Run ``main(args)`` and return ``(exit code, stdout lines, stderr)``.
+
+    Validates:  none -- internal, self-test arguments
+    Fails with: whatever main raises (OSError)
+    Invariants: restores sys.stdin, stdout and stderr
+    """
     raw = io.BytesIO()
     out = io.TextIOWrapper(raw, encoding="utf-8")
     err = io.StringIO()
@@ -911,6 +1068,12 @@ def _call(args: List[str], stdin: bytes = b"{}") -> Tuple[int, List[str], str]:
 
 
 def _output(base: str, options: str = "{}") -> List[str]:
+    """Run ``level`` against ``base`` and return its output lines.
+
+    Validates:  none -- internal, self-test arguments
+    Fails with: a non-zero exit -> AssertionError; OSError from main
+    Invariants: changes nothing in the repository
+    """
     code, lines, _ = _call(["level", "--base", base], options.encode("utf-8"))
     assert code == EXIT_OK, f"exit {code}"
     return lines
@@ -918,20 +1081,36 @@ def _output(base: str, options: str = "{}") -> List[str]:
 
 def _after(directory: str, base: Dict[str, object], after: Dict[str, object],
            options: str = "{}") -> List[str]:
-    """Commit ``base``, apply ``after`` and return the output lines of ``level``."""
+    """Commit ``base``, apply ``after`` and return the output lines of ``level``.
+
+    Validates:  none -- internal, self-test files
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, base)
     _write(after)
     return _output(sha, options)
 
 
 def _expect_full(lines: List[str], *reasons: str) -> None:
-    """Assert a full output with one reason per prefix of ``reasons``, in order."""
+    """Assert a full output with one reason per prefix of ``reasons``, in order.
+
+    Validates:  none -- internal
+    Fails with: a mismatch -> AssertionError; no lines at all -> IndexError
+    Invariants: pure
+    """
     assert lines[0] == "level: full" and len(lines) == 1 + len(reasons), lines
     for line, reason in zip(lines[1:], reasons):
         assert line.startswith("reason: " + reason), lines
 
 
 def _expect_standard(lines: List[str], pass4: str = "", pass5: str = "") -> None:
+    """Assert a standard output whose pass lines start with ``pass4`` and ``pass5``.
+
+    Validates:  none -- internal
+    Fails with: a mismatch -> AssertionError
+    Invariants: pure
+    """
     assert len(lines) == 4 and lines[0] == "level: standard", lines
     assert lines[2].startswith("pass 4: " + pass4), lines
     assert lines[3].startswith("pass 5: " + pass5), lines
@@ -939,21 +1118,53 @@ def _expect_standard(lines: List[str], pass4: str = "", pass5: str = "") -> None
 
 def _full_case(base: Dict[str, object], after: Dict[str, object], *reasons: str,
                options: str = "{}") -> Callable[[str], None]:
+    """Return a case that expects a full output for the change from ``base`` to ``after``.
+
+    Validates:  none -- internal, self-test files
+    Fails with: nothing; the returned case raises AssertionError, IndexError, OSError,
+                subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: makes no repository until the case runs
+    """
     return lambda directory: _expect_full(_after(directory, base, after, options), *reasons)
 
 
 def _standard_case(base: Dict[str, object], after: Dict[str, object], pass4: str = "",
                    pass5: str = "") -> Callable[[str], None]:
+    """Return a case that expects a standard output for the change from ``base`` to ``after``.
+
+    Validates:  none -- internal, self-test files
+    Fails with: nothing; the returned case raises AssertionError, OSError,
+                subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: makes no repository until the case runs
+    """
     return lambda directory: _expect_standard(_after(directory, base, after), pass4, pass5)
 
 
 def _line_case(line: str, reason: str, path: str = "a.py") -> Callable[[str], None]:
-    """A case where adding ``line`` to ``path`` gives the one ``reason``."""
+    """A case where adding ``line`` to ``path`` gives the one ``reason``.
+
+    Validates:  none -- internal, self-test values
+    Fails with: nothing; the returned case raises AssertionError, IndexError, OSError,
+                subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: makes no repository until the case runs
+    """
     return _full_case({path: PLAIN}, {path: PLAIN + line + "\n"}, reason)
 
 
 def _each(*cases: Callable[[str], None]) -> Callable[[str], None]:
+    """Return one case that runs ``cases`` in order.
+
+    Validates:  none -- internal
+    Fails with: nothing; the returned case raises what the cases raise
+    Invariants: runs nothing itself
+    """
     def run(directory: str) -> None:
+        """Run every case in ``directory``.
+
+        Validates:  none -- internal
+        Fails with: whatever a case raises
+        Invariants: the first failure stops the rest
+        """
         for case in cases:
             case(directory)
     return run
@@ -1058,18 +1269,38 @@ RULE8_EXAMPLES = (
 
 def _check_pass_examples(examples: Sequence[Tuple[str, str, str]],
                          verdict_of: Callable[[Sequence[Change]], str]) -> None:
+    """Assert the verdict that each example line gets from ``verdict_of``.
+
+    Validates:  none -- internal, the example tables
+    Fails with: a wrong verdict -> AssertionError; whatever verdict_of raises
+    Invariants: makes no file
+    """
     for extension, line, verdict in examples:
         found = verdict_of([Change("f" + extension, (), (), line)]).split(" ", 1)[0]
         assert found == verdict, (extension, line, found)
 
 
 def _case_options_defaults(directory: str) -> None:
+    """The defaults apply to an empty options object.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, LevelError, OSError, subprocess.SubprocessError,
+                UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     assert parse_options("{}") == Options(DEFAULT_MAX_LINES, ())
     lines = _after(directory, {"a.py": PLAIN}, {"a.py": PLAIN_AFTER})
     assert lines[1] == "reason: no full trigger (2 changed lines, limit 400)", lines
 
 
 def _case_options_invalid(directory: str) -> None:
+    """Invalid options inputs give a full level.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, LevelError, OSError, subprocess.SubprocessError,
+                UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     _write({"a.py": PLAIN_AFTER})
     for text in ('', 'x', '[]', '{"other": 1}', '{"max_lines": true}', '{"max_lines": 0}',
@@ -1088,6 +1319,12 @@ def _case_options_invalid(directory: str) -> None:
 
 
 def _case_baseline_invalid(directory: str) -> None:
+    """A bad baseline gives full; a bad command line gives a usage exit.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     for base in ("HEAD", "abc", "-" + sha, "0" * 40, sha + "^"):
         _expect_full(_output(base), "invalid baseline")
@@ -1101,6 +1338,13 @@ def _case_baseline_invalid(directory: str) -> None:
 
 
 def _case_git_fails(directory: str) -> None:
+    """A git failure or an unexpected error gives a full level.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it;
+                restores the globals that it replaces
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     _write({"a.py": PLAIN_AFTER})
     module = globals()
@@ -1120,6 +1364,12 @@ def _case_git_fails(directory: str) -> None:
 
 
 def _case_symlink(directory: str) -> None:
+    """An added or a deleted symlink gives a full level.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     os.symlink("a.py", "b.py")
     _expect_full(_output(sha), "symlink: b.py")
@@ -1129,6 +1379,12 @@ def _case_symlink(directory: str) -> None:
 
 
 def _case_submodule(directory: str) -> None:
+    """A submodule gives a full level.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     os.mkdir("sub")
     _run_git("update-index", "--add", "--cacheinfo", f"160000,{sha},sub")
@@ -1136,6 +1392,13 @@ def _case_submodule(directory: str) -> None:
 
 
 def _case_unreadable(directory: str) -> None:
+    """A file that cannot be opened gives a full level.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it;
+                restores os.open
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     _write({"b.py": PLAIN})
     os.chmod("b.py", 0)
@@ -1143,6 +1406,12 @@ def _case_unreadable(directory: str) -> None:
 
     def _denied(path: str, *args: int, **kwargs: int) -> int:
         # The permission bits do not stop a privileged user.
+        """Refuse to open b.py and pass every other path to the real os.open.
+
+        Validates:  none -- internal
+        Fails with: a path that ends in b.py -> PermissionError; OSError from os.open
+        Invariants: keeps no state
+        """
         if str(path).endswith("b.py"):
             raise PermissionError(path)
         return real_open(path, *args, **kwargs)
@@ -1155,6 +1424,13 @@ def _case_unreadable(directory: str) -> None:
 
 
 def _case_critical_path(directory: str) -> None:
+    """The ``critical_paths`` forms match the expected paths and no other listed path.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in new repositories below directory and leaves the current
+                directory in the last one
+    """
     for entry in ("src/billing/**", "src/billing", "src", "src/", "**/a.py", "s*/", "*.py"):
         options = json.dumps({"critical_paths": [entry]})
         path = "a.py" if entry.startswith("**") else "src/billing/a.py"
@@ -1166,7 +1442,13 @@ def _case_critical_path(directory: str) -> None:
 
 
 def _case_total_size(directory: str) -> None:
-    """Tracked and untracked files share one total: each alone is below the limit."""
+    """Tracked and untracked files share one total: each alone is below the limit.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it;
+                restores MAX_DIFF_BYTES
+    """
     content = "x" * 40_000 + "\n"
     sha = _repo(directory, {"a.py": content + "y\n"})
     _write({"a.py": content + "z\n"})
@@ -1182,6 +1464,13 @@ def _case_total_size(directory: str) -> None:
 
 
 def _case_parameter_defaults(directory: str) -> None:
+    """Parameter defaults of Python and of JavaScript or TypeScript run pass 5.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in new repositories below directory and leaves the current
+                directory in the last one
+    """
     signature = "def _f(\n    a,\n    timeout: int = 30,\n    retries=3,\n):\n    return a\n"
     script = "function f(a, retries = 3) { return a.x || 5; }\n"
     for path, text in (("a.py", signature), ("a.js", script)):
@@ -1205,7 +1494,13 @@ def _case_parameter_defaults(directory: str) -> None:
 
 
 def _case_other_defaults(directory: str) -> None:
-    """A default in an unchanged signature runs pass 5 in the other languages that have them."""
+    """A default in an unchanged signature runs pass 5 in the other languages that have them.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in new repositories below directory and leaves the current
+                directory in the last one
+    """
     for path, signature in (
         ("a.php", "public function __construct($retries = 3)"),
         ("b.php", "public function __construct(\n    private int $retries = 3\n)"),
@@ -1247,6 +1542,12 @@ def _case_other_defaults(directory: str) -> None:
 
 
 def _case_normalisation_calls(directory: str) -> None:
+    """The pass 5 examples and the normalisation calls get their verdicts.
+
+    Validates:  none -- internal
+    Fails with: AssertionError
+    Invariants: makes no file and runs no git
+    """
     _check_pass_examples(PASS5_EXAMPLES, _pass5)
     for line, extension in (
         ("let y = x.to_lowercase();", ".rs"), ("let y = x.to_ascii_uppercase();", ".rs"),
@@ -1263,6 +1564,13 @@ def _case_normalisation_calls(directory: str) -> None:
 
 
 def _case_module_state(directory: str) -> None:
+    """The pass 4 examples and module-level state get their verdicts.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in new repositories below directory and leaves the current
+                directory in the last one
+    """
     _check_pass_examples(PASS4_EXAMPLES, _pass4)
     for extension, signature in (
         (".kt", "object Registry {"), (".kt", "    var n = 0"), (".kts", "companion object {"),
@@ -1281,7 +1589,12 @@ def _case_module_state(directory: str) -> None:
 
 
 def _case_leading_tokens(directory: str) -> None:
-    """A public declaration is found after a decorator, attribute, modifier or comment."""
+    """A public declaration is found after a decorator, attribute, modifier or comment.
+
+    Validates:  none -- internal
+    Fails with: AssertionError
+    Invariants: makes no file and runs no git
+    """
     for extension, line, verdict in RULE8_EXAMPLES:
         assert _is_public_line(line, extension) == (verdict == "public"), (extension, line)
     for line, extension in (
@@ -1303,6 +1616,12 @@ def _case_leading_tokens(directory: str) -> None:
 
 
 def _case_max_lines(directory: str) -> None:
+    """``max_lines`` counts changed code lines; full reasons come in rule order.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     _write({"a.py": PLAIN_AFTER, "README.md": "x\n" * 9})
     _expect_standard(_output(sha, '{"max_lines": 2}'))
@@ -1315,6 +1634,12 @@ def _case_max_lines(directory: str) -> None:
 
 
 def _case_docs_only(directory: str) -> None:
+    """A change of documentation only is standard and skips passes 4 and 5.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     lines = _after(
         directory, {"README.md": "a\n"},
         {"README.md": "password\n", "docs/api/guide.md": "x\n", "LICENSE": b"\0\xff"},
@@ -1327,6 +1652,13 @@ def _case_docs_only(directory: str) -> None:
 
 
 def _case_test_file(directory: str) -> None:
+    """A test file skips the content rules but not the path and size rules.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in new repositories below directory and leaves the current
+                directory in the last one
+    """
     body = "import threading\nDEFAULT = 'password'\ndef test_login():\n    pass\n"
     _expect_standard(
         _after(directory, {"a.py": PLAIN}, {"tests/a.py": body, "test_b.py": body}),
@@ -1346,6 +1678,13 @@ def _case_test_file(directory: str) -> None:
 
 
 def _case_pass4_removed_line(directory: str) -> None:
+    """A removed line runs pass 4; one that starts with "--" is not a header.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in new repositories below directory and leaves the current
+                directory in the last one
+    """
     _expect_standard(
         _after(directory, {"a.py": "import threading\n" + PLAIN}, {"a.py": PLAIN}),
         "run — concurrency or shared state in a.py", "skip",
@@ -1357,6 +1696,12 @@ def _case_pass4_removed_line(directory: str) -> None:
 
 
 def _case_baseline_behind_head(directory: str) -> None:
+    """Changes committed after the baseline are in the diff.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN})
     _write({"a.py": PLAIN_AFTER})
     _commit()
@@ -1364,6 +1709,13 @@ def _case_baseline_behind_head(directory: str) -> None:
 
 
 def _case_untracked_scope(directory: str) -> None:
+    """Untracked files count from the whole repository; ignored ones do not.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, IndexError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in its
+                sub folder
+    """
     sha = _repo(directory, {".gitignore": "*.zz\n", "sub/a.py": PLAIN})
     _write({"a.zz": "x\n", "b.py": "_secret = 1\n"})
     os.chdir("sub")                 # the whole repository counts, not only this folder
@@ -1371,7 +1723,22 @@ def _case_untracked_scope(directory: str) -> None:
 
 
 def _bench(name: str, check: Callable[[List[str]], None]) -> Callable[[str], None]:
+    """Return a case that applies the bench diff ``name`` and passes the output to ``check``.
+
+    Validates:  none -- internal, a folder name of bench/diffs
+    Fails with: nothing; the returned case raises AssertionError, OSError,
+                subprocess.SubprocessError, UnicodeDecodeError and what check raises
+    Invariants: makes no repository until the case runs
+    """
     def run(directory: str) -> None:
+        """Apply the bench diff in a new repository and check the output.
+
+        Validates:  none -- internal
+        Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError;
+                    whatever check raises
+        Invariants: works in a new repository below directory and leaves the current directory in
+                    it; only reads the bench folder
+        """
         source = os.path.join(os.path.dirname(os.path.dirname(SELF_PATH)), "bench", "diffs", name)
         sha = _repo(directory, {})
         shutil.copytree(os.path.join(source, "base"), ".", dirs_exist_ok=True)
@@ -1382,12 +1749,24 @@ def _bench(name: str, check: Callable[[List[str]], None]) -> Callable[[str], Non
 
 
 def _case_no_write(directory: str) -> None:
+    """``level`` leaves every file of the repository as it was.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN, "b.py": PLAIN, "e.py": "", "i.bin": b"\0\1"})
     _write({"a.py": PLAIN_AFTER})
     for name in ("b.py", "e.py", "i.bin"):
         os.utime(name, (1, 1))      # only its timestamp differs from the index
 
     def _snapshot() -> Dict[str, Tuple[bytes, int]]:
+        """Return ``{path: (content, mtime)}`` of every file below the current directory.
+
+        Validates:  none -- internal
+        Fails with: a file that cannot be read -> OSError
+        Invariants: read-only for files; a folder that cannot be listed is left out
+        """
         found = {}
         for folder, _, names in os.walk("."):
             for name in names:
@@ -1404,6 +1783,12 @@ def _case_no_write(directory: str) -> None:
 
 
 def _case_no_diff_driver(directory: str) -> None:
+    """``level`` runs no diff driver, textconv or fsmonitor.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     sha = _repo(directory, {"a.py": PLAIN, ".gitattributes": "*.py diff=probe\n"})
     marker = os.path.join(os.path.dirname(os.getcwd()), os.path.basename(os.getcwd()) + ".ran")
     command = f"touch '{marker}'; true"
@@ -1416,17 +1801,40 @@ def _case_no_diff_driver(directory: str) -> None:
 
 
 def _case_path_escaped(directory: str) -> None:
+    """A path with line breaks stays on one output line.
+
+    Validates:  none -- internal
+    Fails with: AssertionError, OSError, subprocess.SubprocessError, UnicodeDecodeError
+    Invariants: works in a new repository below directory and leaves the current directory in it
+    """
     lines = _after(directory, {"a.py": PLAIN}, {"b\nlevel: standard\r.zz": "x\n"})
     assert lines == ["level: full", "reason: unknown language: b\\nlevel: standard\\r.zz"], lines
 
 
 def _bench_standard(pass4: str, pass5: str) -> Callable[[List[str]], None]:
+    """Return a check that expects a standard output with these pass prefixes.
+
+    Validates:  none -- internal
+    Fails with: nothing; the returned check raises AssertionError
+    Invariants: pure
+    """
     return lambda lines: _expect_standard(lines, pass4, pass5)
 
 
 def _case_self_test_failure(directory: str) -> None:
-    """A case that raises gives its FAILED line, the failure count and EXIT_FAILED."""
+    """A case that raises gives its FAILED line, the failure count and EXIT_FAILED.
+
+    Validates:  none -- internal, directory is not used
+    Fails with: AssertionError, OSError
+    Invariants: restores CASES
+    """
     def broken(_directory: str) -> None:
+        """A case that always fails.
+
+        Validates:  none -- internal
+        Fails with: ValueError, always
+        Invariants: pure
+        """
         raise ValueError("broken")
 
     global CASES
@@ -1592,11 +2000,12 @@ CASES: Dict[str, Callable[[str], None]] = {
 def _self_test() -> int:
     """Run every case in temporary git repositories and print one line per case and a count.
 
-    Validates:  none -- internal, arguments validated by main
-    Fails with: a failed or raising case -> its FAILED line, EXIT_FAILED
+    Validates:  none -- internal, takes no arguments
+    Fails with: a case that raises an Exception -> its FAILED line, EXIT_FAILED; OSError from the
+                temporary directory, the current directory or the output
     Invariants: writes only in its own temporary directory; git sees no configuration of the
-                machine and no inherited GIT_ variable; restores the environment and the
-                current directory
+                machine and no inherited GIT_ variable; restores the environment and the current
+                directory
     """
     failed = 0
     saved_environment = dict(os.environ)
@@ -1632,8 +2041,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run the command line and return the exit code.
 
     Validates:  argv -> "level" with its arguments (see _level), or "self-test" alone
-    Fails with: any other command line -> usage on stderr, EXIT_USAGE; "level" never fails
-    Invariants: "level" changes no file
+    Fails with: any other command line -> usage on stderr, EXIT_USAGE; "level" never fails;
+                self-test: see _self_test
+    Invariants: the only file that "level" writes is an index copy in a temporary directory
     """
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["level"]:
