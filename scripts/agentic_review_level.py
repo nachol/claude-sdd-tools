@@ -132,7 +132,7 @@ GO_PUBLIC_RE = re.compile(
 PUBLIC_RE = re.compile(r"\bpublic\b")
 PYTHON_PUBLIC_RE = re.compile(r"\s*(?:(?:async\s+)?def|class)\s+(?!_)\w")
 RUBY_DEF_RE = re.compile(r"\bdef\s+(?!(?:self\.)?_)[^\s_]")
-RUBY_CLASS_RE = re.compile(r"\s*class\s+[A-Za-z]")
+RUBY_CLASS_RE = re.compile(r"(?:^|;)\s*class\s+(?:::)?[A-Za-z]")
 KOTLIN_DECLARATION_RE = re.compile(r"\b(?:fun|class|object|interface)\b")
 
 # --- passes 4 and 5 -----------------------------------------------------------------------
@@ -667,10 +667,11 @@ def _is_public_line(line: str, extension: str) -> bool:
     if extension == ".py":
         return bool(PYTHON_PUBLIC_RE.match(line))
     if extension == ".rb":
-        if RAILS_ROUTE_RE.match(line) or RUBY_CLASS_RE.match(line):
+        if RAILS_ROUTE_RE.match(line):
             return True
-        method = None if line.lstrip().startswith("#") else RUBY_DEF_RE.search(line)
-        return bool(method) and "private" not in line[:method.start()].split()
+        if line.lstrip().startswith("#"):
+            return False
+        return bool(RUBY_CLASS_RE.search(line) or RUBY_DEF_RE.search(line))
     if extension == ".go":
         return bool(GO_PUBLIC_RE.match(_code_part(line)))
     if extension == ".rs":
@@ -1174,11 +1175,14 @@ def _case_leading_tokens(directory: str) -> None:
         ("@dec() module.exports = a;", ".js"), ("/** @internal */ export function f() {}", ".ts"),
         (" */ pub fn run() {}", ".rs"), ("/* a */ func Run() {}", ".go"),
         ("/** a */ fun run()", ".kt"), ("memoize def run", ".rb"), ("public def run", ".rb"),
+        ("private def run", ".rb"),
+        ("module Errors; class NotFound < StandardError; end; end", ".rb"),
+        ("class ::Foo", ".rb"),
     ):
         assert _is_public_line(line, extension), line
     for line, extension in (
         ("// export a", ".ts"), (" * export a", ".js"), ("/* export a */", ".ts"),
-        ("// pub fn run", ".rs"), ("// fun run", ".kt"), ("private def run", ".rb"),
+        ("// pub fn run", ".rs"), ("// fun run", ".kt"),
         ("memoize def _run", ".rb"), ("# def run", ".rb"), ("x.class if y", ".rb"),
     ):
         assert not _is_public_line(line, extension), line
