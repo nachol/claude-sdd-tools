@@ -31,7 +31,7 @@ Then follow that agent's file as the procedure, with the same input the launch p
 | card (ODD only) | `${CLAUDE_PLUGIN_ROOT}/agents/outcome-agent.md` | card template, card self-check, split rule |
 | implement | `${CLAUDE_PLUGIN_ROOT}/agents/implement-agent.md` | no scope creep; Done-when verified; never commits |
 | test | `${CLAUDE_PLUGIN_ROOT}/agents/test-agent.md` | FixTests constraints; Acceptance-first mode when the skill asks for it (ODD red phase) |
-| review | `${CLAUDE_PLUGIN_ROOT}/agents/review-agent.md` | full checklist; its passes run in sequence in this thread instead of parallel sub-agents, each inline pass following `${CLAUDE_PLUGIN_ROOT}/agents/review-pass-agent.md` with its pass reference (`references/review-pass-1.md` to `-6.md`); skeptical validation of every finding before it is reported |
+| review | `${CLAUDE_PLUGIN_ROOT}/agents/review-agent.md` | full checklist; it runs the passes of the level that `review-agent.md` decides, and all six without the `Review by risk:` line; its passes run in sequence in this thread instead of parallel sub-agents, each inline pass following `${CLAUDE_PLUGIN_ROOT}/agents/review-pass-agent.md` with its pass reference (`references/review-pass-1.md` to `-6.md`); skeptical validation of every finding before it is reported |
 | docs | `${CLAUDE_PLUGIN_ROOT}/agents/docs-agent.md` | its documentation scope only |
 
 Never weaken a rule because the role is inline. Write the role's result block (blocker report, review findings, card result) into the transcript and continue the skill's flow with it, exactly as if the agent had returned it.

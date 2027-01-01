@@ -49,7 +49,7 @@ Step 4 uses the two launch lines that Step 3 makes `review-agent` accept.
 ```python
 DEFAULT_MAX_LINES = 400
 MAX_FILE_BYTES = 1_000_000
-MAX_DIFF_BYTES = 16_000_000      # bound on the output read from one git call
+MAX_DIFF_BYTES = 16_000_000      # bound on the output of one git call and on the file content read in one run
 GIT_BUDGET_S = 90                # total for all git calls; the caller's timeout is 120
 
 class LevelError(Exception):
@@ -106,7 +106,7 @@ parse_options, collect -> LevelError; the other functions: none — internal, in
 - *Reading:* check a file's type without following links and read at most `MAX_FILE_BYTES` plus one. Split lines on `\n` only.
 - *Order:* rules 1 to 3 of spec 4.2 stop at once. Rules 4 to 8 are all evaluated, with one reason per rule.
 - *Documentation* is tested before *test file*. `docs/`, `specs/` and `odd/` count only at the repository root; the named files count in any folder. Names and extensions are case-sensitive. A documentation file is exempt from every rule except `critical_paths`, rule 3 included.
-- *Critical paths:* spec 3.5. An entry that ends in `/` may hold globs too.
+- *Critical paths:* spec 3.5. Every entry also covers what lies below it, with or without a final `/`.
 - *Words (rule 7):* split on punctuation, digits and camelCase, then compare in lower case. Words: `auth authn authz authenticate authenticated authentication authenticator authorize authorized authorization oauth oidc saml sso jwt login logout signin signup session sessions cookie cookies csrf password passwords passwd passphrase bcrypt argon credential credentials secret secrets bearer apikey permission permissions role roles rbac acl encrypt decrypt encryption crypto cipher hmac payment payments billing invoice invoices refund refunds checkout stripe paypal migration migrations migrate alembic flyway liquibase`. Adjacent pairs: `api key`, `private key`, `access key`, `sign in`, `log in`, `create table`, `alter table`, `drop table`. Path only: `token`, `tokens`.
 - *Routes (rule 8):* decorator and annotation routes (Flask, FastAPI, Spring, JAX-RS, ASP.NET), `app.` or `router.` followed by an HTTP verb or `use`, Go `Handle` and `HandleFunc`, Django `path(` and `re_path(` with a string argument, Rails `resources` and verb lines with a string path, Laravel `Route::`, `Map` plus a verb in .NET.
 - *Public declarations (rule 8):* the list of spec 4.2, at any indentation, `async def` included. A changed signature counts, since its line is both removed and added.

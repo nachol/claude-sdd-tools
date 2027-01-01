@@ -132,4 +132,13 @@ inflight:
 # usage:
 #   command_cost: '· \$(?P<cost>[0-9]+\.[0-9]+)'
 
+# Review by risk. Off by default: every review runs all six passes. Only the literal true turns
+# it on; the review of a change then runs the passes that the risk of its diff calls for. Above
+# max_lines changed lines (an integer of 1 or more, default 400) the review is full, and so it is
+# when a changed path matches a glob of critical_paths (repository-relative, default none).
+# review:
+#   by_risk: true
+#   max_lines: 400
+#   critical_paths: ["src/billing/**"]
+
 # Reserved for later versions (ignored now): gate_steps, routing

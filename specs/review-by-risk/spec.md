@@ -127,16 +127,16 @@ At `full`, and when no pass is skipped, the last line is `Pass skipped: none`.
 |-----------|------|---------|-------------|-------------|
 | `review.by_risk` | boolean | `false` | the literal `true` turns it on | review by risk |
 | `review.max_lines` | integer | `400` | 1 or more | changed lines (added plus removed, documentation not counted) above which the review is full |
-| `review.critical_paths` | list of strings | `[]` | non-empty globs | paths that force full |
+| `review.critical_paths` | list of strings | `[]` | non-empty repository-relative globs: no surrounding whitespace, no leading `/` or `./`, no `..` segment | paths that force full |
 
-A `critical_paths` entry is matched with `fnmatch.fnmatchcase` against the repository-relative path (`*` also matches `/`); an entry ending in `/` matches everything below it; a leading `**/` also matches at the root.
+A `critical_paths` entry is matched with `fnmatch.fnmatchcase` against the repository-relative path (`*` also matches `/`); every entry also matches everything below it (`src/billing` matches `src/billing/x.py`, with or without a final `/`); a leading `**/` also matches at the root.
 
 ### 3.6 Configuration Validation Rules
 
 | Check | Result |
 |-------|--------|
 | `by_risk` set to anything but `true` or `false` | the loop reports `config: invalid review.by_risk (<value>); using false` and passes no option |
-| options are not a JSON object, unknown key, `max_lines` not an integer of 1 or more, `critical_paths` not a list of non-empty strings | the script prints `full` with the reason |
+| options are not a JSON object, unknown key, `max_lines` not an integer of 1 or more, `critical_paths` not a list of non-empty strings, or an entry with surrounding whitespace, a leading `/` or `./`, or a `..` segment | the script prints `full` with the reason |
 
 ### 3.7 Configuration Logging Format
 
@@ -163,7 +163,7 @@ The diff is `git diff <base>` against the working tree (with `--no-ext-diff --no
 
 1. invalid options or baseline, or git fails;
 2. the diff is empty;
-3. a changed file is a symlink, a submodule, binary, not UTF-8, unreadable or larger than 1 MB;
+3. a changed file is a symlink, a submodule, binary, not UTF-8, unreadable or larger than 1 MB, or the content read from the changed non-documentation files totals more than 16 MB;
 4. a changed non-documentation file has an extension outside `.py .js .jsx .ts .tsx .mjs .cjs .go .java .kt .kts .rs .rb .php .c .h .cc .cpp .hpp .cs .swift .scala .sh .bash .sql .proto .graphql .gql .thrift .avsc`;
 5. the changed lines exceed `max_lines`;
 6. a path matches `critical_paths`;

@@ -29,7 +29,7 @@ No interval is given to `/loop`, so pacing is dynamic: you decide the next wakeu
 
 Per-project settings (gate commands, locks, cleanup, caps) are not arguments: they live in the [project config](#project-config).
 
-When invoked under `/loop`, pass the same arguments back verbatim in the `ScheduleWakeup` prompt (`/agentic-backlog <same args>`) so every tick runs with the same configuration.
+When invoked under `/loop`, pass the same arguments back verbatim in the `ScheduleWakeup` prompt (`/agentic-backlog <same args>`).
 
 ## Advisor Consultation Protocol
 
@@ -63,7 +63,7 @@ If the repository has no remote or `gh` is not authenticated, commits on local b
 
 ## State and sources
 
-The tick algorithm talks to the backlog only through this contract, so it is source-agnostic:
+The tick algorithm talks to the backlog only through this contract:
 
 | Operation | Meaning |
 |-----------|---------|
@@ -79,7 +79,7 @@ One more loop-managed field per item is `suite_head`: the full object id of the 
 
 ### File source
 
-- **`backlog.md`** (or `--source file:<path>`) is **human-authored input only**. Each item is a level-2 section (`## <title>`) whose first fenced `yaml` block holds `id`, `title`, `links` (optional list) and `status: ready | hold` (optional; missing = `ready`). The prose under the block is the item description. See `${CLAUDE_PLUGIN_ROOT}/templates/backlog.md`. **The loop never writes this file**, so item branches never touch it and never conflict on it.
+- **`backlog.md`** (or `--source file:<path>`) is **human-authored input only**. Each item is a level-2 section (`## <title>`) whose first fenced `yaml` block holds `id`, `title`, `links` (optional list) and `status: ready | hold` (optional; missing = `ready`). The prose under the block is the item description. See `${CLAUDE_PLUGIN_ROOT}/templates/backlog.md`. **The loop never writes this file**.
 - **Header scan.** `eligible_items()` finds items with one Grep on the backlog file, never a Read: pattern `^(## |id:|status:)`, `output_mode: content`, `-n: true`, `head_limit: 0` (the complete result; the default truncates). Lines before the first `## ` header are ignored; each `## ` header pairs with the `id:` and `status:` lines that follow it up to the next `## ` header, and this Grep result is authoritative for eligibility.
 - **Invalid item.** A `## ` header with no `id:` line before the next `## ` header is skipped without any Read and named in the tick's response text, before the Result block, as `invalid backlog item skipped: <header title> (line <n>): no id` (an item without an id has no report file, and the Result fields are pinned); it is never eligible.
 - **Dependencies.** After tick-start step 8, and again if a later fast-forward in this tick changes it, Grep the backlog file for `^\s*depends[_-]on\s*:`. On a match, a Grep error or a non-empty `dep_proposals` in `state.json`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-dependencies.md` at once, because it decides what may start.
@@ -165,6 +165,7 @@ An optional, versioned file **`agentic-backlog.yaml`** at the repository root ho
 | `merge_queue` | unset | When the key is present, whatever its value, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-merge-queue.md` right after this config: it validates the key and `conflict_keys` (ignored without `merge_queue`) and holds what changes in Steps 1–3, triage and the end of tick |
 | `max_parallel` | `1` | Integer ≥ 1, else report `config: invalid max_parallel (<value>); using 1`. Above 1, with `worker_for_one` set, or with a `worker: true` entry in `inflight`, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-parallel.md` right after this config: it delivers units in parallel |
 | `usage.command_cost` | unset | Usage log: a Python `re` with group `cost`, applied to each gate command log. Invalid: warning, unset |
+| `review` | unset | Review by risk: when set, read `${CLAUDE_PLUGIN_ROOT}/references/backlog-review.md` right after this config |
 | `version` | `1` | Config format version |
 
 Reserved keys are read by later versions and ignored now, without a warning: `gate_steps`, `routing`.

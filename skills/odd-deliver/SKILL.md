@@ -107,6 +107,14 @@ Do not run the full test cycle per step here; acceptance tests are the target an
 ### 6. Scoped Review — review-agent on this outcome's diff only
 
 1. Launch `review-agent` restricted to the files changed relative to the baseline (`git diff --name-only <baseline>` plus untracked files created by this outcome, excluding pre-existing uncommitted changes noted at startup). Tell it the scope explicitly: review only these files and this outcome's changes; do not review the rest of the codebase. Include `${CLAUDE_PLUGIN_ROOT}/references/defensive-programming.md` as its defensive baseline extension, and the **card path** (section `## 5. Contract`, including its Defensive contract blocks) as the declared contract to check the code against.
+
+   Only when the run carries the `--review-by-risk '<json>'` option, the `review-agent` launch, or its inline role, also carries these two lines, where the baseline is the sha recorded at Startup:
+
+   ```text
+   Review by risk: <json>
+   Review baseline: <the run's baseline sha>
+   ```
+
 2. Fix every finding (code and, if needed, tests) via implement-agent or test-agent as appropriate. Re-run the full test suite and the acceptance tests after fixes.
 3. If a fix requires changing the card's Contract (type, signature, public behavior), ask the user first and record the change as a **deviation**.
 
