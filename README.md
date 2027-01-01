@@ -430,6 +430,7 @@ To turn it on in the backlog loop, set `review.by_risk: true` in [`agentic-backl
 Limits:
 
 - The triggers are keyword heuristics: a risky change that uses none of the words can be rated `standard`.
+- Detection of passes 4 and 5 and of public declarations and routes uses closed lists of patterns per language. A form that is not listed is skipped by design: the pass does not run, or the line does not count as a public contract. The other `full` rules still apply.
 - `critical_paths` globs are repository-relative, with no surrounding whitespace, no leading `/` or `./` and no `..` segment; any other entry is invalid and the review is full. Every entry also covers what lies below it.
 
 **Responsibilities:**

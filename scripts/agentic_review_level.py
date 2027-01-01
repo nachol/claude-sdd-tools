@@ -142,12 +142,12 @@ CONCURRENCY_RE = re.compile(
     r"|multiprocessing|subprocess|[Cc]oncurren|[Pp]arallel|[Ss]emaphore|\bchan\b|[Cc]hannel"
     r"|goroutine|synchroniz|volatile|[Ss]ingleton|runBlocking|GlobalScope|Dispatch"
     r"|[Cc]oroutine|\bsuspend\b|Promise\b|[Ww]orker|Executor|Future\b|\bspawn|\bactor\b"
-    r"|\bArc\b|RefCell|\bstatic\b|\bglobal\b|\b[Ss]hared\b|mutable[A-Z]|@@"
+    r"|\bArc\b|RefCell|\bstatic\b|\bglobal\b|\b[Ss]hared\b|mutable[A-Z]|@@|\bflock\b"
     r"|@(?:Service|Component|Controller|RestController|Bean|Repository)\b"
     r"|Sync\(|JSON\.(?:parse|stringify)"
 )
-# Module-level mutable state and singletons. The Python and script patterns match at column 0
-# only; the Ruby one at any indentation; the Kotlin and Scala one is searched.
+# Module-level mutable state and singletons. The Python, script and Swift patterns match at
+# column 0 only; the Ruby one at any indentation; the Kotlin and Scala one is searched.
 PYTHON_STATE_RE = re.compile(
     r"[A-Za-z_]\w*[ \t]*(?::[^=]{0,200})?=[ \t]*(?:\[|\{|[\w.]{1,200}\()"
 )
@@ -155,6 +155,7 @@ SCRIPT_STATE_RE = re.compile(
     r"(?:export[ \t]+)?(?:(?:let|var)\b"
     r"|const\b[^=]{1,200}=[ \t]*(?:\[|\{|new[ \t]+(?:Weak)?(?:Map|Set|Array)\b))"
 )
+SWIFT_STATE_RE = re.compile(r"(?:(?:private|public|fileprivate|internal)[ \t]+)?var\b")
 KOTLIN_STATE_RE = re.compile(r"\b(?:var|object)\b")
 KOTLIN_STATE_EXTENSIONS = frozenset((".kt", ".kts", ".scala"))
 # A global variable, or a constant that holds a collection or a new object.
@@ -179,6 +180,11 @@ WIRING_RE = re.compile(
 # Parameter defaults that WIRING_RE does not see. An indented line of a multi-line signature,
 # matched at column 0 only; it counts when it ends in a comma.
 PARAMETER_LINE_RE = re.compile(r"[ \t]+\w{1,100}\??[ \t]*(?::[^=]{0,200})?=(?![=>])")
+# Python: an indented "name: annotation = value" line, with or without a final comma. The
+# one-line clauses "else:", "try:", "finally:" and "except:" have that shape and are left out.
+ANNOTATED_DEFAULT_RE = re.compile(
+    r"[ \t]+(?!(?:else|try|finally|except)\b)\w{1,100}[ \t]*:[ \t]*[^= \t][^=]{0,200}(?<![!<>])=(?!=)"
+)
 # JavaScript and TypeScript: "??", "||" before a literal, and a default between parentheses.
 SCRIPT_DEFAULT_RE = re.compile(
     r"\?\?"
@@ -189,7 +195,7 @@ SCRIPT_DEFAULT_RE = re.compile(
 )
 
 # The other languages with parameter defaults. A declaration cannot always be told from a
-# statement here, so some statements count too: in doubt the pass runs.
+# statement here, so some statements count too, by design.
 # Kotlin, Swift and Scala: "name: Type = value". A named argument of a call has no ":".
 TYPED_DEFAULT_RE = re.compile(r"\w[ \t]{0,20}\??:[^:;]{0,200}?(?<![!<>=])=(?![=>])")
 # PHP, C# and C++: "=" after "(" or "," ...
@@ -703,7 +709,9 @@ def _is_contract(change: Change) -> bool:
 def _has_shared_state(change: Change) -> bool:
     """Pass 4: concurrency or shared state in the post-change content or a removed line."""
     extension = os.path.splitext(change.path)[1]
-    state_re = {".py": PYTHON_STATE_RE, ".rb": RUBY_STATE_RE}.get(extension)
+    state_re = {
+        ".py": PYTHON_STATE_RE, ".rb": RUBY_STATE_RE, ".swift": SWIFT_STATE_RE,
+    }.get(extension)
     if extension in SCRIPT_EXTENSIONS:
         state_re = SCRIPT_STATE_RE
     return any(
@@ -740,6 +748,8 @@ def _has_parameter_default(line: str, extension: str) -> bool:
     if extension in (".sh", ".bash"):
         return bool(SHELL_DEFAULT_RE.search(line))
     script = extension in SCRIPT_EXTENSIONS
+    if extension == ".py" and ANNOTATED_DEFAULT_RE.match(line):
+        return True
     if script and SCRIPT_DEFAULT_RE.search(line):
         return True
     return (
@@ -953,6 +963,106 @@ SENSITIVE = "authentication, authorization, secrets, payments or migrations: "
 CONTRACT = "public contract: "
 
 
+# The example rows of spec 4.2.4: (extension, line, verdict), one verdict of one line.
+PASS4_EXAMPLES = (
+    (".py", "import threading", "run"),
+    (".py", "fcntl.flock(handle, 2)", "run"),
+    (".sh", "flock -n 9 || exit 1", "run"),
+    (".py", "CACHE = {}", "run"),
+    (".py", "    cache = {}", "skip"),
+    (".ts", "let total = 0;", "run"),
+    (".js", "const seen = new Set();", "run"),
+    (".ts", "const limit = 3;", "skip"),
+    (".swift", "var total = 0", "run"),
+    (".swift", "fileprivate var cache: [String: Int] = [:]", "run"),
+    (".swift", "    var total = 0", "skip"),
+    (".swift", "let total = 0", "skip"),
+    (".kt", "    var count = 0", "run"),
+    (".scala", "object Registry", "run"),
+    (".kt", "    val count = 0", "skip"),
+    (".rb", "  ITEMS ||= []", "run"),
+    (".rb", "$total = 0", "run"),
+    (".rb", "LIMIT = 3", "skip"),
+    (".sh", "sleep 1 &", "run"),
+    (".sh", "make && make install", "skip"),
+    (".java", "synchronized void add() {", "run"),
+    (".go", "total := 0", "run"),
+    (".c", "int total;", "run"),
+    (".cpp", "int total = 0;", "run"),
+    (".py", "session.commit()", "skip"),
+)
+PASS5_EXAMPLES = (
+    (".py", "app.use(logger)", "run"),
+    (".java", "this.pool = pool;", "run"),
+    (".rs", "let y = x.to_lowercase();", "run"),
+    (".py", "y = os.getenv(name)", "run"),
+    (".py", "def retry(times=3):", "run"),
+    (".py", "    timeout: int = 30", "run"),
+    (".py", "    retries=3,", "run"),
+    (".py", "    retries=3", "skip"),
+    (".py", "timeout: int = 30", "skip"),
+    (".ts", "const f = (a, b = 2) => a;", "run"),
+    (".js", "x = a ?? b;", "run"),
+    (".js", "if (a !== b) {", "skip"),
+    (".kt", "private fun load(n: Int = 3)", "run"),
+    (".swift", "init(retries: Int = 3)", "run"),
+    (".scala", "private class Job(n: Int = 3)", "run"),
+    (".php", "public function __construct($retries = 3)", "run"),
+    (".cs", "    int retries = 3)", "run"),
+    (".cpp", "       int b = 2);", "run"),
+    (".cs", "for (int i = 0; i < n; i++) {", "skip"),
+    (".py", "    else: x = 1", "skip"),
+    (".go", "x := 1", "skip"),
+    (".rs", "fn load(n: u32) {", "skip"),
+    (".rb", "def load(retries: 3)", "run"),
+    (".rb", "    retries: 3,", "run"),
+    (".sh", ': "${RETRIES:-3}"', "run"),
+    (".sh", 'echo "${HOME}"', "skip"),
+    (".java", "    int a = 3;", "skip"),
+    (".py", "session.commit()", "skip"),
+)
+RULE8_EXAMPLES = (
+    (".py", "@app.get('/items')", "public"),
+    (".go", 'http.HandleFunc("/items", h)', "public"),
+    (".rb", "  resources :items", "public"),
+    (".py", "    async def run(self):", "public"),
+    (".py", "class Store:", "public"),
+    (".py", "def _run():", "not public"),
+    (".rb", "private def run", "public"),
+    (".rb", "class Store", "public"),
+    (".rb", "def _run", "not public"),
+    (".go", "func (s *Store) Run() {", "public"),
+    (".go", "    Reader interface {", "public"),
+    (".go", "func run() {", "not public"),
+    (".rs", "pub(crate) fn run() {}", "public"),
+    (".rs", "fn run() {}", "not public"),
+    (".ts", "export const limit = 3;", "public"),
+    (".js", "module.exports = run;", "public"),
+    (".ts", "  public run(): void {}", "public"),
+    (".js", "  public run() {}", "not public"),
+    (".ts", "// export const limit = 3;", "not public"),
+    (".kt", "data class Item(val id: Int)", "public"),
+    (".kt", "private fun run() = 1", "not public"),
+    (".java", "  public int size;", "public"),
+    (".java", "  int size;", "not public"),
+    (".swift", "public func run()", "public"),
+    (".swift", "func run()", "not public"),
+    (".scala", "def run(): Unit", "not public"),
+    (".cs", "    public int Size;", "public"),
+    (".php", "public function run()", "public"),
+    (".cpp", " public:", "public"),
+    (".c", "int add(int a, int b);", "not public"),
+    (".sh", "run() {", "not public"),
+)
+
+
+def _check_pass_examples(examples: Sequence[Tuple[str, str, str]],
+                         verdict_of: Callable[[Sequence[Change]], str]) -> None:
+    for extension, line, verdict in examples:
+        found = verdict_of([Change("f" + extension, (), (), line)]).split(" ", 1)[0]
+        assert found == verdict, (extension, line, found)
+
+
 def _case_options_defaults(directory: str) -> None:
     assert parse_options("{}") == Options(DEFAULT_MAX_LINES, ())
     lines = _after(directory, {"a.py": PLAIN}, {"a.py": PLAIN_AFTER})
@@ -1137,6 +1247,7 @@ def _case_other_defaults(directory: str) -> None:
 
 
 def _case_normalisation_calls(directory: str) -> None:
+    _check_pass_examples(PASS5_EXAMPLES, _pass5)
     for line, extension in (
         ("let y = x.to_lowercase();", ".rs"), ("let y = x.to_ascii_uppercase();", ".rs"),
         ("let y = x.lowercased()", ".swift"), ("var y = x.ToLowerInvariant();", ".cs"),
@@ -1152,6 +1263,7 @@ def _case_normalisation_calls(directory: str) -> None:
 
 
 def _case_module_state(directory: str) -> None:
+    _check_pass_examples(PASS4_EXAMPLES, _pass4)
     for extension, signature in (
         (".kt", "object Registry {"), (".kt", "    var n = 0"), (".kts", "companion object {"),
         (".scala", "object Registry"), (".scala", "  private[this] var n = 0"),
@@ -1170,6 +1282,8 @@ def _case_module_state(directory: str) -> None:
 
 def _case_leading_tokens(directory: str) -> None:
     """A public declaration is found after a decorator, attribute, modifier or comment."""
+    for extension, line, verdict in RULE8_EXAMPLES:
+        assert _is_public_line(line, extension) == (verdict == "public"), (extension, line)
     for line, extension in (
         ("#[inline] pub fn run() {}", ".rs"), ("@Injectable() export class A {}", ".ts"),
         ("@dec() module.exports = a;", ".js"), ("/** @internal */ export function f() {}", ".ts"),

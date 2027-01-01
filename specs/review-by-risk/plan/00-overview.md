@@ -33,7 +33,7 @@ Step 4 uses the two launch lines that Step 3 makes `review-agent` accept.
 - Eval command: `claude plugin eval . --case review-level-report --model claude-sonnet-5-6 --ablation none --runs 1 --trust-plugin --no-publish --scaffold --threshold 1 --keep-temp`.
 - Scripts: Python 3.8 syntax, standard library only, run with `python3 -I -B`. Each function docstring has Validates / Fails with / Invariants, as in the other helpers.
 - Do not edit `agentic-backlog.yaml`, `backlog.md`, `.claude-plugin/plugin.json` or `CORE_CEILING_BYTES`.
-- In doubt between two readings of a level rule, take the one that gives more passes.
+- In doubt, more passes, for input the script cannot read or classify (an unreadable file, an unknown language, a git failure, invalid options or baseline). This is not a rule for reading the detection lists of spec 4.2, which are closed.
 - The dash in an output line or a label is an em dash (U+2014).
 
 ---
@@ -107,11 +107,11 @@ parse_options, collect -> LevelError; the other functions: none — internal, in
 - *Order:* rules 1 to 3 of spec 4.2 stop at once. Rules 4 to 8 are all evaluated, with one reason per rule.
 - *Documentation* is tested before *test file*. `docs/`, `specs/` and `odd/` count only at the repository root; the named files count in any folder. Names and extensions are case-sensitive. A documentation file is exempt from every rule except `critical_paths`, rule 3 included.
 - *Critical paths:* spec 3.5. Every entry also covers what lies below it, with or without a final `/`.
-- *Words (rule 7):* split on punctuation, digits and camelCase, then compare in lower case. Words: `auth authn authz authenticate authenticated authentication authenticator authorize authorized authorization oauth oidc saml sso jwt login logout signin signup session sessions cookie cookies csrf password passwords passwd passphrase bcrypt argon credential credentials secret secrets bearer apikey permission permissions role roles rbac acl encrypt decrypt encryption crypto cipher hmac payment payments billing invoice invoices refund refunds checkout stripe paypal migration migrations migrate alembic flyway liquibase`. Adjacent pairs: `api key`, `private key`, `access key`, `sign in`, `log in`, `create table`, `alter table`, `drop table`. Path only: `token`, `tokens`.
-- *Routes (rule 8):* decorator and annotation routes (Flask, FastAPI, Spring, JAX-RS, ASP.NET), `app.` or `router.` followed by an HTTP verb or `use`, Go `Handle` and `HandleFunc`, Django `path(` and `re_path(` with a string argument, Rails `resources` and verb lines with a string path, Laravel `Route::`, `Map` plus a verb in .NET.
-- *Public declarations (rule 8):* the list of spec 4.2, at any indentation, `async def` included. A changed signature counts, since its line is both removed and added.
-- *Pass 4 text:* spec 4.2 and `references/review-pass-4.md`, blocking calls on the event loop included. Module-level mutable state is a column-0 assignment of a list, dict, set or constructor call in Python, and a top-level `let`, `var` or collection in JavaScript and TypeScript. The Go, C and C++ rule covers `.go .c .h .cc .cpp .hpp`.
-- *Pass 5 text:* spec 4.2 and `references/review-pass-5.md`; trim, strip, lower-case, upper-case and split calls are input normalisation.
+- *Words (rule 7):* split on punctuation, digits and camelCase, and also take each unsplit run of letters, then compare in lower case. Words: `auth authn authz authenticate authenticated authentication authenticator authorize authorized authorization oauth oidc saml sso jwt login logout signin signup session sessions cookie cookies csrf password passwords passwd passphrase bcrypt argon credential credentials secret secrets bearer apikey permission permissions role roles rbac acl encrypt decrypt encryption crypto cipher hmac payment payments billing invoice invoices refund refunds checkout stripe paypal migration migrations migrate alembic flyway liquibase`. Adjacent pairs: `api key`, `private key`, `access key`, `sign in`, `log in`, `create table`, `alter table`, `drop table`. Path only: `token`, `tokens`.
+- *Routes and public declarations (rule 8):* exactly the patterns and per-extension conditions of spec 4.2.3. A changed declaration line counts, since it is both removed and added.
+- *Pass 4:* exactly the patterns, extensions and pointer rule of spec 4.2.1.
+- *Pass 5:* exactly the patterns and per-extension conditions of spec 4.2.2.
+- The lists are closed: a form they do not match is not detected, by design. Every example row of spec 4.2.4 is an assertion of the self-test, inside the cases below.
 - Use only regular expressions without nested quantifiers: a line can be 1 MB long.
 - *Self-test:* prints `<case>: ok` or `<case>: FAILED <detail>` per case, then `cases: <n>, failed: <m>`. It builds temporary git repositories with an isolated git configuration and no inherited `GIT_*` variable. The bench cases find `bench/diffs/` from the script's own path, commit `base/`, then copy `after/` over it: a file absent from `after/` is unchanged.
 - *Case names* (Step 5 pins them):
@@ -334,7 +334,7 @@ Pinned by: `check_review_level_contract` (the three README config rows).
 Text rules: (`README.md`)
 - Config table: one row per key of spec 3.5, after the `usage.command_cost` row, with the default and what an invalid value does.
 - `review-agent` section: the two levels, what runs at each, the level block, how to turn the option on, and that it is off by default.
-- The same section states the limits: the triggers are keyword heuristics, and `critical_paths` globs are repository-relative with no leading `/`.
+- The same section states the limits: the triggers are keyword heuristics, forms not listed in spec 4.2 are skipped by design, and `critical_paths` globs are repository-relative with no leading `/`.
 - The signatures of both agentic delivery skills show the option.
 - Repository tree: the new script, and `backlog-review.md` if the tree lists the other backlog references.
 - Development section, Lint entry: the new contract in one clause.
