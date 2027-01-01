@@ -45,3 +45,7 @@ cleanup:
 
 ci:
   watch_timeout_s: 540
+
+# Under /loop, a batch of one unit is also delivered by a sub-agent, so the delivery does not grow
+# the loop's own context.
+worker_for_one: true
