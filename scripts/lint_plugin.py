@@ -7123,6 +7123,9 @@ RL_PINS: Tuple[Tuple[str, str, str], ...] = (
     (RL_AGENT, "combined inline line",
      "`Inline pass: 1, 2, 3 — worker unavailable: <reason>`"),
     (RL_AGENT, "script-failure reason", "the reason is `level script failed`"),
+    (RL_AGENT, "no-baseline reason",
+     "your launch has no `Review baseline:` line: do not run the script; the reason is "
+     "`no review baseline`"),
     (RL_AGENT, "Review level label", "\nReview level: <standard|full>\n"),
     (RL_AGENT, "Level reason label", "\nLevel reason: <one line per reason>\n"),
     (RL_AGENT, "Passes run label", "\nPasses run: <numbers>\n"),
@@ -7140,6 +7143,8 @@ RL_PINS: Tuple[Tuple[str, str, str], ...] = (
     (RL_REFERENCE, "option name", "`--review-by-risk '<json>'`"),
     (RL_REFERENCE, "invalid-value line",
      "`config: invalid review.by_risk (<value>); using false`"),
+    (RL_REFERENCE, "non-mapping line",
+     "A `review` that is not a mapping gets the same line, with that value"),
     *((rel, label, text) for rel in RL_DELIVERY_SKILLS for label, text in (
         ("Review by risk line", "\nReview by risk: <json>\n"),
         ("Review baseline line", "\nReview baseline: <the run's baseline sha>\n"))),

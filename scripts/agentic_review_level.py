@@ -179,6 +179,28 @@ SCRIPT_DEFAULT_RE = re.compile(
     r"(?:=>|\{)"
 )
 
+# The other languages with parameter defaults. A declaration cannot always be told from a
+# statement here, so some statements count too: in doubt the pass runs.
+# Kotlin, Swift and Scala: "name: Type = value". A named argument of a call has no ":".
+TYPED_DEFAULT_RE = re.compile(r"\w[ \t]{0,20}\??:[^:;]{0,200}?(?<![!<>=])=(?![=>])")
+# PHP, C# and C++: "=" after "(" or "," ...
+PAREN_DEFAULT_RE = re.compile(r"[(,][^(),=;]{0,200}(?<![!<>=+\-*/.%&|^])=(?![=>])")
+# ... or, one parameter per line, a line with "=" that does not end in ";" ...
+OPEN_DEFAULT_RE = re.compile(r"[^=;]{0,300}(?<![!<>=+\-*/.%&|^])=(?![=>])")
+# ... or that closes a parenthesis it did not open.
+CLOSING_DEFAULT_RE = re.compile(
+    r"(?<![!<>=+\-*/.%&|^])=(?![=>])[^();=]{0,200}\)[ \t]{0,20};"
+)
+LOOP_OR_BRANCH_RE = re.compile(r"[ \t}]*(?:for|foreach|while|if|elseif|else)\b")
+# Ruby: positional and keyword defaults of a "def", or a keyword default on its own line.
+RUBY_DEFAULT_RE = re.compile(
+    r"\bdef[ \t]+[\w.?!]{1,100}[ \t(][^#]{0,200}?(?:=|\w:[ \t]{0,20}[^ \t,):])"
+    r"|^[ \t]+\w{1,100}:[ \t]{0,20}[^ \t,#][^#]{0,200},[ \t]{0,20}(?:#|$)"
+)
+SHELL_DEFAULT_RE = re.compile(r"\$\{\w{1,100}:?[-=]")
+TYPED_EXTENSIONS = frozenset((".kt", ".kts", ".swift", ".scala"))
+STATEMENT_EXTENSIONS = frozenset((".php", ".cs", ".cc", ".cpp"))
+
 PASS4_SKIP = "skip — no concurrency or shared state in the changed files"
 PASS5_SKIP = "skip — no wiring, default or normalisation code in the changed files"
 
@@ -677,7 +699,20 @@ def _pass4(reviewable: Sequence[Change]) -> str:
 
 
 def _has_parameter_default(line: str, extension: str) -> bool:
-    """Pass 5: a parameter or fallback default of Python, JavaScript or TypeScript."""
+    """Pass 5: a parameter or constructor default, or a JavaScript or shell fallback."""
+    if extension in TYPED_EXTENSIONS:
+        return bool(TYPED_DEFAULT_RE.search(line))
+    if extension in STATEMENT_EXTENSIONS:
+        if CLOSING_DEFAULT_RE.search(line):
+            return True
+        if LOOP_OR_BRANCH_RE.match(line):
+            return False
+        return bool(PAREN_DEFAULT_RE.search(line)
+                    or (OPEN_DEFAULT_RE.match(line) and not line.rstrip().endswith(";")))
+    if extension == ".rb":
+        return bool(RUBY_DEFAULT_RE.search(line))
+    if extension in (".sh", ".bash"):
+        return bool(SHELL_DEFAULT_RE.search(line))
     script = extension in SCRIPT_EXTENSIONS
     if script and SCRIPT_DEFAULT_RE.search(line):
         return True
@@ -1033,6 +1068,48 @@ def _case_parameter_defaults(directory: str) -> None:
         assert not _has_parameter_default(line, extension), line
 
 
+def _case_other_defaults(directory: str) -> None:
+    """A default in an unchanged signature runs pass 5 in the other languages that have them."""
+    for path, signature in (
+        ("a.php", "public function __construct($retries = 3)"),
+        ("b.php", "public function __construct(\n    private int $retries = 3\n)"),
+        ("a.kt", "private fun _f(n: Int = 3)"),
+        ("a.kts", "class _A(\n    val n: Int = 3,\n)"),
+        ("a.cs", "private _A(int retries = 3)"),
+        ("b.cs", "private void F(\n    int retries = 3)"),
+        ("a.swift", "init(retries: Int = 3)"),
+        ("a.scala", "private class _A(n: Int = 3)"),
+        ("a.cpp", "void f(int a,\n       int b = 2);"),
+        ("a.rb", "def self._f(a = 1)"),
+        ("b.rb", "def _f(retries: 3)"),
+        ("a.sh", ": \"${RETRIES:-3}\""),
+    ):
+        # The changed line must not look like a default itself.
+        before, after = signature + "\n    return a + 1;\n", signature + "\n    return a + 2;\n"
+        _expect_standard(
+            _after(directory, {path: before}, {path: after}),
+            "", "run — wiring, default or normalisation code in " + path,
+        )
+    for line, extension in (
+        ("public function __construct($retries = 3)", ".php"),
+        ("    private int $retries = 3", ".php"), ("private _A(int retries = 3)", ".cs"),
+        ("    int retries = 3)", ".cs"), ("       int b = 2);", ".cpp"),
+        ("private def _f(n: => Int = 3)", ".scala"), ("private fun _f(n: Int = 3)", ".kt"),
+        ("def self._f(a = 1)", ".rb"), ("def _f(retries: 3)", ".rb"),
+        ("    retries: 3,", ".rb"), (': "${RETRIES:-3}"', ".sh"),
+    ):
+        assert _has_parameter_default(line, extension), line
+    for line, extension in (
+        ("    return $this->a + 2;", ".php"), ("    return a + 2;", ".cs"),
+        ("    $a = $b + 1;", ".php"), ("for ($i = 0; $i < $n; $i++) {", ".php"),
+        ("if ($a <= $b) {", ".php"), ("    run(n = 3)", ".kt"), ("    val n = 3", ".kt"),
+        ("    var n: Int", ".swift"), ("for (int i = 0; i < n; i++) {", ".cs"),
+        ("    x = f(a);", ".cpp"), ("    run(x);", ".cs"), ("def _f(a)", ".rb"),
+        ('echo "${HOME}"', ".sh"), ("    int a = 3", ".java"),
+    ):
+        assert not _has_parameter_default(line, extension), line
+
+
 def _case_max_lines(directory: str) -> None:
     sha = _repo(directory, {"a.py": PLAIN})
     _write({"a.py": PLAIN_AFTER, "README.md": "x\n" * 9})
@@ -1280,6 +1357,7 @@ CASES: Dict[str, Callable[[str], None]] = {
             {"a.py": "_y.strip()\n" + PLAIN_AFTER}, "skip", "run",
         ),
         _case_parameter_defaults,
+        _case_other_defaults,
     ),
     "passes-skip": _standard_case(
         {"a.py": PLAIN}, {"a.py": PLAIN_AFTER}, PASS4_SKIP, PASS5_SKIP,
