@@ -35,6 +35,18 @@ The toolkit is **polyglot**: skills and agents adapt to the project's language a
                                                  └────────────┘
 ```
 
+## What's new in 1.10.0
+
+These are the changes since 1.9.0. The release is tagged `v1.10.0` on `main`.
+
+- **Gate script.** Step 2 of the quality gate (lint and tests) now runs as `scripts/agentic_gate.py` instead of written instructions.
+- **One worker for a batch of one.** Opt-in `worker_for_one` delivers a single unit in a sub-agent under `/loop`, so the delivery does not grow the loop's own context. See [Parallel delivery](#parallel-delivery-optional).
+- **Gate failure causes.** The usage log records one cause class for each gate failure.
+- **Cheaper launches.** Every agent declares its tools, the review passes run in restricted workers that get their material by reference, and ODD delivery skips the backlog consultation when it proposes no change.
+- **Plan and card rules.** Plans and outcome cards state rules instead of full file text.
+- **Shared skill sections.** The consultation protocol, the escalation brief and scoped verification are reference files, so a skill no longer reads another whole skill for one section.
+- **Benchmark.** `bench/` compares ways of delivering the same tasks, for maintainers of this plugin.
+
 ## What's new in 1.9.0
 
 These are the changes since 1.8.0. The release is tagged `v1.9.0` on `main`.
