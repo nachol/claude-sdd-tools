@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Benchmark harness (cards O-02 to O-05, O-08 to O-10 and O-13): deliver one task or review one
 diff with one arm, one or more times within a maximum, report the results, check the tasks
-without a session, and estimate what a run is likely to cost.
+without a session, estimate what a run is likely to cost, and add the figures of one plugin
+commit to the benchmark history.
 
 Usage:
     bench.py run --arm <id> (--task <id> | --diff <id>) --max-spend <usd>
@@ -11,6 +12,8 @@ Usage:
     bench.py estimate --usage <file>
                       [--price <model>=<input>,<output>,<cache read>,<cache write>]...
                       [--plain-run <usd>]
+    bench.py history --plugin-version <x.y.z> [--plugin-commit <40 hex>] [--results-dir <dir>]
+                     [--history <file>]
 
 `estimate` calls no CLI and writes nothing. Prices are US$ per million tokens.
 
@@ -55,6 +58,7 @@ ENDS = ("finished", "error", "budget", "no-result", "timeout")
 NOT_CHECKED = "not checked"
 DELIVERABLES = ("workspace", "state-branch")     # of an arm
 STATE_MAX_BYTES = 1048576
+HISTORY_MAX_BYTES = 1048576
 FIX_PASS_STAGE = "fix-pass"
 USAGE_MAX_BYTES = 1048576       # the bound of STATE_MAX_BYTES: a bounded read of a workspace file
 HIDDEN_DIR = "hidden_tests"
@@ -101,6 +105,19 @@ _STARTED_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
 _STARTED_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _COMMIT_PATTERN = r"[0-9a-f]{40}"
 _PLUGIN_VERSION_PATTERN = r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}"
+_NO_DATA = "no data"
+_HISTORY_HEADER = (
+    "# Benchmark history\n"
+    "\n"
+    "One row per plugin commit, added by `bench.py history`.\n"
+    "\n"
+    "| Date | Plugin | Commit | Models | Tasks run | Accepted | In review | Hidden tests "
+    "| Cost per accepted (US$) | Median wall (s) | Fix passes | Seeded caught |\n"
+    "|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+# One row without its "\n"; the group is the commit.
+_HISTORY_ROW_PATTERN = (
+    r"\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| " + _PLUGIN_VERSION_PATTERN + r" \| (" + _COMMIT_PATTERN
+    + r")" + r" \| [^|\r\n]+" * 9 + r" \|")
 _OTHER_MODEL = "other"
 _CONTAMINATED = "contaminated"
 _CLEAN = "clean"
@@ -137,7 +154,8 @@ _PRICE_PATTERN = r"[0-9]{1,5}(\.[0-9]{1,4})?"
 
 
 class BenchError(Exception):
-    """Invalid input. The message has no value taken from a file and no absolute path."""
+    """Invalid input. The message has no value taken from a file and no absolute path; the one
+    exception is that `history` names plugin commit ids."""
 
 
 class Arm(NamedTuple):
@@ -221,7 +239,8 @@ def _is_text_argument(value: object) -> bool:
 def _path_check(what: str) -> Iterator[None]:
     """Turn a path that cannot be examined into a BenchError that names `what`, not the path.
 
-    Only for checks made before the session or by `report`: a BenchError means nothing was spent.
+    Only for checks made before the session, by `report` or by `history`: a BenchError means nothing
+    was spent.
     """
     try:
         yield
@@ -2087,6 +2106,178 @@ def _report(options: argparse.Namespace) -> int:
     return 0
 
 
+# -- history -------------------------------------------------------------------------------
+
+
+def _select_history(results: List[Dict[str, object]], version: str,
+                    commit: Optional[str]) -> List[Dict[str, object]]:
+    """The counted results of plugin `version`, and of `commit` when it is not None.
+
+    Validates:  none — internal, results come from parse_result; version and commit are checked
+                by _history
+    Fails with: no selected result, or two or more plugin commits -> BenchError
+    Invariants: pure; the result is not empty and has one plugin_commit
+    """
+    selected = [result for result in results
+                if result["plugin_commit"] is not None and result["plugin_version"] == version
+                and (commit is None or result["plugin_commit"] == commit)
+                and _counted(result) == "yes"]
+    if not selected:
+        raise BenchError("no counted result matches the plugin version and commit")
+    commits = sorted({str(result["plugin_commit"]) for result in selected})
+    if len(commits) > 1:
+        raise BenchError("the results have more than one plugin commit: %s; choose one with "
+                         "--plugin-commit" % ", ".join(commits))
+    return selected
+
+
+def _history_row(selected: List[Dict[str, object]], version: str) -> str:
+    """The row of the history for the selected results, without its "\\n".
+
+    Validates:  none — internal, inputs validated by _select_history
+    Fails with: never fails
+    Invariants: pure, no clock; changes no result; the line matches _HISTORY_ROW_PATTERN
+    """
+    # The figure functions group by arm, and a row takes the results of every arm together.
+    pooled = [dict(result, arm="all") for result in selected]
+    delivery = [result for result in pooled if result["kind"] == "task"]
+    figures = arm_figures(delivery).get("all")
+    reviews = review_figures(pooled).get("all")
+    models = sorted({str(name) for result in selected for name in result["models"]})
+    accepted = 0
+    in_review = hidden = cost = wall = fix_passes = seeded = _NO_DATA
+    if figures is not None:
+        accepted = figures["accepted"]
+        if all(result["unit_status"] is not None for result in delivery):
+            in_review = str(sum(result["unit_status"] == "in-review" for result in delivery))
+        if figures["hidden_passed"] is not None:
+            hidden = "%d/%d" % (figures["hidden_passed"], figures["hidden_total"])
+        per_accepted = cost_per_accepted(figures)
+        if per_accepted is not None:
+            cost = _money(per_accepted)
+        with localcontext() as context:
+            # As in render_report: the default context fails on a very large wall.
+            context.prec, context.Emax, context.Emin = MAX_PREC, MAX_EMAX, MIN_EMIN
+            median = Decimal(repr(figures["wall"])).quantize(_TENTH, rounding=ROUND_HALF_UP)
+            wall = format(median, "f")
+        if figures["fix_passes"] is not None:
+            fix_passes = str(figures["fix_passes"])
+    # A run that was not reviewed would make the sum look whole when it is not.
+    if reviews is not None and reviews["not_reviewed"] == 0:
+        seeded = "%d/%d" % (reviews["caught"], reviews["seeded"])
+    cells = (
+        max(str(result["started_at"]) for result in selected)[:10],
+        version,
+        str(selected[0]["plugin_commit"]),
+        ", ".join(models) or _NO_DATA,
+        str(len(delivery)),
+        str(accepted),
+        in_review,
+        hidden,
+        cost,
+        wall,
+        fix_passes,
+        seeded,
+    )
+    return "| %s |" % " | ".join(cells)
+
+
+def _read_history(path: Path) -> Optional[bytes]:
+    """The bytes of the history file, or None when it is missing.
+
+    Validates:  path -> existing folder; missing, or a regular file that is not a link, at most
+                HISTORY_MAX_BYTES, UTF-8, exact header, then only rows
+    Fails with: any difference, or a file that cannot be read -> BenchError
+    Invariants: read-only
+    """
+    with _path_check("--history"):
+        if not path.parent.is_dir():
+            raise BenchError("the folder of --history does not exist")
+        # Looked at before the open: a link is refused, and opening a pipe would block.
+        if not path.is_symlink() and not os.path.lexists(str(path)):
+            return None
+        if path.is_symlink() or not path.is_file():
+            raise BenchError("--history is not a regular file")
+        with path.open("rb") as handle:
+            data = handle.read(HISTORY_MAX_BYTES + 1)
+    invalid = "--history is not a benchmark history"
+    header = _HISTORY_HEADER.encode("utf-8")
+    if len(data) > HISTORY_MAX_BYTES or not data.startswith(header):
+        raise BenchError(invalid)
+    try:
+        rows = data[len(header):].decode("utf-8")
+    except UnicodeDecodeError:
+        raise BenchError(invalid) from None
+    if rows:
+        # split, not splitlines: only "\n" ends a row.
+        lines = rows.split("\n")
+        if lines.pop() != "" or not all(re.fullmatch(_HISTORY_ROW_PATTERN, line)
+                                        for line in lines):
+            raise BenchError(invalid)
+    return data
+
+
+def _write_history(path: Path, data: bytes) -> None:
+    """Replace the file at `path` with `data`, through `<path>.tmp`.
+
+    Validates:  none — internal, data is built by _history
+    Fails with: OSError of any step -> BenchError "the history cannot be written"
+    Invariants: the file is replaced whole or not changed; a temporary file it created is not left
+    """
+    created = False
+    try:
+        temporary = path.with_name(path.name + ".tmp")
+        with temporary.open("xb") as handle:
+            created = True
+            handle.write(data)
+        os.replace(str(temporary), str(path))
+        created = False
+    except OSError:
+        raise BenchError("the history cannot be written") from None
+    finally:
+        # Also after an interrupt: a temporary file that stays would refuse every later call.
+        if created:
+            # The failed write is what gets reported, whether or not the removal works.
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+
+
+def _history(options: argparse.Namespace) -> int:
+    """Add the row of one plugin commit to the history file.
+
+    Validates:  --plugin-version and --plugin-commit -> their patterns; --results-dir -> a
+                readable folder whose *.json files all pass parse_result; --history ->
+                _read_history
+    Fails with: invalid input, a commit that has a row, or a failed write -> BenchError
+    Invariants: calls no model and no CLI; reads no clock; old bytes are a prefix of the new file
+    """
+    version, commit = options.plugin_version, options.plugin_commit
+    if not re.fullmatch(_PLUGIN_VERSION_PATTERN, version):
+        raise BenchError("--plugin-version must be <x.y.z>")
+    if commit is not None and not re.fullmatch(_COMMIT_PATTERN, commit):
+        raise BenchError("--plugin-commit must be 40 lowercase hex characters")
+    results_dir = Path(options.results_dir)
+    with _path_check("--results-dir"):
+        entries = sorted(results_dir.iterdir())
+    paths = [path for path in entries if path.name.endswith(".json")]
+    results = [result for _, result in _read_inputs(paths, ".json", "result file", parse_result)]
+    selected = _select_history(results, version, commit)
+    row = _history_row(selected, version)
+    path = Path(options.history)
+    old = _read_history(path)
+    if old is None:
+        old = _HISTORY_HEADER.encode("utf-8")
+    chosen = str(selected[0]["plugin_commit"])
+    # Every line after the header is a row; the header matches no row pattern.
+    for line in old.decode("utf-8").split("\n"):
+        match = re.fullmatch(_HISTORY_ROW_PATTERN, line)
+        if match is not None and match.group(1) == chosen:
+            raise BenchError("the history already has a row for commit " + chosen)
+    _write_history(path, old + (row + "\n").encode("utf-8"))
+    print("history: added %s %s" % (version, chosen[:7]))
+    return 0
+
+
 # -- estimate ------------------------------------------------------------------------------
 
 # A figure of one row, or of the workflow run: (median, minimum, maximum).
@@ -2626,7 +2817,8 @@ class _Parser(argparse.ArgumentParser):
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="bench.py", allow_abbrev=False,
                      description="Run a benchmark task, report the results, check the "
-                                 "tasks, or estimate the cost of a run.")
+                                 "tasks, estimate the cost of a run, or add a row to the "
+                                 "benchmark history.")
     commands = parser.add_subparsers(dest="command", metavar="command", required=True)
 
     run = commands.add_parser("run", allow_abbrev=False,
@@ -2670,6 +2862,14 @@ def _parser() -> argparse.ArgumentParser:
                                "per million tokens; once per model")
     estimate.add_argument("--plain-run", help="the cost of a plain run, in US$")
     estimate.set_defaults(handler=_estimate)
+
+    history = commands.add_parser("history", allow_abbrev=False,
+                                  help="add the figures of one plugin commit to the history")
+    history.add_argument("--plugin-version", required=True, help="<x.y.z>")
+    history.add_argument("--plugin-commit", help="take only the results of this commit")
+    history.add_argument("--results-dir", default=str(_HERE / "results"))
+    history.add_argument("--history", default=str(_HERE / "history.md"))
+    history.set_defaults(handler=_history)
     return parser
 
 
