@@ -35,6 +35,16 @@ The toolkit is **polyglot**: skills and agents adapt to the project's language a
                                                  └────────────┘
 ```
 
+## What's new in 1.11.0
+
+These are the changes since 1.10.0. The release is tagged `v1.11.0` on `main`.
+
+- **Review by risk.** Opt-in `review.by_risk` runs the review passes that a change's risk asks for instead of all six. See [review-agent](#review-agent).
+- **Narrower re-gates.** Opt-in `commands.affected_cases.since_last_pass` runs only the cases affected since the unit's last passing test run. Known limit: after a failed or `infra` run, the retry can skip a case that only files merged from the default branch affect.
+- **Gate ignores Python caches.** Untracked Python bytecode no longer blocks the gate.
+- **Benchmark history.** `bench.py history` keeps one row per plugin commit in [`bench/history.md`](bench/history.md), with a fixed measurement for each release.
+- **Eval coverage.** The lint lists the plugin files that no smoke case declares.
+
 ## What's new in 1.10.0
 
 These are the changes since 1.9.0. The release is tagged `v1.10.0` on `main`.
