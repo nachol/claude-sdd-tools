@@ -1,5 +1,7 @@
 # Measurements — cheaper merge-queue eval cases
 
+## Series 1 (revision 1 of the spec, closed)
+
 ## Baseline and bounds
 
 Per case: the last 14 runs before this change, 13 of them passed.
@@ -32,3 +34,17 @@ Attempt 2 was not run. It may change only the second and third added paragraphs 
 ## Outcome
 
 `BLOCKED`. Neither case met its bound, so the added paragraphs are not shown to make a case cheaper. SC-5 is shown by the gate's cost lines, not here.
+
+## Series 2 (revision 2 of the spec)
+
+Rule: mean of exactly 3 runs of `backlog-merge-queue` at most US$0.4694 (baseline mean 0.4894), each run 36/36 and with the read list of spec 3.5. Run id `2027-01-02T11-26-14-679Z`, 3 runs, content: the prompt of attempt 1.
+
+| Run | Cost (US$) | Graders | Skill | Read list | Output tokens | Thinking tokens |
+|-----|------------|---------|-------|-----------|---------------|-----------------|
+| 1 | 0.4659 | 36/36 | yes | yes | 19730 | 14433 |
+| 2 | 0.4619 | 36/36 | yes | yes | 21520 | 15571 |
+| 3 | 0.4374 | 36/36 | yes | yes | 18651 | 13125 |
+
+Each run also read `backlog-pr-servicing.md`, `backlog-rest-fallbacks.md` and `consultation-protocol.md`.
+
+**Outcome: `backlog-merge-queue` is cheaper.** Mean US$0.4551, US$0.0343 below the baseline mean. `backlog-merge-queue-gitlab` is restored to `main` with no paid run. Spent on new runs: US$1.3652 of US$5.00, the gate's run not included.
