@@ -2662,6 +2662,570 @@ def case_report_write_fails(case: Case) -> None:
     check(not out.exists(), "a partial report is left")
 
 
+# -- the history of the benchmark (P400-bench-history) ----------------------------------------
+
+HISTORY_HEAD = (
+    "# Benchmark history\n"
+    "\n"
+    "One row per plugin commit, added by `bench.py history`.\n"
+    "\n"
+    "| Date | Plugin | Commit | Models | Tasks run | Accepted | In review | Hidden tests "
+    "| Cost per accepted (US$) | Median wall (s) | Fix passes | Seeded caught |\n"
+    "|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+HISTORY_COMMIT = "abcdef0111111111111111111111111111111111"     # the commit of `make_result`
+OTHER_COMMIT = "fedcba9222222222222222222222222222222222"
+# The row of one `history_task(FIRST_RUN)`.
+HISTORY_BASE_ROW = (
+    "| 2026-01-01 | 9.9.9 | abcdef0111111111111111111111111111111111 "
+    "| claude-stub-1, claude-stub-2[1m] | 1 | 1 | 0 | 2/2 | 0.42 | 12.3 | 1 | no data |\n")
+# A valid row of an earlier version, of a commit that no result file of a case has.
+HISTORY_OLD_ROW = (
+    "| 2025-12-31 | 1.0.0 | 0000000000000000000000000000000000000000 "
+    "| claude-old | 2 | 1 | no data | 3/4 | 1.00 | 7.0 | no data | 1/2 |\n")
+HISTORY_INVALID = "bench: --history is not a benchmark history"
+HISTORY_UNWRITABLE = "bench: the history cannot be written"
+HISTORY_NOT_FILE = "bench: --history is not a regular file"
+HISTORY_NO_MATCH = "bench: no counted result matches the plugin version and commit"
+
+
+def history_run(number: int) -> str:
+    return "20260101T00%02d00Z-%08x" % (number, number)
+
+
+def history_task(run: str, **changes: Any) -> Dict[str, Any]:
+    """A counted delivery result that has every figure."""
+    values: Dict[str, Any] = {"contamination": "clean", "deliverable": "workspace",
+                              "route": "SDD", "unit_status": "done", "fix_passes": 1}
+    values.update(changes)
+    return make_result(run, **values)
+
+
+def history_review(run: str, caught: Optional[Tuple[str, ...]] = ("a",), seeded: int = 2,
+                   **changes: Any) -> Dict[str, Any]:
+    """A counted review result; `caught` None means that it was not reviewed."""
+    changes.setdefault("contamination", "clean")
+    return make_review_result(run, DIFF_ID, seeded, caught,
+                              None if caught is None else 0, **changes)
+
+
+def history_folder(folder: Path, *results: Dict[str, Any]) -> Path:
+    folder.mkdir()
+    for data in results:
+        write(folder / (data["run"] + ".json"), json.dumps(data))
+    return folder
+
+
+def history_call(case: Case, results: Path, history: Path, *extra: str,
+                 version: str = "9.9.9", bench: Optional[Path] = None) -> Done:
+    """`history` with no --cli: the only `claude` on PATH is the stub."""
+    return case.call(["history", "--plugin-version=" + version, "--results-dir", str(results),
+                      "--history", str(history), *extra], bench=bench, cli=None)
+
+
+def history_added(done: Done, line: str = "history: added 9.9.9 abcdef0\n") -> None:
+    check(done.code == 0, f"history exit {done.code}, want 0: {last_line(done.err)}")
+    equal(done.out, line, "stdout")
+    equal(done.err, "", "stderr")
+
+
+def history_bytes(path: Path, want: bytes, what: str) -> None:
+    check(path.is_file(), f"{what}: no history file")
+    got = path.read_bytes()
+    check(got == want, f"{what}: the history is not as expected; its end is {got[-300:]!r}, "
+                       f"want {want[-300:]!r}")
+
+
+def history_listing(folder: Path) -> List[Tuple[str, str, bytes]]:
+    """Every entry of `folder`, with the bytes of each regular file: what a refusal keeps."""
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in sorted(folder.iterdir()):
+        if path.is_symlink():
+            found.append((path.name, "link", os.readlink(str(path)).encode("utf-8")))
+        elif path.is_file():
+            found.append((path.name, "file", path.read_bytes() if os.access(str(path), os.R_OK)
+                          else b""))
+        else:
+            found.append((path.name, "other", b""))
+    return found
+
+
+def history_refused(case: Case, what: str, line: str, history: Path,
+                    run: Callable[[], Done]) -> None:
+    """Exit 2, exactly `line`, no path of the case, nothing new and nothing changed."""
+    before = history_listing(history.parent)
+    existed = history.parent.exists()
+    done = run()
+    got = case.rejected(done, what)
+    equal(got, line, f"{what}: message")
+    check(str(case.root) not in done.err, f"{what}: the message holds a path of the case")
+    check(history_listing(history.parent) == before and history.parent.exists() == existed,
+          f"{what}: the folder of the history was changed")
+
+
+def case_history_row(case: Case) -> None:
+    def delivery(number: int, **changes: Any) -> Dict[str, Any]:
+        return history_task(history_run(number), **changes)
+
+    def model(*names: str) -> Dict[str, Any]:
+        values = {"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3,
+                  "cache_creation_tokens": 4, "cost_usd": 0.1}
+        return {name: dict(values) for name in names}
+
+    # One task run three times in one arm, one run of another arm and two review runs. The
+    # latest date is in the first file. The median of 5.0, 12.2, 12.3 and 40.0 is the exact tie
+    # 12.25. Cost: 1.05 over 3 accepted. The figures of the review runs are not delivery ones.
+    selected = [
+        delivery(1, arm="current", started_at="2026-03-05T23:59:59Z", wall_s=40.0,
+                 cost_usd=0.10, unit_status="in-review", fix_passes=0,
+                 models=model("claude-zeta", "claude-beta")),
+        delivery(2, arm="current", wall_s=12.3, cost_usd=0.20, hidden_total=3, hidden_passed=3,
+                 fix_passes=2, models=model("claude-beta")),
+        delivery(3, arm="current", wall_s=5.0, cost_usd=0.30, hidden_total=4, hidden_passed=1,
+                 accepted=False, fix_passes=1, models=model("other")),
+        delivery(4, arm="variant", wall_s=12.2, cost_usd=0.45, hidden_total=5, hidden_passed=5,
+                 unit_status="in-review", deliverable="branch", fix_passes=0, models={}),
+        history_review(history_run(5), ("a", "b"), 4, arm="variant", cost_usd=9.0,
+                       wall_s=999.0, models=model("claude-alpha[1m]", "claude-beta")),
+        history_review(history_run(6), ("c",), 3, arm="current", cost_usd=9.0, wall_s=999.0,
+                       models={}),
+    ]
+    # Each of these would change the row: a later date, a model of its own, and for the ones
+    # whose commit would count, a second commit.
+    loud: Dict[str, Any] = {"started_at": "2026-09-09T00:00:00Z", "cost_usd": 50.0,
+                            "wall_s": 5000.0, "models": model("claude-excluded"),
+                            "fix_passes": 40}
+    plain = {"plugin_commit": None, "arm": "plain"}
+    excluded = [
+        delivery(10, plugin_version=None, **plain, **loud),
+        delivery(11, **plain, **loud),
+        delivery(12, contamination="contaminated", **loud),
+        delivery(13, contamination="contaminated", plugin_commit=OTHER_COMMIT, **loud),
+        delivery(14, contamination="not checked", **loud),
+        delivery(15, deliverable="not checked", **loud),
+        delivery(16, plugin_version="9.9.8", **loud),
+        delivery(17, plugin_version="9.9.8", plugin_commit=OTHER_COMMIT, **loud),
+        history_review(history_run(18), contamination="contaminated",
+                       started_at="2026-09-09T00:00:00Z"),
+    ]
+    results = history_folder(case.root / "results", *selected, *excluded)
+    write(results / (history_run(20) + ".batch"), "not a batch record")
+    write(results / "older" / (history_run(21) + ".json"), '{"version": 1, "old": true}')
+    write(results / "notes.txt", "not a result")
+
+    row = (
+        "| 2026-03-05 | 9.9.9 | abcdef0111111111111111111111111111111111 "
+        "| claude-alpha[1m], claude-beta, claude-zeta, other "
+        "| 4 | 3 | 2 | 11/14 | 0.35 | 12.3 | 3 | 3/7 |\n")
+    history = case.root / "out" / "history.md"
+    history.parent.mkdir()
+    history_added(history_call(case, results, history))
+    history_bytes(history, (HISTORY_HEAD + row).encode("utf-8"), "a new history")
+    equal([path.name for path in sorted(history.parent.iterdir())], ["history.md"],
+          "the folder of the history")
+    # The same files give the same bytes: no clock is in the row.
+    again = case.root / "again.md"
+    history_added(history_call(case, results, again))
+    history_bytes(again, (HISTORY_HEAD + row).encode("utf-8"), "the same files again")
+
+    # A very large median is printed in full, one decimal.
+    huge = history_folder(case.root / "huge", history_task(FIRST_RUN, wall_s=1e30))
+    history_added(history_call(case, huge, case.root / "huge.md"))
+    history_bytes(case.root / "huge.md", (
+        HISTORY_HEAD
+        + "| 2026-01-01 | 9.9.9 | abcdef0111111111111111111111111111111111 "
+          "| claude-stub-1, claude-stub-2[1m] | 1 | 1 | 0 | 2/2 | 0.42 "
+          "| 1000000000000000000000000000000.0 | 1 | no data |\n").encode("utf-8"),
+        "a very large wall")
+    check(not case.calls(), "the CLI stub was called")
+
+    out = case.probe(
+        "options = bench._parser().parse_args(['history', '--plugin-version', '1.2.3'])\n"
+        "print(options.results_dir)\n"
+        "print(options.history)\n"
+        "print(options.plugin_commit)\n")
+    equal(out.splitlines(), [str(case.bench.parent / "results"),
+                             str(case.bench.parent / "history.md"), "None"], "the defaults")
+
+
+def case_history_missing(case: Case) -> None:
+    head = "| 2026-01-01 | 9.9.9 | abcdef0111111111111111111111111111111111 | "
+    models = "claude-stub-1, claude-stub-2[1m]"
+    no_route = {"route": None, "unit_status": None, "fix_passes": None}
+    first, second, third = history_run(1), history_run(2), history_run(3)
+    fixtures: List[Tuple[str, List[Dict[str, Any]], str]] = [
+        ("F1", [history_review(first)],
+         models + " | 0 | 0 | no data | no data | no data | no data | no data | 1/2 |"),
+        ("F2", [history_task(first, models={})],
+         "no data | 1 | 1 | 0 | 2/2 | 0.42 | 12.3 | 1 | no data |"),
+        ("F3", [history_task(first, **no_route)],
+         models + " | 1 | 1 | no data | 2/2 | 0.42 | 12.3 | no data | no data |"),
+        ("F4", [history_task(first, unit_status="in-review", fix_passes=None)],
+         models + " | 1 | 1 | 1 | 2/2 | 0.42 | 12.3 | no data | no data |"),
+        ("F5", [history_task(first, deliverable="none", hidden_passed=None, accepted=False)],
+         models + " | 1 | 0 | 0 | no data | no data | 12.3 | 1 | no data |"),
+        ("F6", [history_task(first, cost_usd=None)],
+         models + " | 1 | 1 | 0 | 2/2 | no data | 12.3 | 1 | no data |"),
+        ("F7", [history_task(first), history_review(second), history_review(third, None)],
+         models + " | 1 | 1 | 0 | 2/2 | 0.42 | 12.3 | 1 | no data |"),
+        # One run of two lacks the value: no figure is made from the other run alone.
+        ("one of two runs",
+         [history_task(first),
+          history_task(second, deliverable="none", hidden_passed=None, accepted=False,
+                       cost_usd=None, **no_route)],
+         models + " | 2 | 1 | no data | no data | no data | 12.3 | no data | no data |"),
+    ]
+    for what, results, cells in fixtures:
+        folder = history_folder(case.root / what.replace(" ", "-"), *results)
+        history = case.root / (what.replace(" ", "-") + ".md")
+        history_added(history_call(case, folder, history))
+        history_bytes(history, (HISTORY_HEAD + head + cells + "\n").encode("utf-8"), what)
+    check(not case.calls(), "the CLI stub was called")
+
+
+def case_history_mixed(case: Case) -> None:
+    low = "1234567" + "0" * 33
+    high = "f" * 40
+    # The higher commit is in the first file: the message sorts the commits, not the files.
+    results = history_folder(
+        case.root / "results",
+        history_task(history_run(1), plugin_commit=high, cost_usd=2.0, wall_s=20.0,
+                     hidden_total=4, hidden_passed=1, accepted=False, fix_passes=5),
+        history_task(history_run(2), plugin_commit=low),
+        history_task(history_run(3), plugin_commit=low),
+        history_review(history_run(4), ("a", "b"), 2, plugin_commit=high))
+    several = (
+        "bench: the results have more than one plugin commit: "
+        "1234567000000000000000000000000000000000, ffffffffffffffffffffffffffffffffffffffff; "
+        "choose one with --plugin-commit")
+    history = case.root / "out" / "history.md"
+    history.parent.mkdir()
+    history_refused(case, "two commits, no history", several, history,
+                    lambda: history_call(case, results, history))
+    write(history, HISTORY_HEAD + HISTORY_OLD_ROW)
+    history_refused(case, "two commits, a history", several, history,
+                    lambda: history_call(case, results, history))
+    # Several commits are reported before the history file is read.
+    write(history, "not a history\n")
+    history_refused(case, "two commits, a bad history", several, history,
+                    lambda: history_call(case, results, history))
+
+    rows = {
+        high: "| 2026-01-01 | 9.9.9 | ffffffffffffffffffffffffffffffffffffffff "
+              "| claude-stub-1, claude-stub-2[1m] "
+              "| 1 | 0 | 0 | 1/4 | no data | 20.0 | 5 | 2/2 |\n",
+        low: "| 2026-01-01 | 9.9.9 | 1234567000000000000000000000000000000000 "
+             "| claude-stub-1, claude-stub-2[1m] "
+             "| 2 | 2 | 0 | 4/4 | 0.42 | 12.3 | 2 | no data |\n",
+    }
+    lines = {high: "history: added 9.9.9 fffffff\n", low: "history: added 9.9.9 1234567\n"}
+    for commit, row in rows.items():
+        history = case.root / (commit[:1] + ".md")
+        history_added(history_call(case, results, history, "--plugin-commit", commit),
+                      lines[commit])
+        history_bytes(history, (HISTORY_HEAD + row).encode("utf-8"), f"--plugin-commit {commit}")
+
+    # Neither a plain file nor a result that is filtered out is a second commit.
+    one = history_folder(
+        case.root / "one",
+        history_task(history_run(1)),
+        history_task(history_run(2), plugin_commit=None, plugin_version=None),
+        history_task(history_run(3), plugin_commit=None),
+        history_task(history_run(4), plugin_commit=high, contamination="contaminated"),
+        history_task(history_run(5), plugin_commit=high, deliverable="not checked"),
+        history_task(history_run(6), plugin_commit=high, plugin_version="9.9.8"),
+        history_review(history_run(7), plugin_commit=high, contamination="not checked"))
+    history = case.root / "one.md"
+    history_added(history_call(case, one, history))
+    history_bytes(history, (HISTORY_HEAD + HISTORY_BASE_ROW).encode("utf-8"), "one commit")
+    check(not case.calls(), "the CLI stub was called")
+
+
+def case_history_repeated(case: Case) -> None:
+    results = history_folder(case.root / "results", history_task(FIRST_RUN))
+    repeated = ("bench: the history already has a row for commit "
+                "abcdef0111111111111111111111111111111111")
+    history = case.root / "out" / "history.md"
+    history.parent.mkdir()
+    history_added(history_call(case, results, history))
+    history_bytes(history, (HISTORY_HEAD + HISTORY_BASE_ROW).encode("utf-8"), "the first call")
+    history_refused(case, "the same call again", repeated, history,
+                    lambda: history_call(case, results, history))
+    history_refused(case, "the same commit with --plugin-commit", repeated, history,
+                    lambda: history_call(case, results, history,
+                                         "--plugin-commit", HISTORY_COMMIT))
+    # The commit decides, not the rest of the row, and not only the last row.
+    write(history, HISTORY_HEAD
+          + "| 2025-01-01 | 1.0.0 | abcdef0111111111111111111111111111111111 "
+            "| m | 9 | 9 | 9 | 9/9 | 9.00 | 9.0 | 9 | 9/9 |\n" + HISTORY_OLD_ROW)
+    history_refused(case, "the commit in an earlier row of another version", repeated, history,
+                    lambda: history_call(case, results, history))
+    # A repeated commit is reported before the write is tried.
+    write(history.parent / "history.md.tmp", "in the way")
+    history_refused(case, "a repeated commit and a .tmp file", repeated, history,
+                    lambda: history_call(case, results, history))
+    (history.parent / "history.md.tmp").unlink()
+
+    # Another commit with the same first 7 characters, and the commit as the text of another
+    # cell: neither is a row of this commit.
+    near = (HISTORY_HEAD
+            + "| 2025-01-01 | 9.9.9 | abcdef0222222222222222222222222222222222 "
+              "| abcdef0111111111111111111111111111111111 "
+              "| 1 | 1 | 0 | 2/2 | 0.42 | 12.3 | 1 | no data |\n")
+    write(history, near)
+    history_added(history_call(case, results, history))
+    history_bytes(history, (near + HISTORY_BASE_ROW).encode("utf-8"), "a near commit")
+    check(not case.calls(), "the CLI stub was called")
+
+
+def case_history_file(case: Case) -> None:
+    results = history_folder(case.root / "results", history_task(FIRST_RUN))
+    folder = case.root / "out"
+    folder.mkdir()
+    history = folder / "h.md"
+    temporary = folder / "h.md.tmp"
+
+    def run(target: Path = history, bench: Optional[Path] = None) -> Done:
+        return history_call(case, results, target, bench=bench)
+
+    def appended(what: str, old: bytes) -> None:
+        history.write_bytes(old)
+        history_added(run())
+        history_bytes(history, old + HISTORY_BASE_ROW.encode("utf-8"), what)
+        check(not temporary.exists(), f"{what}: the temporary file is left")
+
+    head = HISTORY_HEAD.encode("utf-8")
+    old_row = HISTORY_OLD_ROW.encode("utf-8")
+    appended("header only", head)
+    appended("two rows are kept",
+             head + old_row + old_row.replace(b"0" * 40, b"1" * 40))
+    # Only "\n" ends a row, and the date is checked by its pattern only.
+    appended("line breaks other than a newline in a cell",
+             head + old_row.replace(b"claude-old", "a\u2028b\x0bc\x0cd\x85e".encode("utf-8"))
+             .replace(b"2025-12-31", b"9999-99-99"))
+
+    # The file is replaced by a rename: another name of the old file keeps the old bytes.
+    history.write_bytes(head + old_row)
+    other_name = case.root / "other-name.md"
+    os.link(str(history), str(other_name))
+    history_added(run())
+    history_bytes(other_name, head + old_row, "the old file after the rename")
+
+    def sized(size: int) -> bytes:
+        padding = size - len(head) - len(old_row) + len(b"claude-old")
+        data = head + old_row.replace(b"claude-old", b"m" * padding)
+        equal(len(data), size, "self-test setup: size")
+        return data
+
+    appended("1048576 bytes", sized(1048576))
+
+    def row(old: str, new: str) -> bytes:
+        check(HISTORY_OLD_ROW.count(old) == 1, f"self-test setup: {old!r}")
+        return (HISTORY_HEAD + HISTORY_OLD_ROW.replace(old, new)).encode("utf-8")
+
+    valid = head + old_row
+    zero = "0" * 40
+    bad: List[Tuple[str, bytes]] = [
+        ("1048577 bytes", sized(1048577)),
+        ("not UTF-8", valid.replace(b"claude-old", b"claude-\xff")),
+        ("an empty file", b""),
+        ("another title", valid.replace(b"# Benchmark history", b"# Benchmark History")),
+        ("a byte order mark", b"\xef\xbb\xbf" + valid),
+        ("no separator line", head[:head.index(b"|---")]),
+        ("CRLF", valid.replace(b"\n", b"\r\n")),
+        ("text before a row", head + b"x" + old_row),
+        ("text after a row", head + old_row[:-1] + b" x\n"),
+        ("a blank line", valid + b"\n"),
+        ("no final newline", valid[:-1]),
+        ("a bad second row", valid + b"not a row\n"),
+        ("a short date", row("2025-12-31", "2025-1-01")),
+        ("a fullwidth digit in the date", row("2025-12-31", "202\uff15-12-31")),
+        ("a short version", row("1.0.0", "1.0")),
+        ("a commit of 39 characters", row(zero, "0" * 39)),
+        ("an uppercase commit", row(zero, "A" * 40)),
+        ("eight cells", row(" claude-old |", "")),
+        ("ten cells", row(" claude-old |", " claude-old | x |")),
+        ("an empty cell", row("claude-old", "")),
+        ("an empty last cell", row("| 1/2 |", "|  |")),
+        ("a bar in a cell", row("claude-old", "claude|old")),
+        ("a carriage return in a cell", row("claude-old", "claude\rold")),
+        ("no closing bar", row("| 1/2 |", "| 1/2")),
+    ]
+    for what, data in bad:
+        history.write_bytes(data)
+        history_refused(case, what, HISTORY_INVALID, history, run)
+
+    history.unlink()
+    history.mkdir()
+    history_refused(case, "a folder", HISTORY_NOT_FILE, history, run)
+    history.rmdir()
+    os.mkfifo(str(history))
+    history_refused(case, "a pipe", HISTORY_NOT_FILE, history, run)
+    history.unlink()
+    target = case.root / "target.md"
+    target.write_bytes(valid)
+    os.symlink(str(target), str(history))
+    history_refused(case, "a symbolic link", HISTORY_NOT_FILE, history, run)
+    history_bytes(target, valid, "the target of the link")
+    history.unlink()
+    os.symlink(str(case.root / "no-target.md"), str(history))
+    history_refused(case, "a dangling link", HISTORY_NOT_FILE, history, run)
+    check(not (case.root / "no-target.md").exists(), "a dangling link: its target was created")
+    history.unlink()
+    if os.geteuid() != 0:                       # root can read any file
+        history.write_bytes(valid)
+        history.chmod(0)
+        history_refused(case, "an unreadable file", "bench: --history cannot be accessed",
+                        history, run)
+        history.chmod(0o644)
+        history_bytes(history, valid, "the unreadable file")
+        history.unlink()
+
+    # A temporary file that was there makes the write fail, and stays.
+    write(temporary, "not of this call")
+    history_refused(case, "a .tmp file and no history", HISTORY_UNWRITABLE, history, run)
+    history.write_bytes(valid)
+    history_refused(case, "a .tmp file", HISTORY_UNWRITABLE, history, run)
+    temporary.unlink()
+
+    # A file size limit: the new history is longer than it, the error line is shorter, so the
+    # write of the temporary file stops midway.
+    def limited(size: int) -> Path:
+        return case.patched(
+            "import resource, signal\n"
+            "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+            f"resource.setrlimit(resource.RLIMIT_FSIZE, ({size}, {size}))")
+
+    script = limited(len(valid) + 20)
+    history_refused(case, "a write that fails midway", HISTORY_UNWRITABLE, history,
+                    lambda: run(bench=script))
+    history_bytes(history, valid, "after the failed write")
+    history.unlink()
+    script = limited(100)
+    history_refused(case, "a new history that cannot be written", HISTORY_UNWRITABLE, history,
+                    lambda: run(bench=script))
+    equal(history_listing(folder), [], "the folder after the failed writes")
+    # An interrupt at the rename is no OSError; the temporary file is removed all the same.
+    history.write_bytes(valid)
+    script = case.patched(
+        "def interrupted(*args):\n"
+        "    raise KeyboardInterrupt\n"
+        "bench.os.replace = interrupted")
+    done = run(bench=script)
+    check("KeyboardInterrupt" in done.err, "an interrupted write: no interrupt")
+    equal(history_listing(folder), [(history.name, "file", valid)],
+          "the folder after an interrupted write")
+    check(not case.calls(), "the CLI stub was called")
+
+
+def case_history_rejects(case: Case) -> None:
+    good = history_folder(case.root / "good", history_task(FIRST_RUN))
+    folder = case.root / "out"
+    folder.mkdir()
+    history = folder / "history.md"
+
+    def call(*args: str) -> Done:
+        return case.call(["history", *args], cli=None)
+
+    def refused(what: str, line: str, results: Path = good, target: Path = history,
+                version: str = "9.9.9", extra: Tuple[str, ...] = ()) -> None:
+        history_refused(case, what, line, target, lambda: history_call(
+            case, results, target, *extra, version=version))
+
+    bad_version = "bench: --plugin-version must be <x.y.z>"
+    bad_commit = "bench: --plugin-commit must be 40 lowercase hex characters"
+    for version in ("", "9.9", "9.9.9.9", "v9.9.9", "9.9.9-rc1", " 9.9.9", "9.9.9\n",
+                    "9.9.\uff19", "1234567890.9.9"):
+        refused(f"version {version!r}", bad_version, version=version)
+    for commit in ("", "abcdef0", "a" * 39, "a" * 41, "A" * 40, "g" * 40,
+                   "a" * 40 + "\n", "\uff11" * 40):
+        refused(f"commit {commit!r}", bad_commit, extra=("--plugin-commit=" + commit,))
+
+    # No selected result.
+    refused("a version that no result has", HISTORY_NO_MATCH, version="9.9.8")
+    refused("a commit that no result has", HISTORY_NO_MATCH,
+            extra=("--plugin-commit", OTHER_COMMIT))
+    empty = history_folder(case.root / "empty")
+    refused("an empty results folder", HISTORY_NO_MATCH, results=empty)
+    uncounted = history_folder(
+        case.root / "uncounted",
+        history_task(history_run(1), contamination="contaminated"),
+        history_task(history_run(2), contamination="not checked"),
+        history_task(history_run(3), deliverable="not checked"),
+        history_task(history_run(4), plugin_commit=None),
+        history_review(history_run(5), contamination="contaminated"))
+    refused("no counted result", HISTORY_NO_MATCH, results=uncounted)
+
+    # A results folder that cannot be read, and an invalid entry next to a good one.
+    unreadable = "bench: --results-dir cannot be accessed"
+    refused("a missing results folder", unreadable, results=case.root / "no-such-folder")
+    write(case.root / "a-file", "x")
+    refused("a results folder that is a file", unreadable, results=case.root / "a-file")
+
+    invalid = history_folder(case.root / "invalid", history_task(FIRST_RUN))
+    old = history_task(SECOND_RUN, plugin_version="1.0.0")
+    del old["unit_status"]
+    entry = invalid / (SECOND_RUN + ".json")
+    write(entry, json.dumps(old))
+    without_key = ("bench: invalid result file: 20260102T030405Z-0000000b.json: "
+                   "missing key unit_status")
+    refused("a result file without a key", without_key, results=invalid)
+    equal(case.rejected(case.report(results_dir=invalid), "report on the same folder"),
+          without_key, "the message of report")
+    write(entry, "{")
+    refused("a result file that is not JSON",
+            "bench: invalid result file: 20260102T030405Z-0000000b.json: not UTF-8 JSON",
+            results=invalid)
+    entry.unlink()
+    entry.mkdir()
+    refused("a folder named as a result file",
+            "bench: invalid result file: 20260102T030405Z-0000000b.json: not a regular file",
+            results=invalid)
+    entry.rmdir()
+    write(invalid / "private-name.json", "{}")
+    refused("a file that is not named after a run",
+            "bench: invalid result file: a file that is not named after a run: "
+            "missing key version, run, started_at, arm, task, end, budget_usd, cost_usd, "
+            "wall_s, models, plugin_commit, plugin_version, hidden_total, hidden_passed, "
+            "accepted, contamination, deliverable, fix_passes, route, unit_status, kind, "
+            "seeded_total, seeded_caught, false_positives", results=invalid)
+
+    # The history file is looked at after the results.
+    missing_folder = "bench: the folder of --history does not exist"
+    refused("a missing folder of --history", missing_folder,
+            target=case.root / "no-such-folder" / "history.md")
+    refused("a folder of --history that is a file", missing_folder,
+            target=case.root / "a-file" / "history.md")
+    write(history, "not a history\n")
+    refused("no selected result and a bad history", HISTORY_NO_MATCH, version="9.9.8")
+    history.unlink()
+
+    # The order of the checks: version, commit, result files.
+    nowhere = case.root / "no-such-folder"
+    refused("a bad version and a bad commit", bad_version, version="x",
+            extra=("--plugin-commit=x",))
+    refused("a bad commit and no results folder", bad_commit, results=nowhere,
+            extra=("--plugin-commit=x",))
+
+    # The command line: a required version, and no abbreviated option.
+    paths = ("--results-dir", str(good), "--history", str(history))
+    history_refused(case, "no --plugin-version",
+                    "bench: the following arguments are required: --plugin-version", history,
+                    lambda: call(*paths))
+    history_refused(case, "an abbreviated option", "bench: unrecognized arguments", history,
+                    lambda: call("--plugin-version", "9.9.9", *paths,
+                                 "--plugin-com", HISTORY_COMMIT))
+    if os.geteuid() != 0:                       # root can read any folder
+        locked = history_folder(case.root / "locked", history_task(FIRST_RUN))
+        locked.chmod(0)
+        refused("an unreadable results folder", unreadable, results=locked)
+        locked.chmod(0o755)
+    equal(history_listing(folder), [], "the folder of the history")
+    check(not (case.root / "no-such-folder").exists(), "a folder was created")
+    check(not case.calls(), "the CLI stub was called")
+
+
 # -- several runs within a maximum (card O-09) ------------------------------------------------
 
 BATCH_HEAD = (
@@ -7109,6 +7673,12 @@ CASES: Tuple[Tuple[str, Callable[[Case], None]], ...] = (
     ("call-restore-window", case_call_restore_window),
     ("unreadable-folders", case_unreadable_folders),
     ("report-write-fails", case_report_write_fails),
+    ("history-row", case_history_row),
+    ("history-missing", case_history_missing),
+    ("history-mixed", case_history_mixed),
+    ("history-repeated", case_history_repeated),
+    ("history-file", case_history_file),
+    ("history-rejects", case_history_rejects),
     ("batch-budgets", case_batch_budgets),
     ("batch-stops", case_batch_stops),
     ("batch-cut-last", case_batch_cut_last),
