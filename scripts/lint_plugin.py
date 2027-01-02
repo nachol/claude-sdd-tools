@@ -67,6 +67,11 @@ Checks, with the standard library only:
       template and README; the gate script's REPORT_LINES holds its affected-cases lines and the
       gate reference its subset notes; README says how a case declares its coverage and the remaining
       risk; the helper (on temporary git repositories) and the check are self-tested on every run.
+      The lint prints one info line per file under agents/, skills/ and references/ that no smoke
+      case declares; these lines are not problems. Exercise pin: the smoke case
+      backlog-github-review-plan declares references/backlog-review.md and
+      references/backlog-github-source.md, each holds a literal that no other scanned file holds,
+      and one regex grader per reference requires it. The listing and the pin are self-tested.
 
   20. Forge contract: the forge helper's self-test passes with at least one case per group
       (detect, login, create, body, branch); tick-start step 1 of the agentic-backlog skill
@@ -160,8 +165,8 @@ line; the three delivery skills carry both launch lines (the two agentic ones al
 their argument-hint line); the config template has the commented `review` example before the
 Reserved line; README has the three config rows; self-tested on every run.
 
-Exit 0 when clean, 1 when any check fails. Output: one line per problem,
-"<file>:<line>: <message>", then a summary line.
+Exit 0 when clean, 1 when any check fails. Output: the info lines of check 19, one line per
+problem, "<file>:<line>: <message>", then a summary line.
 
 Usage: python3 -I scripts/lint_plugin.py [repo root, default: script's parent]
 """
@@ -169,6 +174,8 @@ from __future__ import annotations
 
 import ast
 import collections
+import contextlib
+import io
 import json
 import os
 import re
@@ -4359,6 +4366,22 @@ AC_TIMEOUT_S = 60
 AC_WORKERS = 4                     # helper self-test rows run concurrently (each is git-heavy)
 AC_OLD_SCRIPT = "old\n"            # written at the script path before a row's run
 AC_SCRIPT = "gate/BL-1-affected.sh"  # relative to a row's temporary directory, outside its repository
+AC_INFO = "lint_plugin: info: no smoke case declares "     # followed by the path
+AC_PIN_CASE = "backlog-github-review-plan"
+
+
+class AcPin(NamedTuple):
+    """One row of the exercise pin (spec 3.4)."""
+    reference: str
+    literal: str       # exclusive to `reference`
+    grader: str        # relative to the case folder, e.g. "graders/review-option.md"
+    fragment: str      # raw text that the grader's `pattern:` line holds
+
+
+AC_PINS: Tuple[AcPin, ...] = (                            # the two rows of spec 3.4, in table order
+    AcPin("references/backlog-review.md", r"\u0027", "graders/review-option.md", r"\\u0027"),
+    AcPin("references/backlog-github-source.md", "parent:", "graders/child-labels.md", "parent:12"),
+)
 
 AC_BASE_FILES: Dict[str, str] = {
     "agents/a.md": "agent a\n",
@@ -4453,6 +4476,81 @@ def _ac_named(text: str, known: List[str]) -> List[str]:
         if re.search(r"(?<![A-Za-z0-9_-])" + re.escape(path) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", text))
 
 
+def _ac_known(root: Path) -> List[str]:
+    """The sorted paths of the files under AC_NAMED_DIRS.
+
+    Validates:  none — internal, root validated by main()
+    Fails with: never fails
+    Invariants: read-only
+    """
+    return sorted(path.relative_to(root).as_posix()
+                  for folder in AC_NAMED_DIRS for path in (root / folder).rglob("*") if path.is_file())
+
+
+def _ac_smoke_entries(root: Path, case: str) -> List[str]:
+    """The covers.txt entries of a smoke case; [] for any other case.
+
+    Validates:  prompt.md -> frontmatter with an inline `tags:` list that holds `smoke`; anything
+                else is not a smoke case
+    Fails with: never fails; a missing or unreadable file counts as empty
+    Invariants: read-only
+    """
+    parsed = parse_frontmatter(_cg_read(root, f"evals/{case}/prompt.md"))
+    tags = parsed[0].get("tags", "") if parsed else ""
+    if not (tags.startswith("[") and tags.endswith("]")):
+        return []
+    if "smoke" not in (tag.strip(" \"'") for tag in tags[1:-1].split(",")):
+        return []
+    return [entry for _, entry in _ac_entries(_cg_read(root, f"evals/{case}/covers.txt"))]
+
+
+def _ac_undeclared(root: Path) -> List[str]:
+    """One complete info line per file under AC_NAMED_DIRS that no smoke case declares, in path
+    order.
+
+    Validates:  none — internal, root validated by main()
+    Fails with: never fails
+    Invariants: read-only; never touches `problems`
+    """
+    entries = [entry for prompt in root.glob("evals/*/prompt.md")
+               for entry in _ac_smoke_entries(root, prompt.parent.name)]
+    return [AC_INFO + path for path in _ac_known(root)
+            if not any(_ac_matches(entry, path) for entry in entries)]
+
+
+def _ac_pin_findings(root: Path) -> List[Tuple[str, str]]:
+    """The exercise pin: (file, message), one per violation, without AC_PREFIX.
+
+    Validates:  every AC_PINS row against the four checks of spec 3.4
+    Fails with: never fails; each violation is one finding
+    Invariants: read-only; rows in AC_PINS order, checks in table order, paths of the third check
+                sorted
+    """
+    case = f"evals/{AC_PIN_CASE}"
+    declared = _ac_smoke_entries(root, AC_PIN_CASE)
+    known = _ac_known(root)
+    findings: List[Tuple[str, str]] = []
+    for pin in AC_PINS:
+        if not any(_ac_matches(entry, pin.reference) for entry in declared):
+            findings.append((f"{case}/covers.txt",
+                             f"{AC_PIN_CASE} does not declare {pin.reference} as a smoke case"))
+        if pin.literal not in _cg_read(root, pin.reference):
+            findings.append((pin.reference, f"'{pin.literal}' is not in {pin.reference}"))
+        others = [path for path in known if path != pin.reference]
+        others += [f"{case}/prompt.md", f"{case}/fixture.sh"]
+        findings += [(path, f"'{pin.literal}' also appears in {path}")
+                     for path in sorted(others) if pin.literal in _cg_read(root, path)]
+        grader = f"{case}/{pin.grader}"
+        parsed = parse_frontmatter(_cg_read(root, grader))
+        fields = parsed[0] if parsed else {}
+        if (fields.get("type", "").strip("\"'") != "regex"
+                or fields.get("match", "").strip("\"'") == "not_contains"
+                or pin.fragment not in fields.get("pattern", "")):
+            findings.append((grader,
+                             f"{pin.grader}: not a regex grader that requires '{pin.fragment}'"))
+    return findings
+
+
 def _ac_tree_findings(root: Path) -> List[Tuple[str, int, str]]:
     """Check every declaration below root: at least one entry, valid syntax, no duplicates,
     entries that exist with the right type, and every plugin file the case names is declared.
@@ -4462,8 +4560,7 @@ def _ac_tree_findings(root: Path) -> List[Tuple[str, int, str]]:
     Invariants: read-only; sorted by file, then line
     """
     findings: List[Tuple[str, int, str]] = []
-    known = sorted(path.relative_to(root).as_posix()
-                   for folder in AC_NAMED_DIRS for path in (root / folder).rglob("*") if path.is_file())
+    known = _ac_known(root)
 
     def read(path: Path) -> Optional[str]:
         try:
@@ -5071,11 +5168,145 @@ def _selftest_affected_docs() -> List[str]:
         return [f"docs: exception {error}"]
 
 
+def _selftest_affected_listing() -> List[str]:
+    """The listing on temporary trees: an undeclared file gives its line (and no problem), a
+    case without the smoke tag declares nothing, a folder entry declares its files. The expected
+    lines are spelled out, and _finish must print them before the problems and the summary
+    without changing the exit status.
+
+    Validates:  none — internal, no input
+    Fails with: never raises; one text per failure, "<id>: <detail>"; an exception is
+                "<id>: exception <error>"
+    Invariants: writes only inside a TemporaryDirectory; `problems` is unchanged
+    """
+    def case(tags: str, covers: str) -> Dict[str, str]:
+        return {"evals/c/prompt.md": f"---\ntags: {tags}\n---\nbody\n", "evals/c/covers.txt": covers}
+
+    said = "lint_plugin: info: no smoke case declares "    # spec 3.4, not AC_INFO
+    # (id, tree, expected lines)
+    rows: List[Tuple[str, Dict[str, str], List[str]]] = [
+        ("undeclared-listed",
+         {"agents/a.md": "a\n", "agents/b.md": "b\n", "references/r.md": "r\n",
+          "skills/s/SKILL.md": "s\n", **case("[smoke]", "agents/a.md\n")},
+         [said + "agents/b.md", said + "references/r.md", said + "skills/s/SKILL.md"]),
+        ("non-smoke-listed",
+         {"agents/a.md": "a\n", **case("[manual, smokey]", "agents/a.md\n")},
+         [said + "agents/a.md"]),
+        ("folder-declared",
+         {"skills/s/SKILL.md": "s\n", **case("[smoke]", "skills/s/\n")},
+         []),
+    ]
+    failures: List[str] = []
+    for row_id, files, expected in rows:
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                for rel, text in files.items():
+                    _ac_write(tmp, rel, text)
+                before = list(problems)
+                found = _ac_undeclared(tmp)
+                tree = _ac_tree_findings(tmp)
+            if found != expected:
+                failures.append(f"{row_id}: lines {found!r}, expected {expected!r}")
+            if row_id == "undeclared-listed":
+                if tree or problems != before:
+                    failures.append(f"{row_id}: the listing added problems; tree findings {tree!r}")
+                for held in ([], ["a problem"]):
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        code = _finish(found, held, "0")
+                    wanted = [*expected, *held,
+                              f"lint_plugin: {len(held)} problem(s); plugin version 0"]
+                    if code != len(held) or out.getvalue().splitlines() != wanted:
+                        failures.append(f"{row_id}: exit {code}, output {out.getvalue()!r}")
+        except Exception as error:  # a self-test must never abort the lint
+            failures.append(f"{row_id}: exception {error}")
+    return failures
+
+
+def _selftest_affected_pin() -> List[str]:
+    """A valid pin tree gives no finding; one mutant per check of spec 3.4 gives its message.
+
+    Validates:  none — internal, no input
+    Fails with: never raises; one text per failure, "<id>: <detail>"; an exception is
+                "<id>: exception <error>"
+    Invariants: writes only inside a TemporaryDirectory; `problems` is unchanged
+    """
+    try:
+        case = f"evals/{AC_PIN_CASE}"
+        prompt = f"{case}/prompt.md"
+        covers = f"{case}/covers.txt"
+        review, source = AC_PINS
+        grader = f"{case}/{review.grader}"
+        other = "skills/s/SKILL.md"
+
+        def smoke(tag: str) -> str:
+            return f"---\ntags: [{tag}]\n---\nbody\n"
+
+        def grading(kind: str, pattern: str, extra: str = "", body: str = "body") -> str:
+            return f"---\ntype: {kind}\npattern: '{pattern}'\n{extra}---\n{body}\n"
+
+        clean: Dict[str, str] = {
+            other: "s\n",
+            prompt: smoke("smoke"),
+            covers: "".join(f"{pin.reference}\n" for pin in AC_PINS),
+            f"{case}/fixture.sh": "true\n",
+        }
+        for pin in AC_PINS:
+            clean[pin.reference] = f"{pin.literal}\n"
+            clean[f"{case}/{pin.grader}"] = grading("regex", pin.fragment)
+
+        def undeclared(pin: AcPin) -> Tuple[str, str]:
+            return covers, f"{AC_PIN_CASE} does not declare {pin.reference} as a smoke case"
+
+        def elsewhere(path: str) -> Tuple[str, str]:
+            return path, f"'{review.literal}' also appears in {path}"
+
+        weak = [(grader, f"{review.grader}: not a regex grader that requires '{review.fragment}'")]
+        # (id, variant, files that replace those of the clean tree, expected findings)
+        rows: List[Tuple[str, str, Dict[str, str], List[Tuple[str, str]]]] = [
+            ("clean", "valid", {}, []),
+            ("not-declared", "reference removed", {covers: f"{source.reference}\n"},
+             [undeclared(review)]),
+            ("not-declared", "manual case", {prompt: smoke("manual")},
+             [undeclared(review), undeclared(source)]),
+            ("literal-gone", "removed", {review.reference: "r\n"},
+             [(review.reference, f"'{review.literal}' is not in {review.reference}")]),
+            ("literal-elsewhere", "plugin file", {other: f"{review.literal}\n"}, [elsewhere(other)]),
+            ("literal-elsewhere", "prompt.md", {prompt: smoke("smoke") + f"{review.literal}\n"},
+             [elsewhere(prompt)]),
+            ("literal-elsewhere", "fixture.sh", {f"{case}/fixture.sh": f"# {review.literal}\n"},
+             [elsewhere(f"{case}/fixture.sh")]),
+            ("weak-grader", "fragment after the frontmatter",
+             {grader: grading("regex", "x", body=f"pattern: {review.fragment}")}, weak),
+            ("weak-grader", "not_contains",
+             {grader: grading("regex", review.fragment, extra="match: not_contains\n")}, weak),
+            ("weak-grader", "other type", {grader: grading("llm", review.fragment)}, weak),
+        ]
+    except Exception as error:  # a self-test must never abort the lint
+        return [f"setup: exception {error}"]
+    failures: List[str] = []
+    for row_id, variant, replaced, expected in rows:
+        try:
+            with tempfile.TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                for rel, text in {**clean, **replaced}.items():
+                    _ac_write(tmp, rel, text)
+                found = _ac_pin_findings(tmp)
+            if found != expected:
+                failures.append(f"{row_id}: ({variant}) findings {found!r}, expected {expected!r}")
+        except Exception as error:  # a self-test must never abort the lint
+            failures.append(f"{row_id}: exception {error}")
+    return failures
+
+
 def check_affected_cases_contract(root: Path) -> None:
     """Check 19 — affected-cases contract: the declarations of the eval cases, the
     documentation of commands.affected_cases, the gate's fixed strings and the gate script's
-    fixed report lines, plus the selection
-    helper's self-tests on temporary git repositories.
+    fixed report lines, the exercise pin of the two references, plus the selection
+    helper's self-tests on temporary git repositories and the self-tests of the tree check, the
+    documentation check, the undeclared-file listing and the pin. The listing itself is printed
+    by main() and is never a problem.
 
     Validates:  root -> an existing directory (guaranteed by main())
     Fails with: never raises; every violation is one report(...) line with AC_PREFIX
@@ -5085,6 +5316,8 @@ def check_affected_cases_contract(root: Path) -> None:
         report(root / rel, line, AC_PREFIX + message, root)
     for rel, message in _ac_doc_findings(
             {rel: _cg_read(root, rel) for rel in (*AC_KEY_FILES, AC_RUNNER)}):
+        report(root / rel, 1, AC_PREFIX + message, root)
+    for rel, message in _ac_pin_findings(root):
         report(root / rel, 1, AC_PREFIX + message, root)
     helper = root / AC_HELPER
     if not helper.is_file():
@@ -5100,6 +5333,10 @@ def check_affected_cases_contract(root: Path) -> None:
         report(lint_path, 1, AC_PREFIX + f"tree self-test {failure}", root)
     for failure in _selftest_affected_docs():
         report(lint_path, 1, AC_PREFIX + f"docs self-test {failure}", root)
+    for failure in _selftest_affected_listing():
+        report(lint_path, 1, AC_PREFIX + f"listing self-test {failure}", root)
+    for failure in _selftest_affected_pin():
+        report(lint_path, 1, AC_PREFIX + f"pin self-test {failure}", root)
 
 
 # --- Forge contract, check 20 (card: odd/P170-gitlab/outcomes/O-01) ---
@@ -7435,6 +7672,19 @@ def check_review_level_contract(root: Path) -> None:
         report(helper, 1, RL_PREFIX + message, root)
 
 
+def _finish(listing: List[str], found: List[str], version: str | None) -> int:
+    """Print the info listing, then the problems, then the summary; return the exit status.
+
+    Validates:  none — internal
+    Fails with: never fails
+    Invariants: the listing is neither counted nor part of the exit status
+    """
+    for line in (*listing, *found):
+        print(line)
+    print(f"lint_plugin: {len(found)} problem(s); plugin version {version or 'unknown'}")
+    return 1 if found else 0
+
+
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     version = check_manifest(root)
@@ -7471,10 +7721,7 @@ def main() -> int:
     check_gate_script_contract(root)
     check_shared_sections_contract(root)
     check_review_level_contract(root)
-    for p in problems:
-        print(p)
-    print(f"lint_plugin: {len(problems)} problem(s); plugin version {version or 'unknown'}")
-    return 1 if problems else 0
+    return _finish(_ac_undeclared(root), problems, version)
 
 
 if __name__ == "__main__":
