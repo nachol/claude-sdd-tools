@@ -101,7 +101,7 @@ N/A — the gate logs no configuration line.
 ### 4.2 Edge Cases
 | # | Scenario | Expected Behavior |
 |---|----------|-------------------|
-| EC-1 | `suite_head` is `null` (new unit, failed run) | no `--since`; selection against the default branch |
+| EC-1 | `suite_head` is `null` (new unit, failed run) | no `--since`; selection against the default branch. So after a failed test run, a case selected only for files merged from the default branch is not selected again |
 | EC-2 | a unit removed a path from a declaration before `since` | the case is still selected when that path is in the delta |
 | EC-3 | a unit added a path to a declaration before `since` | the case is selected when that path is in the delta |
 | EC-4 | a case new in the unit, or undeclared at the merge base, has a narrow `covers.txt` at `since` | it runs |

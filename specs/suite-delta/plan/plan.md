@@ -101,6 +101,8 @@ Rows to add to `_ac_cases`, all with `--since`:
 | T-since-only | `c-agent` adds `agents/b.md` to its declaration | `agents/b.md` changes | full run (rule 8) |
 | T-left | `c-skill` is deleted | `docs/x.md` changes | full run: the case left the suite (rule 4) |
 | T-layout | a nested case is added | it is deleted | full run: unsupported layout (rule 5) |
+| T-suffix-id | none | `--since` is a full id followed by `^0` | unusable line |
+| T-merge-no-since | as `T-merge`, without `--since` | as `T-merge` | only `c-none` runs (EC-1) |
 | T-owner | `agents/a.md` changes | `evals/c-skill/note.txt` is added | `c-skill` and `c-none` run (rule 4) |
 | T-odd-id | none | `--since` holds a newline | unusable line, the id shown with `?` in its place |
 

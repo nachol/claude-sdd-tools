@@ -126,7 +126,7 @@ Without a FAIL row, `check` is `null` and the class is `unclassified`. No text o
 
 - its event is in the item's latest unit (the events up to and including a `pr-merge` are one unit), because `suite_head` belongs to that unit;
 - that unit has a later `gate-pass` from `gate-build`;
-- there is a passing commit, the `sha` or a descendant of it. It is the item's `suite_head` in `state.json` when that is one. Else it is the head of the item's branch, when its committer time is strictly earlier than the newest of those passes: `suite_head` records full runs only, so it says nothing about a passing [affected subset](../scripts/agentic_gate.py). A commit made at or after the pass is not judged.
+- there is a passing commit, the `sha` or a descendant of it. It is the item's `suite_head` in `state.json` when that is one. Else it is the head of the item's branch, when its committer time is strictly earlier than the newest of those passes: without `commands.affected_cases.since_last_pass`, `suite_head` records full runs only, so it says nothing about a passing [affected subset](../scripts/agentic_gate.py). A commit made at or after the pass is not judged.
 
 The failure is then `flaky` when nothing that changed from `sha` to the passing commit can explain it. Every changed path is under `specs/` or `odd/` (an empty list qualifies), or all of these hold:
 

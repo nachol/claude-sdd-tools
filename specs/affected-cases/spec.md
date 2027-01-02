@@ -28,7 +28,7 @@ Item: `backlog.md`, `P160-affected-cases`.
 | SC-6 | A unit whose diff changes a skill, an agent or a reference never ends with zero selected cases | a full run or at least one case | Test: helper self-tests, including a deleted declaring case and a protected path in `no_case_paths` |
 | SC-7 | README says how a case declares what it covers and what risk remains | both sentences present | Test: lint check 19; inspection |
 | SC-8 | A unit cannot shrink its own selection by editing or deleting a declaration, a case or a tag | base declarations are used | Test: helper self-test |
-| SC-9 | A passing subset is never recorded as a passing full run | gate text says `suite_head` is unchanged | Test: lint check 19 and the smoke case `gate-affected-cases` |
+| SC-9 | A passing subset is never recorded as a passing full run (`since_last_pass` changes that, `specs/suite-delta/spec.md`) | gate text says `suite_head` is unchanged | Test: lint check 19 and the smoke case `gate-affected-cases` |
 
 ### 1.3 Glossary
 
@@ -61,7 +61,7 @@ The decision is deterministic, testable without a model and visible in the gate 
 | D-4 | Undeclared changed path | full run | safe default | from-input |
 | D-5 | Release unit | the diff changes a full-run path; two are built in | needs no new concept in the loop | self-decided |
 | D-6 | How the subset runs | a separate `command` with `{case}`, one invocation per case | the runner has no list; `commands.test` stays un-narrowed | from-evidence |
-| D-7 | Interaction with suite reuse | reuse check first; a subset never writes a pass to `suite_head` | reuse only ever refers to a full run | self-decided |
+| D-7 | Interaction with suite reuse | reuse check first; a subset never writes a pass to `suite_head` (`since_last_pass` changes that, `specs/suite-delta/spec.md`) | reuse only ever refers to a full run | self-decided |
 | D-8 | Helper failure or invalid config | full run, reason in the report | never `infra`, never a pass | self-decided |
 | D-9 | Script file instead of a printed command | the helper writes it under `.agentic-backlog/gate/` | no copying of quoted commands by a model | self-decided |
 | D-10 | Changed declaration | verifier-integrity fact in step 2.2 | visible to the independent verifier | self-decided |
@@ -205,7 +205,7 @@ N/A — the gate report carries the helper's output verbatim; the configuration 
 3. `full run`, a non-zero exit or any other output: run `commands.test` as when the option is unset. For the last two, write `affected cases: full run - helper failed (exit <n>)` to the report.
 4. `<k>` is 0: neither the pre-flight nor any test command runs. The "Nothing ran" check does not apply. The build and the lint decide step 2.
 5. Otherwise run `bash -o pipefail .agentic-backlog/gate/<item>-affected.sh` as the test command: same lock, same log name `test`, same fix-pass handoff. The "Nothing ran" check applies to each case's part of the log.
-6. `suite_head`: a passing subset, or a zero-case selection, leaves it unchanged; a failing subset sets it to `null`; a full run writes it as before.
+6. `suite_head`: a passing subset, or a zero-case selection, leaves it unchanged; a failing subset sets it to `null`; a full run writes it as before. With `since_last_pass`, a passing subset writes `HEAD` (`specs/suite-delta/spec.md`).
 
 **Gate step 2.2, only when the option is set:** record as a verifier-integrity fact each `covers.txt` that the diff adds, changes or deletes.
 

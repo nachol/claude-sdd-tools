@@ -65,7 +65,7 @@ Checks, with the standard library only:
   19. Affected-cases contract: every evals/*/covers.txt has valid entries that exist and covers
       each plugin file its case names; commands.affected_cases is documented in the skill, the
       template and README; the gate script's REPORT_LINES holds its affected-cases lines and the
-      gate reference the subset note; README says how a case declares its coverage and the remaining
+      gate reference its subset notes; README says how a case declares its coverage and the remaining
       risk; the helper (on temporary git repositories) and the check are self-tested on every run.
 
   20. Forge contract: the forge helper's self-test passes with at least one case per group
@@ -4345,7 +4345,9 @@ AC_RUNNER_STRINGS: Tuple[str, ...] = (                     # elements of REPORT_
     "affected cases: full run - commands.test_summary is set",
 )
 AC_GATE_STRINGS: Tuple[str, ...] = (                       # raw substrings of AC_GATE, report order
+    "With `since_last_pass`, that recorded run may itself be a subset",
     "when `commands.affected_cases` is set and the test run was a subset",
+    "An `affected cases:` line ending `(last passing run)` means the subset covers only the changes after that commit, where an earlier run passed",
 )
 AC_README_STRINGS: Tuple[str, ...] = (                     # raw substrings of AC_README (SC-7)
     "A case declares what it covers in a `covers.txt` file in its folder",
@@ -4384,7 +4386,10 @@ _AC_BASE_REPO: Dict[str, Path] = {}
 
 
 class AcCase(NamedTuple):
-    """One helper self-test row. In `out`, <base> stands for the first 12 characters of the merge base."""
+    """One helper self-test row. In `out`, <base> stands for the first 12 characters of the merge
+    base. In `args` and `out`, <since> stands for the full id of the --since commit (the `earlier`
+    commit, or the unit's head at that point when `earlier` is empty; for T-not-ancestor an
+    unrelated commit) and <since12> for its first 12 characters."""
     id: str
     base_extra: Dict[str, str]            # files added to or replaced in AC_BASE_FILES before the base commit
     change: Tuple[Tuple[str, ...], ...]   # ("write", path, text) | ("delete", path) | ("move", old, new)
@@ -4395,6 +4400,8 @@ class AcCase(NamedTuple):
     out: str                              # exact stdout
     err: str                              # "" (stderr must be empty) or a prefix of stderr
     script: bool                          # the script file exists after the run
+    earlier: Tuple[Tuple[str, ...], ...] = ()   # operations of the unit commit that <since> names
+    merged: Tuple[Tuple[str, ...], ...] = ()    # operations committed on main after it, then merged
 
 
 def _ac_entry_ok(entry: str) -> bool:
@@ -4505,7 +4512,7 @@ def _ac_tree_findings(root: Path) -> List[Tuple[str, int, str]]:
 
 def _ac_doc_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
     """The documentation contract: key mentions, template lines, config rows, the gate's fixed
-    string, the runner's fixed report lines and the README sentences (SC-4, SC-7, SC-9).
+    strings, the runner's fixed report lines and the README sentences (SC-4, SC-7, SC-9).
 
     Validates:  none — internal; texts has the four AC_KEY_FILES and AC_RUNNER, unreadable ones as ""
     Fails with: never raises; one (file, message) per missing string
@@ -4556,9 +4563,39 @@ def _ac_base_repo(repo: Path, files: Dict[str, str]) -> None:
     _cg_git(repo, "commit", "-q", "-m", "base")
 
 
-def _ac_repo(tmp: Path, case: AcCase) -> Path:
+def _ac_apply(repo: Path, operations: Tuple[Tuple[str, ...], ...], message: str) -> None:
+    """Apply `operations` to the checked-out branch of `repo` and commit them as one commit;
+    nothing when there are none.
+
+    Validates:  none — internal, operations come from _ac_cases()
+    Fails with: RuntimeError (from _cg_git); OSError
+    Invariants: writes only inside `repo`
+    """
+    for operation, path, *rest in operations:
+        if operation == "write":
+            _ac_write(repo, path, rest[0])
+        elif operation == "delete":
+            (repo / path).unlink()
+        elif operation == "link":
+            (repo / path).unlink(missing_ok=True)
+            (repo / path).symlink_to(rest[0])
+        elif operation == "submodule":
+            # The empty folder keeps the entry when the row's change is staged below.
+            (repo / path).mkdir()
+            _cg_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},{path}")
+        else:
+            (repo / rest[0]).parent.mkdir(parents=True, exist_ok=True)
+            _cg_git(repo, "mv", path, rest[0])
+    if operations:
+        _cg_git(repo, "add", "-A")
+        _cg_git(repo, "commit", "-q", "-m", message)
+
+
+def _ac_repo(tmp: Path, case: AcCase) -> Tuple[Path, str]:
     """Build the repository of one row inside `tmp`: the base commit on `main`, then the branch
-    `unit` (an orphan branch for E-orphan, a moved submodule for S-submodule) with the row's change as one commit.
+    `unit` (an orphan branch for E-orphan, a moved submodule for S-submodule) with the row's `earlier`
+    commit, its `merged` commit on `main` merged into `unit`, and its `change` commit. Returns the
+    repository and the id that <since> stands for.
 
     Validates:  none — internal, case comes from _ac_cases()
     Fails with: RuntimeError (from _cg_git); OSError
@@ -4585,29 +4622,27 @@ def _ac_repo(tmp: Path, case: AcCase) -> Path:
                 _cg_git(repo, "switch", "-q", "-c", branch)
     else:
         _cg_git(repo, "switch", "-q", "-c", "unit")
-    for operation, path, *rest in case.change:
-        if operation == "write":
-            _ac_write(repo, path, rest[0])
-        elif operation == "delete":
-            (repo / path).unlink()
-        elif operation == "link":
-            (repo / path).unlink(missing_ok=True)
-            (repo / path).symlink_to(rest[0])
-        elif operation == "submodule":
-            # The empty folder keeps the entry when the row's change is staged below.
-            (repo / path).mkdir()
-            _cg_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},{path}")
-        else:
-            (repo / rest[0]).parent.mkdir(parents=True, exist_ok=True)
-            _cg_git(repo, "mv", path, rest[0])
-    if case.change:
-        _cg_git(repo, "add", "-A")
-        _cg_git(repo, "commit", "-q", "-m", case.id)
-    return repo
+    _ac_apply(repo, case.earlier, f"{case.id} earlier")
+    since = _cg_git(repo, "rev-parse", "HEAD")
+    identity = ("-c", "user.name=lint", "-c", "user.email=lint@example.invalid")
+    if case.merged:
+        _cg_git(repo, "switch", "-q", "main")
+        _ac_apply(repo, case.merged, f"{case.id} main")
+        _cg_git(repo, "switch", "-q", "unit")
+        _cg_git(repo, *identity, "merge", "-q", "--no-ff", "-m", f"{case.id} merge", "main")
+    _ac_apply(repo, case.change, case.id)
+    if case.id == "T-not-ancestor":
+        # The tree of HEAD without a parent: ancestry is the only thing wrong with it.
+        since = _cg_git(repo, *identity, "commit-tree", "-m", "unrelated", "HEAD^{tree}")
+    elif case.id == "T-unreadable":
+        blob = _cg_git(repo, "rev-parse", f"{since}:evals/c-skill/covers.txt")
+        (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    return repo, since
 
 
 def _ac_cases() -> List[AcCase]:
-    """The helper self-test rows: those of plan Step 1.1 and those added after the review.
+    """The helper self-test rows: those of plan Step 1.1, those added after the review, and the
+    T-* rows of --since (specs/suite-delta/plan/plan.md, Step 1).
 
     Validates:  none — internal
     Fails with: never fails
@@ -4778,6 +4813,74 @@ def _ac_cases() -> List[AcCase]:
         # argparse stops before the old script is removed (A-6), so it is still there.
         AcCase("E-usage", {}, (), args(base=None), stdin, 2, "", "usage: ", True),
     ]
+    def since(value: str = "<since>") -> Tuple[str, ...]:
+        return args("--since", value)
+
+    def delta(row_id: str, earlier: Tuple[Tuple[str, ...], ...], change: Tuple[Tuple[str, ...], ...],
+              run: str, skip: str, changed: int, extra: Optional[Dict[str, str]] = None,
+              merged: Tuple[Tuple[str, ...], ...] = ()) -> AcCase:
+        row = ok(row_id, change, run, skip, changed, extra, since())
+        return row._replace(out=row.out.replace("since <base>", "since <since12> (last passing run)"),
+                            earlier=earlier, merged=merged)
+
+    def delta_full(row_id: str, earlier: Tuple[Tuple[str, ...], ...],
+                   change: Tuple[Tuple[str, ...], ...], reason: str,
+                   extra: Optional[Dict[str, str]] = None) -> AcCase:
+        row = full(row_id, change, f"{reason} since <since12> (last passing run)", since(), extra)
+        return row._replace(earlier=earlier)
+
+    def unusable(row_id: str, value: str, printed: str,
+                 change: Tuple[Tuple[str, ...], ...] = agent_a,
+                 earlier: Tuple[Tuple[str, ...], ...] = ()) -> AcCase:
+        return AcCase(row_id, {}, change, since(value), stdin, 0,
+                      "affected cases: full run - cannot select since the last passing run "
+                      f"{printed}\n", "", False, earlier)
+
+    covers_skill = "evals/c-skill/covers.txt"
+    covers_agent = "evals/c-agent/covers.txt"
+    changed_x = (write("docs/x.md"),)
+    rows += [
+        delta("T-one-case", agent_a, (write("skills/s/SKILL.md"),), "c-skill",
+              "c-agent, c-agent2, c-none", 1, extra={"evals/c-none/covers.txt": "agents/b.md\n"}),
+        delta("T-merge", (write("scripts/lint.py"),), (), declared_a, "c-skill", 1, merged=agent_a),
+        delta_full("T-config", (), (write("agentic-backlog.yaml"),),
+                   "full-run path changed: agentic-backlog.yaml"),
+        unusable("T-not-ancestor", "<since>", "<since>"),
+        delta_full("T-undeclared", (), (write("agents/b.md"),), "no case declares agents/b.md"),
+        unusable("T-bad-id", "<since12>", "<since12>"),
+        # The content at <since> is in no other file: only the reads at <since> can miss it.
+        unusable("T-unreadable", "<since>", "<since>",
+                 (write(covers_skill, "skills/s/\nagents/b.md\n"),),
+                 (write(covers_skill, "skills/s/\nagents/a.md\n"),)),
+        delta("T-removed", (write(covers_skill, "agents/b.md\n"),), (write("skills/s/SKILL.md"),),
+              "c-none, c-skill", "c-agent, c-agent2", 1),
+        delta("T-added", (write(covers_agent, "agents/a.md\ndocs/x.md\n"),), changed_x,
+              "c-agent, c-none", "c-agent2, c-skill", 1),
+        delta("T-new-case", (new_case, write("evals/c-new/covers.txt", "agents/b.md\n"),
+                             write("evals/c-none/covers.txt", "agents/b.md\n")), changed_x,
+              "c-new, c-none", others, 1),
+        delta("T-empty", agent_a, (), "c-none", others, 0),
+        delta("T-broken", (write(covers_skill, "/abs\n"),), changed_x,
+              "c-none, c-skill", "c-agent, c-agent2", 1),
+        delta("T-retag", (write("evals/c-manual/prompt.md", prompt("[smoke]")),
+                          write("evals/c-manual/covers.txt", "agents/b.md\n")), changed_x,
+              "c-manual, c-none", others, 1, extra={"evals/c-manual/covers.txt": "docs/x.md\n"}),
+        delta_full("T-since-only", (write(covers_agent, "agents/a.md\nagents/b.md\n"),),
+                   (write("agents/b.md"),), "no case declares agents/b.md"),
+        delta_full("T-left", (("delete", "evals/c-skill/case.yaml"), ("delete", covers_skill)),
+                   changed_x, "case left the suite: c-skill"),
+        delta_full("T-layout", (write("evals/g/sub/prompt.md"),),
+                   (("delete", "evals/g/sub/prompt.md"),),
+                   "unsupported case layout: evals/g/sub/prompt.md"),
+        delta("T-owner", agent_a, (write("evals/c-skill/note.txt"),),
+              "c-none, c-skill", "c-agent, c-agent2", 1),
+        unusable("T-odd-id", "<since>\n", "<since>?"),
+        # A suffix that git accepts: only the full-id rule refuses it.
+        unusable("T-suffix-id", "<since>^0", "<since>^0"),
+        # Without --since, as after a failed run: the merged files are not selected.
+        AcCase("T-merge-no-since", {}, (write("scripts/lint.py"),), args(), stdin, 0,
+               subset("c-none", others, 1), "", True, merged=agent_a),
+    ]
     return rows
 
 
@@ -4792,7 +4895,11 @@ def _ac_one(helper: Path, case: AcCase) -> Optional[str]:
     """
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
-        repo = _ac_repo(tmp, case)
+        repo, since = _ac_repo(tmp, case)
+
+        def filled(text: str) -> str:
+            return text.replace("<since>", since).replace("<since12>", since[:12])
+
         env = _cg_env()
         cwd = repo
         script = tmp / AC_SCRIPT
@@ -4808,14 +4915,14 @@ def _ac_one(helper: Path, case: AcCase) -> Optional[str]:
             cwd = repo / "docs"
         refs = _cg_git(repo, "rev-parse", "HEAD", "refs/heads/main")
         done = subprocess.run(
-            [sys.executable, "-I", "-B", str(helper.resolve()), "select", *case.args,
+            [sys.executable, "-I", "-B", str(helper.resolve()), "select", *map(filled, case.args),
              "--script", str(script)],
             input=case.stdin.encode("utf-8"), env=env, cwd=str(cwd), capture_output=True,
             timeout=AC_TIMEOUT_S)
         out = done.stdout.decode("utf-8", errors="replace")
         err = done.stderr.decode("utf-8", errors="replace")
         first_err = err.strip().partition("\n")[0]
-        expected = case.out
+        expected = filled(case.out)
         if "<base>" in expected:
             expected = expected.replace("<base>", _cg_git(repo, "merge-base", "main", "HEAD")[:12])
         if done.returncode != case.code:
@@ -4966,7 +5073,7 @@ def _selftest_affected_docs() -> List[str]:
 
 def check_affected_cases_contract(root: Path) -> None:
     """Check 19 — affected-cases contract: the declarations of the eval cases, the
-    documentation of commands.affected_cases, the gate's fixed string and the gate script's
+    documentation of commands.affected_cases, the gate's fixed strings and the gate script's
     fixed report lines, plus the selection
     helper's self-tests on temporary git repositories.
 
@@ -6670,7 +6777,7 @@ GS_IMPORTS: FrozenSet[str] = frozenset((            # exactly the modules the sc
 ))
 GS_CASES: Tuple[str, ...] = (
     "config-syntax", "config-values", "config-queue", "config-source", "config-test-summary",
-    "config-affected", "f09-masked", "f09-narrowed", "f19-bad-syntax", "command-option",
+    "config-affected", "since-last-pass", "f09-masked", "f09-narrowed", "f19-bad-syntax", "command-option",
     "catch-up-clean", "f13-conflict", "f14-key-clean", "f14-key-conflict", "f14-merged-up",
     "f15-keys-unreadable", "f19-dirty-tree", "f19-build-cache", "ec1-no-remote", "f03-gate-config",
     "catch-up-fetch", "exit4-check-commands", "exit4-fetch", "exit4-out", "exit4-report",

@@ -85,6 +85,9 @@ inflight:
 #       # references/ or the cases folder.
 #       no_case_paths: ["docs/", "scripts/lint.py"]
 #       full_paths: ["VERSION"]
+#       # Only the literal true turns it on. The gate then selects from what changed since the
+#       # item's suite_head, its last passing run, and records a passing subset there.
+#       since_last_pass: true
 
 # GitHub operations (remote.mode). auto (default): the gh subcommand first, then its REST
 # (gh api) fallback once. rest: REST forms only, for REST-only environments such as cloud

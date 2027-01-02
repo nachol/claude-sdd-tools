@@ -137,13 +137,14 @@ class ConflictKey(NamedTuple):
 
 
 class AffectedCases(NamedTuple):
-    """Values as written; only the selection helper judges them."""
+    """Values as written, which only the selection helper judges, and the since_last_pass switch."""
     usable: bool                           # False: a value has a type that no option can carry
     command: str                           # "" when missing
     cases_dir: str
     tag: Optional[str]
     no_case_paths: Tuple[str, ...]
     full_paths: Tuple[str, ...]
+    since_last_pass: bool                  # True only for the literal true
 
 
 class GateConfig(NamedTuple):
@@ -715,14 +716,16 @@ def _queue(data: Dict[str, Yaml]) -> Tuple[bool, Tuple[ConflictKey, ...]]:
 def _affected(value: Yaml) -> Optional[AffectedCases]:
     """commands.affected_cases as written; never an error here.
 
-    Validates:  nothing is refused; a type that no option can carry makes the value unusable
+    Validates:  nothing is refused; a type that no option can carry makes the value unusable;
+                since_last_pass -> only the literal true turns it on, any other value is off and
+                leaves the value usable
     Fails with: never fails
     Invariants: pure
     """
     if value is None:
         return None
     if not isinstance(value, dict):
-        return AffectedCases(False, "", DEFAULT_CASES_DIR, None, (), ())
+        return AffectedCases(False, "", DEFAULT_CASES_DIR, None, (), (), False)
     usable = True
     texts: Dict[str, Optional[str]] = {}
     for key in ("command", "cases_dir", "tag"):
@@ -738,7 +741,8 @@ def _affected(value: Yaml) -> Optional[AffectedCases]:
         lists[key] = tuple(entry for entry in entries if isinstance(entry, str))
     cases_dir = DEFAULT_CASES_DIR if texts["cases_dir"] is None else texts["cases_dir"]
     return AffectedCases(usable, texts["command"] or "", cases_dir, texts["tag"],
-                         lists["no_case_paths"], lists["full_paths"])
+                         lists["no_case_paths"], lists["full_paths"],
+                         value.get("since_last_pass") is True)
 
 
 def _helper(name: str, args: Sequence[str], stdin: str = "") -> Tuple[int, str]:
@@ -1593,10 +1597,11 @@ class Gate:
         self.report.append(fill(L_REUSED, suite_head=suite_head, gate_head=head, n=count))
         return True
 
-    def select_cases(self) -> Optional[int]:
-        """Run the selection of affected cases. None: full run; else the number of cases.
+    def select_cases(self, suite_head: str) -> Optional[int]:
+        """Run the selection of affected cases. None: full run; else the number of cases. With
+        since_last_pass and a non-empty suite_head, the selection starts from that commit.
 
-        Validates:  none — internal; the selection helper judges the values
+        Validates:  none — internal; the selection helper judges the values and suite_head
         Fails with: GateError
         Invariants: a helper failure gives the full run, never infra and never a pass
         """
@@ -1617,6 +1622,8 @@ class Gate:
             options.append("--tag=" + cases.tag)
         options += ["--no-case-path=" + entry for entry in cases.no_case_paths]
         options += ["--full-path=" + entry for entry in cases.full_paths]
+        if cases.since_last_pass and suite_head:
+            options.append("--since=" + suite_head)
         options += ["--script", self.script]
         os.makedirs(GATE_DIR, exist_ok=True)
         try:
@@ -1665,7 +1672,8 @@ class Gate:
         Validates:  none — internal; cases is None or at least 1
         Fails with: Stop(infra) for the causes of F-12 and F-15; Stop(code_failure) for every
                     other failure
-        Invariants: suite_head changes only when the command ran; a subset never records a pass
+        Invariants: suite_head changes only when the command ran; a passing subset records a pass
+                    only with since_last_pass
         """
         if cases is None:
             if self.config.test is None:
@@ -1684,7 +1692,9 @@ class Gate:
             self.decide(result)
         self.suite_head = None
         self._judge_test(result, cases)
-        self.suite_head = _rev("HEAD") if cases is None else "unchanged"
+        affected = self.config.affected_cases
+        records = cases is None or (affected is not None and affected.since_last_pass)
+        self.suite_head = _rev("HEAD") if records else "unchanged"
 
     def _judge_test(self, result: CommandResult, cases: Optional[int]) -> None:
         """Exit status, then the test summary, or "Nothing ran" when no pattern is set.
@@ -1740,7 +1750,7 @@ class Gate:
                 self.decide(self.shell(name, command))
         if self.config.reuse_suite and self.config.test is not None and self.reuse(suite_head):
             return "the recorded test run is reused"
-        cases = self.select_cases()
+        cases = self.select_cases(suite_head)
         if cases == 0:
             return "no case is affected"
         if self.config.preflight is not None and self.config.test is not None:
@@ -2463,7 +2473,8 @@ def _case_config_test_summary(tmp: str) -> None:
 
 
 def _case_config_affected(tmp: str) -> None:
-    """An invalid commands.affected_cases is accepted; a masked command in it is exit 3.
+    """An invalid commands.affected_cases is accepted; a masked command in it is exit 3; only the
+    literal true turns since_last_pass on, and no value of it makes the block unusable.
 
     Validates:  none — internal
     Fails with: AssertionError, OSError
@@ -2482,6 +2493,14 @@ def _case_config_affected(tmp: str) -> None:
                   "no_case_paths: [1]", "full_paths: [a, 1]"):
         config = build_config(parse_yaml("commands:\n  affected_cases:\n    " + value), {})
         _eq(config.affected_cases.usable, False, value)  # type: ignore[union-attr]
+    for value, on in (("true", True), ("yes", False), ('"true"', False), ("1", False),
+                      (None, False)):
+        text = "commands:\n  affected_cases:\n    command: \"echo {case}\"\n"
+        if value is not None:
+            text += "    since_last_pass: {}\n".format(value)
+        affected = build_config(parse_yaml(text), {}).affected_cases
+        assert affected is not None
+        _eq((affected.since_last_pass, affected.usable), (on, True), str(value))
 
 
 def _case_f09_masked(tmp: str) -> None:
@@ -4256,6 +4275,7 @@ def _case_f18_helper_output(tmp: str) -> None:
 
 def _case_f18_helper_options(tmp: str) -> None:
     """F-18: every configured value reaches the selection helper; no test command is "unset".
+    --since is added only with since_last_pass and a non-empty --suite-head.
 
     Validates:  none — internal
     Fails with: AssertionError, OSError
@@ -4263,21 +4283,101 @@ def _case_f18_helper_options(tmp: str) -> None:
     """
     block = ("  affected_cases:\n    command: \"echo {case}\"\n    cases_dir: c\n    tag: \"-t1\"\n"
              "    no_case_paths: [n1, n2]\n    full_paths: [f1]\n")
-    box = _green(tmp, {"test": _OK}, block)
-    box.stub("agentic_affected_cases.py",
-             "import sys\nopen('../argv', 'w').write('\\n'.join(sys.argv[1:]))\n"
-             "open('../stdin', 'w').write(sys.stdin.read())\nprint('affected cases: full run - x')\n")
-    box.gate()
-    with open(os.path.join(box.tmp, "argv"), encoding="utf-8") as handle:
-        _eq(handle.read().split("\n"),
-            ["select", "--base", "main", "--cases-dir=c", "--tag=-t1", "--no-case-path=n1",
-             "--no-case-path=n2", "--full-path=f1", "--script", GATE_DIR + "/U1-affected.sh"], "argv")
-    with open(os.path.join(box.tmp, "stdin"), encoding="utf-8") as handle:
-        _eq(handle.read(), "echo {case}\n", "stdin")
+    on = block + "    since_last_pass: true\n"
+    for label, extra, given, since in (
+            ("key off, no suite head", block, False, False),
+            ("key off, suite head", block, True, False),
+            ("key on, no suite head", on, False, False),
+            ("key on, suite head", on, True, True)):
+        box = _green(tmp, {"test": _OK}, extra)
+        box.stub("agentic_affected_cases.py",
+                 "import sys\nopen('../argv', 'w').write('\\n'.join(sys.argv[1:]))\n"
+                 "open('../stdin', 'w').write(sys.stdin.read())\n"
+                 "print('affected cases: full run - x')\n")
+        head = box.git("rev-parse", "HEAD")
+        box.gate(*(["--suite-head=" + head] if given else []))
+        with open(os.path.join(box.tmp, "argv"), encoding="utf-8") as handle:
+            _eq(handle.read().split("\n"),
+                ["select", "--base", "main", "--cases-dir=c", "--tag=-t1", "--no-case-path=n1",
+                 "--no-case-path=n2", "--full-path=f1", *(["--since=" + head] if since else []),
+                 "--script", GATE_DIR + "/U1-affected.sh"], label)
+        with open(os.path.join(box.tmp, "stdin"), encoding="utf-8") as handle:
+            _eq(handle.read(), "echo {case}\n", "stdin")
     none = _green(tmp, {"build": "echo b"}, block)
     verdict = none.gate()
     _has("affected cases: full run - commands.test is unset", verdict["report"], "no test command")
     _eq(verdict["verdict"], "code_failure", "nothing ran")
+
+
+def _since_box(tmp: str, commands: Dict[str, str]) -> _Box:
+    """A fixture with since_last_pass on and two cases that declare different folders. The case
+    command of c1 fails when one/marker exists.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`; the unit branch holds no commit yet
+    """
+    block = "  affected_cases:\n    command: \"sh run.sh {case}\"\n    since_last_pass: true\n"
+    return _Box(_new(tmp), _yaml(commands, block), {
+        "run.sh": 'if [ "$1" = c1 ] && [ -e one/marker ]; then exit 1; fi\necho "$1 1 passed"\n',
+        "evals/c1/prompt.md": "p\n", "evals/c1/covers.txt": "one/\n", "one/a.txt": "a\n",
+        "evals/c2/prompt.md": "p\n", "evals/c2/covers.txt": "two/\n", "two/a.txt": "a\n"})
+
+
+def _case_since_last_pass(tmp: str) -> None:
+    """SC-5, with the real selection helper: a passing subset records suite_head, the next run
+    selects from it, a failed one records null, zero cases record nothing, and a recorded subset
+    is reused.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _since_box(tmp, {"test": _OK})
+    base = box.git("rev-parse", "main")
+
+    first = box.commit({"one/a.txt": "unit\n"})
+    verdict = box.gate()
+    _eq(_starting(verdict, "affected cases:") + _starting(verdict, "run:"),
+        ["affected cases: 1 of 2 suite cases, 1 changed path(s) since " + base[:12], "run: c1"],
+        "first selection")
+    _eq((verdict["verdict"], verdict["suite_head"], box.ran()), ("pass", first, ["test"]), "first")
+
+    # Nothing changed since the recorded run: no case, no test, nothing recorded.
+    seen = len(box.ran())
+    verdict = box.gate("--suite-head=" + str(verdict["suite_head"]))
+    _eq(_starting(verdict, "affected cases:") + _starting(verdict, "run:"),
+        ["affected cases: 0 of 2 suite cases, 0 changed path(s) since {} (last passing run)"
+         .format(first[:12]), "run: none"], "zero selection")
+    _eq((verdict["verdict"], verdict["suite_head"], box.ran()[seen:]), ("pass", "unchanged", []),
+        "zero cases")
+
+    second = box.commit({"two/a.txt": "unit\n"})
+    verdict = box.gate("--suite-head=" + first)
+    _eq(_starting(verdict, "affected cases:") + _starting(verdict, "run:")
+        + _starting(verdict, "skip:"),
+        ["affected cases: 1 of 2 suite cases, 1 changed path(s) since {} (last passing run)"
+         .format(first[:12]), "run: c2", "skip: c1"], "second selection")
+    _eq((verdict["verdict"], verdict["suite_head"]), ("pass", second), "second")
+    _eq(box.read(GATE_DIR + "/U1-test.log"), "affected case: c2\nc2 1 passed\n", "second log")
+
+    box.commit({"one/marker": "fail\n"})
+    verdict = box.gate("--suite-head=" + str(verdict["suite_head"]))
+    _eq(_starting(verdict, "run:"), ["run: c1"], "failing selection")
+    _eq((verdict["verdict"], verdict["suite_head"]), ("code_failure", None), "failed subset")
+
+    box = _since_box(tmp, {"test": _OK, "reuse_suite": "true"})
+    box.commit({"one/a.txt": "unit\n"})
+    verdict = box.gate()
+    _eq(_starting(verdict, "run:"), ["run: c1"], "subset before reuse")
+    recorded = str(verdict["suite_head"])
+    _eq(recorded, box.git("rev-parse", "HEAD"), "recorded subset")
+    head = box.commit({"specs/x.md": "x\n"})
+    seen = len(box.ran())
+    verdict = box.gate("--suite-head=" + recorded)
+    _eq(_starting(verdict, "Suite ") + _starting(verdict, "affected cases:"),
+        [fill(L_REUSED, suite_head=recorded, gate_head=head, n=1)], "reuse line")
+    _eq((verdict["verdict"], box.ran()[seen:]), ("pass", []), "reused")
 
 
 def _case_report_lines(tmp: str) -> None:
@@ -4640,6 +4740,7 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("config-source", _case_config_source),
     ("config-test-summary", _case_config_test_summary),
     ("config-affected", _case_config_affected),
+    ("since-last-pass", _case_since_last_pass),
     ("f09-masked", _case_f09_masked),
     ("config-one-line", _case_config_one_line),
     ("fact-length", _case_fact_length),
