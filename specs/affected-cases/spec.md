@@ -205,7 +205,7 @@ N/A — the gate report carries the helper's output verbatim; the configuration 
 3. `full run`, a non-zero exit or any other output: run `commands.test` as when the option is unset. For the last two, write `affected cases: full run - helper failed (exit <n>)` to the report.
 4. `<k>` is 0: neither the pre-flight nor any test command runs. The "Nothing ran" check does not apply. The build and the lint decide step 2.
 5. Otherwise run `bash -o pipefail .agentic-backlog/gate/<item>-affected.sh` as the test command: same lock, same log name `test`, same fix-pass handoff. The "Nothing ran" check applies to each case's part of the log.
-6. `suite_head`: a passing subset, or a zero-case selection, leaves it unchanged; a failing subset sets it to `null`; a full run writes it as before. With `since_last_pass`, a passing subset writes `HEAD` (`specs/suite-delta/spec.md`).
+6. `suite_head`: a passing subset, or a zero-case selection, leaves it unchanged; a failing subset sets it to `null` only with `since_last_pass` off (`specs/suite-delta-retry/spec.md`); a full run writes it as before. With `since_last_pass`, a passing subset writes `HEAD` (`specs/suite-delta/spec.md`).
 
 **Gate step 2.2, only when the option is set:** record as a verifier-integrity fact each `covers.txt` that the diff adds, changes or deletes.
 

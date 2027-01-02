@@ -4,7 +4,7 @@ of agentic-backlog).
 
 Usage (the case command always arrives on stdin through a quoted heredoc):
   python3 -I -B agentic_affected_cases.py select --base <ref> --cases-dir <dir> [--tag <tag>]
-      [--no-case-path <entry>]... [--full-path <entry>]... [--since <commit>] --script <path> <<'EOF'
+      [--no-case-path <entry>]... [--full-path <entry>]... [--since <commit>] [--also <case>]... [--all] --script <path> <<'EOF'
   <command exactly as in agentic-backlog.yaml>
   EOF
 
@@ -460,15 +460,18 @@ def _covering(covers: Dict[str, Tuple[str, ...]], path: str) -> Set[str]:
 
 
 def decide(changed: List[str], config: Config, base: Snapshot, head: Snapshot,
-           covers: Dict[str, Tuple[str, ...]], last: Optional[LastPass] = None) -> Decision:
+           covers: Dict[str, Tuple[str, ...]], last: Optional[LastPass] = None,
+           also: Tuple[str, ...] = ()) -> Decision:
     """Choose a full run or the affected cases (spec 3.4 and 4.1). With `last`, `changed` is
     the delta since that run; the merge-base declarations stay in charge, and `last` only
-    adds cases or gives a full run (spec suite-delta 4.1).
+    adds cases or gives a full run (spec suite-delta 4.1). `also` adds the suite cases at HEAD
+    it names; other names are ignored.
 
     Validates:  none — internal, inputs from the functions above
     Fails with: never fails
     Invariants: pure; reasons in the order of spec 3.4; run and skip are sorted, disjoint
-                and together hold every suite case at HEAD
+                and together hold every suite case at HEAD; `also` never removes a case and never
+                replaces a full run
     """
     def full(reason: str) -> Decision:
         return Decision(reason, (), ())
@@ -491,7 +494,7 @@ def decide(changed: List[str], config: Config, base: Snapshot, head: Snapshot,
     # there count for "no case declares".
     declared = {name: entries for name, entries in covers.items() if name in suite}
     declaring = {name for name in declared if base.cases[name].suite}
-    selected = {name for name in suite if name not in covers}
+    selected = {name for name in suite if name not in covers or name in also}
     if last is not None:
         selected.update(name for name in suite
                         if name in last.snapshot.cases and name not in last.covers)
@@ -548,7 +551,8 @@ def write_script(path: str, text: str) -> None:
 
 def _select(options: argparse.Namespace) -> List[str]:
     """Run `select`: return the output lines, after the script of a subset is written. With
-    --since, the changed paths are those since that commit; an unusable one is a full run.
+    --since, the changed paths are those since that commit; an unusable one is a full run. --also
+    adds cases; --all is a full run.
 
     Validates:  the configuration through build_config(); the current folder -> the
                 repository root (A-5)
@@ -580,7 +584,9 @@ def _select(options: argparse.Namespace) -> List[str]:
         changed, last = found
         since_text = f"{last.commit[:12]} (last passing run)"
         suffix = f" since {since_text}"
-    decision = decide(changed, config, at_base, at_head, covers, last)
+    if options.all:
+        return [f"{PREFIX}full run - the failed run was a full run{suffix}"]
+    decision = decide(changed, config, at_base, at_head, covers, last, tuple(options.also))
     if decision.reason is not None:
         return [f"{PREFIX}full run - {decision.reason}{suffix}"]
     if decision.run:
@@ -613,6 +619,9 @@ def _build_parser() -> argparse.ArgumentParser:
     select.add_argument("--full-path", action="append", default=[],
                         help="changed paths that force the full run (repeatable)")
     select.add_argument("--since", help="commit of the last passing run: select what changed since")
+    select.add_argument("--also", action="append", default=[],
+                        help="a suite case to select as well (repeatable)")
+    select.add_argument("--all", action="store_true", help="full run: the failed run was one")
     select.add_argument("--script", required=True, help="where to write the subset's script")
     return parser
 

@@ -79,7 +79,7 @@ The only moment the failing step, the case names and the verifier rows exist is 
 | Assumption | Evidence / Source | How to falsify | Impact if wrong |
 |------------|-------------------|----------------|-----------------|
 | A small verifier model copies the tag when the rule names the check bullet | existing qga graders already depend on its table format | run the two qga cases | causes fall back to `unclassified` or the check default |
-| `suite_head` is set when a full test run passes; a passing affected subset leaves it unchanged and a failing one nulls it | `references/backlog-quality-gate.md`, "Writing `suite_head`" and "Affected cases" | read the field after a real gate | the branch head decides (D-7) |
+| `suite_head` is set when a full test run passes; a passing affected subset leaves it unchanged and a failing run clears it only with `commands.affected_cases.since_last_pass` off | `references/backlog-quality-gate.md`, "Writing `suite_head`" and "Affected cases" | read the field after a real gate | the branch head decides (D-7) |
 
 ## 3. Public API Contract
 
