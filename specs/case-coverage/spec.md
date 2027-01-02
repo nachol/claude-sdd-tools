@@ -104,7 +104,7 @@ The reply has exactly two lines:
 
 Grader patterns: `graders/child-labels.md` uses `(?:^|\n)\W*child-labels\b[^\n]*\bparent:12\b`; `graders/review-option.md` uses `(?:^|\n)\W*implement\b[^\n]*--review-by-risk\s+'\{[^\n]*\\u0027`.
 
-`covers.txt` holds `skills/agentic-backlog/SKILL.md`, `references/backlog-github-source.md` and `references/backlog-review.md`, plus every other file under the three folders that the run reads.
+`covers.txt` holds exactly three lines: `skills/agentic-backlog/SKILL.md`, `references/backlog-github-source.md` and `references/backlog-review.md`.
 
 ### 4.2 Edge Cases
 | # | Scenario | Expected Behavior |

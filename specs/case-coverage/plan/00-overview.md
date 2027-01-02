@@ -26,8 +26,8 @@ Step 1 (lint check 19) -> Step 2 (eval case) -> Step 3 (README, CLAUDE.md)
 
 - All content in English. Repository-relative paths only. No commit of `docs/` or `evals/results/`, no version bump.
 - Change only `scripts/lint_plugin.py`, `evals/backlog-github-review-plan/`, `README.md` and `CLAUDE.md`. In particular, leave `scripts/agentic_affected_cases.py`, `references/`, `skills/`, `agents/` and `agentic-backlog.yaml` as they are.
-- Python 3.8 or later, standard library only, no new import. Names of check 19 start with `AC_` or `_ac_`; its self-tests are named `_selftest_affected_*`.
-- Every new function has the docstring lines `Validates:`, `Fails with:` and `Invariants:`. Update each docstring that a step makes false.
+- Python 3.8 or later, standard library only; the only new imports are `contextlib` and `io`, for the listing self-test. Names of check 19 start with `AC_` or `_ac_`; its self-tests are named `_selftest_affected_*`.
+- Every new module-level function has the docstring lines `Validates:`, `Fails with:` and `Invariants:`. Update each docstring that a step makes false.
 - The lint command is `python3 -I -B scripts/lint_plugin.py`, run from the worktree root. It takes over a minute.
 - Every build, lint or test command `$CMD` runs as `flock -E 75 -w 1800 <git common dir>/agentic-backlog/locks/gate bash -o pipefail -c "$CMD"`, where `<git common dir>` is the output of `git rev-parse --git-common-dir`. Exit 75 means that the lock was not free: run it again, it is not a failure.
 - No step runs `claude plugin eval`. The delivery worker runs the new case once before the implement commit; that run is the evidence for SC-3.
@@ -61,6 +61,7 @@ def _ac_undeclared(root: Path) -> List[str]: ...
 def _ac_pin_findings(root: Path) -> List[Tuple[str, str]]: ...
 def _selftest_affected_listing() -> List[str]: ...
 def _selftest_affected_pin() -> List[str]: ...
+def _finish(listing: List[str], found: List[str], version: str | None) -> int: ...   # the end of main(), so the self-test can call it
 ```
 
 ```text
@@ -103,12 +104,12 @@ _selftest_affected_listing, _selftest_affected_pin
 - In the grader message, `<grader>` is the value of the Grader column. Read `type`, `match` and `pattern` from the frontmatter only; `type` and `match` may be quoted. Compare the fragment with the raw `pattern` value, not with a decoded one.
 - In the exclusivity check, scan the files of `_ac_known` except the reference, then the case's `prompt.md` and `fixture.sh`. `covers.txt`, the graders and `scripts/` are not scanned.
 - `check_affected_cases_contract` reports the pin findings with `AC_PREFIX`, and the failures of the two new self-tests against `AC_LINT` with the prefixes `listing self-test ` and `pin self-test `.
-- `main()` prints the lines of `_ac_undeclared(root)` after all checks and before the loop that prints `problems`. They enter neither `problems` nor `_ac_tree_findings`, so the count and the exit status do not depend on them.
+- After all checks, `main()` passes the lines of `_ac_undeclared(root)` to `_finish`, which prints them before the problems and the summary. They enter neither `problems` nor `_ac_tree_findings`, so the count and the exit status do not depend on them.
 - Self-test rows, each on its own temporary tree. Compare the complete result with the expected one, not only its presence:
 
 | Id | Tree | Expected |
 |---|---|---|
-| `undeclared-listed` | one file declared by a smoke case, one not | the line of the second file only; `_ac_tree_findings` gives nothing; `problems` is equal before and after |
+| `undeclared-listed` | one file declared by a smoke case, three not | the three lines in path order; `_ac_tree_findings` gives nothing; `problems` is equal before and after; `_finish` prints the lines first and its exit status follows the problems only |
 | `non-smoke-listed` | EC-1 | the line of that file |
 | `folder-declared` | EC-2 | no line |
 | `clean` | a valid pin tree | no finding |
@@ -160,7 +161,7 @@ backlog-github-review-plan (eval case)
 **Implementation Notes:**
 - Copy the structure of `fixture.sh` from the model case. Keep the quoted heredoc delimiters: the config value has an apostrophe. Do not write a file named `agentic-backlog.yaml`, because the gate's verifier-integrity rule fails on that name.
 - The review pattern holds an apostrophe. Inside the single-quoted YAML value of `pattern:` write it twice; the backslashes stay as in the spec.
-- `covers.txt` starts with the three files that spec 4.1.1 names. With the reading rule above, this tick needs no other: no `remote` key, `merge_queue` or `max_parallel`, no `depends*` label, no `inflight` entry, no `dep_proposals`, and the event reference is not needed for the two lines. If the trace of that run shows that it read another file under the three folders, spec 4.1.1 requires that file in `covers.txt` too.
+- `covers.txt` starts with the three files that spec 4.1.1 names. With the reading rule above, this tick needs no other: no `remote` key, `merge_queue` or `max_parallel`, no `depends*` label, no `inflight` entry, no `dep_proposals`, and the event reference is not needed for the two lines.
 
 **Done-when:**
 - The lint exits 0 with 0 problems and prints six info lines, none for the two references.
