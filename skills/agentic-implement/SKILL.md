@@ -96,7 +96,7 @@ In `inline` mode, every agent named below is performed per [Inline roles](#inlin
 
 #### 3. Test — delegate to test-agent
 
-- Launch the `test-agent` agent in **Scoped verification mode** to create and run tests for the code produced in this step, with the baseline of [Scoped verification](#scoped-verification). The test-agent decides what tests are needed — the plan does NOT specify tests.
+- Launch the `test-agent` agent in **Scoped verification mode** to create and run tests for the code produced in this step, with the baseline of [Scoped verification](#scoped-verification). When the overview has a Test Map, launch it with the step's rows of the Test Map.
 - Tell it it runs unattended and must report unresolved failures instead of waiting.
 - Ensure the scoped tests and the lint pass before proceeding. If test-agent cannot get them green → go to [Agent Failure](#agent-failure).
 
@@ -122,6 +122,8 @@ In `inline` mode, every agent named below is performed per [Inline roles](#inlin
 ### Completion (MANDATORY — never skip)
 
 **This section MUST execute after the last step. The task is NOT complete until all completion steps below have run.**
+
+**Test Map check**, only when `00-overview.md` has a `## Test Map` section: after review and docs fixes and before the last scoped verification, run `python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" tests <plan folder>/00-overview.md` from the repository root. Ignore a finding on a row whose step was not done. On exit 3 with any other finding, launch `test-agent` in **Scoped verification mode** with the baseline, once with the other findings and run the command again. Change nothing in the table but a `Test` cell. On any other non-zero exit, or if the command does not start, report `Test map: not checked (<reason>)`. A finding that remains goes to `Known issues`, and so does that line.
 
 1. Run the [Scoped verification](#scoped-verification) once more yourself: the lint and the scoped command. The `Tests:` field of the Result reports this run.
 2. Run the **Delivery Checklist** from `00-overview.md`:

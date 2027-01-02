@@ -12,7 +12,7 @@ The quality gate fails an SDD unit when a success criterion or a declared failur
 | # | Criterion | Metric | Verification Method |
 |---|-----------|--------|---------------------|
 | SC-1 | The check catches a missing named test, accepts a test that existed before the unit, asks nothing of an inspection row, rejects a failure row without a test | `agentic_plan_limits.py self-test` exits 0 with these cases | Test |
-| SC-2 | The `qga-*` cases pass unchanged | `quality-gate-agent` never names `Test Map` (lint, self-tested), and one run of `qga-catches-weakened-test` at the final head passes | Test |
+| SC-2 | The `qga-*` cases pass unchanged | `quality-gate-agent` never names `Test Map` (lint, self-tested), and one run of `qga-catches-weakened-test` passes after the last change to a file its fixture reads | Test |
 | SC-3 | `plan-agent` writes the Test Map | eval case `plan-agent-test-map` fails before the change and passes after it | Test |
 | SC-4 | The rules of §4.1 are in the shipped files and no 90% target remains | new lint check `check_test_map_contract`, self-tested, exits 0 (§8.4) | Test |
 | SC-5 | `check` accepts a well-formed overview with the table | self-test case `map-check-accepts` | Test |
@@ -83,7 +83,8 @@ Both commands print `<file>:<line>: <message>` on stdout. Without a `## Test Map
 | header but no rows | `map-no-rows` |
 | a row without 5 cells | `map-cells` |
 | a kind other than `criterion` or `failure` | `map-kind` |
-| a row that needs a test and names none as `` `path` › `name` `` (a failure row included) | `map-no-test` |
+| a row that needs a test and names none as `` `path` › `name` `` (a failure row included), or holds other text beside such names | `map-no-test` |
+| the `tests` command reports the format findings too | `tests-format` |
 
 `tests <overview>`, run from the repository root, reports the format findings and, for each row that needs a test:
 
@@ -96,7 +97,7 @@ Both commands print `<file>:<line>: <message>` on stdout. Without a `## Test Map
 | path that resolves outside the working directory | `tests-outside` |
 | no `## Test Map` line | `tests-no-map` |
 
-Exit 0 without findings, 3 with any, 4 when a file cannot be read, 2 on a usage error (case `usage-error`, extended to `tests`).
+Exit 0 without findings, 3 with any, 4 when a file cannot be read, 2 on a usage error (case `usage-error`, extended to `tests`). A named test file that cannot be opened is `test file not found`; only the checked file itself gives 4.
 
 A test **exists** when `path` is a regular file inside the working directory and its text holds `name` with no word character directly before or after it. Git state is not read.
 
@@ -109,8 +110,10 @@ N/A — no configuration.
 1. `plan-agent` adds the Test Map to `00-overview.md`: one row or more for every success criterion of the spec and every declared failure mode of the exposed contract, with the delivering step. `Method` of a criterion is copied from the spec's Verification Method column and never changed; without that column it is `test`. A row that needs a test names it, new or already in the repository. A declared failure mode always has a test. The plan still holds no test code and no test phase.
 2. `agentic-implement` and `/implement` give `test-agent` the rows of its step.
 3. `test-agent` writes the rows' tests first, at the named path with the named name. Its target is the rows, the changed logic, and the project's coverage threshold when one is configured. Without rows (ODD, a fix pass, a direct launch) the target is the changed logic and that threshold.
-4. When the overview has the section, the skill runs the `tests` command after review and docs fixes and before its final verification. It ignores a finding on a row whose step was not done. On exit 3 it launches `test-agent` once with the other findings and runs the command again. It changes nothing in the table but a `Test` cell. A finding that remains is a known issue (`/implement`: told to the user). Any other non-zero exit is reported as `Test map: not checked (<reason>)`.
+4. When the overview has the section, the skill runs the `tests` command after review and docs fixes and before its final verification. It ignores a finding on a row whose step was not done. On exit 3 with any other finding it launches `test-agent` once with the other findings and runs the command again. It changes nothing in the table but a `Test` cell. A finding that remains is a known issue (`/implement`: told to the user). Any other non-zero exit is reported as `Test map: not checked (<reason>)`.
 5. `plan-agent` runs `check` on what it wrote, as today; a Test Map finding is fixed the same way.
+6. With no claim at all, `plan-agent` leaves the section out. `Claim` starts with the criterion's id or the declared error name; `path` is repository-relative and `name` is literal.
+7. `test-agent` keeps a named test that already exists, never adds a second one with that name, and writes none for a `-` row.
 
 ### 4.2 Edge Cases
 | # | Scenario | Expected Behavior |
@@ -151,7 +154,7 @@ Grader sweep: the cases declaring the changed files use plans or inputs with no 
 `check_test_map_contract` in `scripts/lint_plugin.py`, its own tuple (not `PC_PINS`): one pinned phrase per rule of §4.1 in each file that carries it; negative pins for `90%` in `agents/test-agent.md` and README, for "the plan does NOT specify tests" in both implement skills, for "No test specifications" in `agents/plan-agent.md`, and for `Test Map` in `agents/quality-gate-agent.md`.
 
 ### 8.5 Eval case `plan-agent-test-map`
-Smoke, modelled on `plan-agent-text-file-rules` (same frontmatter keys; `covers.txt`: `agents/plan-agent.md`, `references/defensive-programming.md`). Fixture: a tiny spec with one `Test` criterion, one `Inspection` criterion and one declared failure mode. Prompt: reply with the whole `00-overview.md`, write nothing, and never name the table. Regex graders: the heading, the header line, a `failure` row with a `path › name` cell, an `Inspection` row whose last cell is `-`. It is run red before `agents/plan-agent.md` changes.
+Smoke, modelled on `plan-agent-text-file-rules` (same frontmatter keys; `covers.txt`: `agents/plan-agent.md`, `references/defensive-programming.md`). Fixture: a tiny spec with one `Test` criterion, one `Inspection` criterion and one declared failure mode. Prompt: reply with the whole `00-overview.md`, write nothing, and neither the prompt body nor the fixture names the table. Regex graders: the heading, the `Not evidence` line, the header line, a `failure` row with a `path › name` cell, an `Inspection` row whose last cell is `-`. It is run red before `agents/plan-agent.md` changes.
 
 ## 9. Spec Validation Checklist
 All items checked; §3.4–3.7, §5 and §6 are N/A.

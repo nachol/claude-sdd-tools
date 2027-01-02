@@ -45,6 +45,7 @@ Governing spec: `specs/sdd-traceability/spec.md`. "§" cites that file.
 |--------------------------|---------|
 | `heading` | the section heading of §3.2 as a whole line |
 | `header-line` | the header line of §3.2, free spacing inside cells |
+| `evidence-line` | the `Not evidence` line of §3.2 |
 | `failure-row` | a row of kind `failure` whose last cell has the `path › name` form of D-3 |
 | `inspection-row` | a row of kind `criterion` with method `Inspection` whose last cell is `-` |
 
@@ -81,8 +82,8 @@ _map_scan(prose: List[Tuple[int, str]]) -> Tuple[bool, List[Tuple[int, str]], Li
 
 _tests(path: str) -> int                      CLI: tests <overview>
   Validates:  overview -> readable UTF-8; each named path -> resolves inside the working directory
-  Fails with: finding -> EXIT_FINDINGS; overview or named test file that cannot be read ->
-              "io error" on stderr, EXIT_IO (wins over findings)
+  Fails with: finding -> EXIT_FINDINGS; a named test file that cannot be opened is
+              "test file not found"; overview that cannot be read -> "io error", EXIT_IO
   Invariants: read-only; never opens a file outside the working directory; reads no git state
 
 _check(paths: List[str]) -> int               CLI: check <file>...
@@ -108,7 +109,7 @@ main(argv: Optional[List[str]] = None) -> int
 | no file | `test file not found: <path>` | row |
 | no name | `test not found: <path> › <name>` | row |
 
-New cases, in `CASES` and in `PC_CASES`: `map-check-accepts`, `map-no-evidence-line`, `map-header`, `map-no-rows`, `map-cells`, `map-kind`, `map-no-test`, `tests-existing`, `tests-inspection`, `tests-no-file`, `tests-no-name`, `tests-outside`, `tests-no-map`. `usage-error` also covers `tests` with no file and with two.
+New cases, in `CASES` and in `PC_CASES`: `map-check-accepts`, `map-no-evidence-line`, `map-header`, `map-no-rows`, `map-cells`, `map-kind`, `map-no-test`, `tests-existing`, `tests-inspection`, `tests-no-file`, `tests-no-name`, `tests-outside`, `tests-no-map`, `tests-format`. `usage-error` also covers `tests` with no file and with two.
 
 **Implementation Notes:**
 - Section: from the level-2 heading `Test Map` to the next heading of level 1 or 2. A heading or table inside a fence does not count (the spec shows the section in one). Every such section in a file is checked.
@@ -155,10 +156,10 @@ One pin for each label and file:
 
 | File | Labels |
 |------|--------|
-| `agents/plan-agent.md` | evidence line; header line; row coverage; method copied; method default; failure always tested; test named; no test code |
-| `agents/test-agent.md` | rows first; target with rows; target without rows |
-| `skills/agentic-implement/SKILL.md` | rows passed; tests command; when it runs; undone rows ignored; one pass; only the Test cell; known issue; not-checked line |
-| `skills/spec-implement/SKILL.md` | the same eight |
+| `agents/plan-agent.md` | evidence line; header line; row coverage; method copied; method default; failure always tested; test named; no test code; map findings fixed; section left out; claim id; literal test reference |
+| `agents/test-agent.md` | rows first; target with rows; target without rows; existing test kept; no duplicate test; dash row |
+| `skills/agentic-implement/SKILL.md` | rows passed; only with a section; tests command; when it runs; undone rows ignored; one pass; only the Test cell; known issue; not-checked line |
+| `skills/spec-implement/SKILL.md` | the same nine |
 | `README.md` | test-agent target; plan-agent Test Map; `tests` command |
 
 `TM_BANNED` is the list of negative pins in §8.4.
@@ -185,7 +186,7 @@ One pin for each label and file:
 ```text
 python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" tests <plan folder>/00-overview.md
   Validates:  run from the repository root, only when the overview has the section
-  Fails with: exit 3 -> one test-agent launch, one re-run; any other non-zero exit, or no start -> the not-checked line of §4.1
+  Fails with: exit 3 with any other finding -> one test-agent launch, one re-run; any other non-zero exit, or no start -> the not-checked line of §4.1
   Invariants: changes nothing
 ```
 
@@ -213,7 +214,7 @@ python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" tests <plan
 - `test-agent`: the new target. `plan-agent`: the Test Map replaces the "Never includes test specifications" item. Checker: what `tests` does and its exit codes, and the file-tree comment.
 - Lint description: the new contract.
 
-Evidence, after all texts are final: run `plan-agent-test-map` and `qga-catches-weakened-test` once each and record them in `red-green.md`, with the check that no file in a `qga-*` `covers.txt` is in the diff. If a later fix changes one of this unit's shipped files, run both again.
+Evidence, after all texts are final: run `plan-agent-test-map` and `qga-catches-weakened-test` once each and record them in `red-green.md`, with the check that no file in a `qga-*` `covers.txt` is in the diff. If a later fix changes a file that a case's fixture reads, run that case again.
 
 **Done-when:** the lint exits 0; both case runs pass and are recorded; `git diff --name-only` lists no file that the Conventions forbid.
 
