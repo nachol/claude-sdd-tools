@@ -37,7 +37,7 @@ The checker already parses plan markdown and is declared as exercised by no eval
 | D-1 | Check location | `tests` subcommand of `scripts/agentic_plan_limits.py` | no new file, no new import | advisor-reviewed |
 | D-2 | Gate evidence | The table has no status or result column and opens with a fixed `Not evidence` line; `quality-gate-agent` never names it | resolves "the gate reads the plan folder" without touching gate files | advisor-reviewed |
 | D-3 | Test cell | `` `path` › `name` `` | the ODD card format | advisor-reviewed |
-| D-4 | Who needs a test | `failure` rows, and `criterion` rows whose Method has the word `test` | Method stays a verbatim copy | advisor-reviewed |
+| D-4 | Who needs a test | `failure` rows, and every `criterion` row except one whose Method has `inspection`, `analysis` or `demonstration` and neither `test` nor `tests` | Method stays a verbatim copy | advisor-reviewed |
 | D-5 | Section name | `Test Map` | `Traceability` is already a check name of the gate agent | advisor-reviewed |
 | D-6 | Missing test | one `test-agent` pass, one re-check, then a known issue | bounded | advisor-reviewed |
 
