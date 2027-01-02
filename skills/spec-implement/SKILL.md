@@ -61,7 +61,7 @@ For each step in the plan, execute the following pipeline **in strict order**:
 #### 3. Test-Agent
 
 - Launch the `test-agent` agent to create and run tests for the code produced in this step
-- The test-agent decides what tests are needed — the plan does NOT specify tests
+- When the overview has a Test Map, launch it with the step's rows of the Test Map
 - Ensure all tests pass before proceeding
 
 #### 4. Complete Task
@@ -93,6 +93,9 @@ For each step in the plan, execute the following pipeline **in strict order**:
 **This section MUST execute after the last step. The task is NOT complete until all completion steps below have run.**
 
 After all steps are executed:
+
+**Test Map check**, only when `00-overview.md` has a `## Test Map` section: after review and docs fixes and before the Delivery Checklist, run `python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" tests <plan folder>/00-overview.md` from the repository root. Ignore a finding on a row whose step was not done. On exit 3 with any other finding, launch `test-agent` once with the other findings and run the command again. Change nothing in the table but a `Test` cell. On any other non-zero exit, or if the command does not start, report `Test map: not checked (<reason>)`. In the final summary, tell the user each finding that remains, and that line.
+
 1. Run the **Delivery Checklist** from `00-overview.md`:
     - Verify each item in the checklist
     - Report pass/fail for each item

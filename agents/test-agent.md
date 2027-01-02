@@ -100,7 +100,9 @@ Used by the agentic delivery skills (`agentic-implement`, `agentic-odd-deliver`)
 ## Implementation Standards:
 
 **Coverage Requirements:**
-- Minimum 90% code coverage through real code exercise
+- With rows of a plan's Test Map, first write the test of each row, at the named path with the named name. A named test that already exists is kept, and extended only if it does not check the claim; never add a second test with that name. A row whose `Test` cell is `-` asks for no test
+- With rows, the target is the rows, the changed logic and the project's coverage threshold, when one is configured
+- Without rows, the target is the changed logic and that threshold
 - Focus on meaningful coverage, not just line coverage metrics
 - Prioritize business logic and critical path coverage
 
@@ -139,7 +141,7 @@ Automatically engage when:
 - Code changes are detected that need test coverage
 - Test failures are identified during compilation or execution
 - Test quality evaluation is requested
-- Coverage drops below 90% threshold
+- Coverage drops below the project's configured threshold
 - Mock usage needs to be reduced or optimized
 
 ## Important Constraints:

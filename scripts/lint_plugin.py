@@ -149,6 +149,11 @@ scripts/agentic_plan_limits.py imports only pinned standard-library modules, par
 and its self-test, run from a temporary directory, passes with every named case; no plan or card
 is read; self-tested on every run.
 
+Test-map contract (unnumbered): agents/plan-agent.md, agents/test-agent.md, both implement skills
+and README.md carry one pinned phrase per Test Map rule; the retired sentences and the old
+coverage target are absent and agents/quality-gate-agent.md never names the Test Map; self-tested
+on every run.
+
 Shared-sections contract (unnumbered): the consultation protocol, the escalation brief and scoped
 verification each have their own reference file with its marker; every reader skill names that
 file; none of the five skills holds a copy of a marker or names the origin skill's path; a
@@ -6863,6 +6868,9 @@ PC_CASES: Tuple[str, ...] = (
     "signatures-accepted", "block-at-limit", "block-over-limit", "nested-fence-copy",
     "unclosed-fence", "step-at-limit", "step-over-limit", "heading-in-fence", "list-item-fence",
     "inline-backticks", "several-files", "unreadable-file", "usage-error", "failed-case",
+    "map-check-accepts", "map-no-evidence-line", "map-header", "map-no-rows", "map-cells",
+    "map-kind", "map-no-test", "tests-existing", "tests-inspection", "tests-no-file",
+    "tests-no-name", "tests-outside", "tests-no-map", "tests-format",
 )
 PC_PINS: Tuple[Tuple[str, str], ...] = (            # (label, phrase), each required in each agent
     ("W-1", "A step declares what must be true; it does not contain the text of the file"),
@@ -7674,6 +7682,131 @@ def check_review_level_contract(root: Path) -> None:
         report(helper, 1, RL_PREFIX + message, root)
 
 
+# --- Test-map contract (spec: specs/sdd-traceability/spec.md) ---
+
+TM_PREFIX: str = "test-map contract: "
+TM_PLAN = "agents/plan-agent.md"
+TM_TEST = "agents/test-agent.md"
+TM_AGENTIC = "skills/agentic-implement/SKILL.md"
+TM_IMPLEMENT = "skills/spec-implement/SKILL.md"
+TM_README = "README.md"
+TM_GATE = "agents/quality-gate-agent.md"
+TM_PINS: Tuple[Tuple[str, str, str], ...] = (     # (file, label, phrase) that must be present
+    (TM_PLAN, "evidence line",
+     "Not evidence: these are intended tests; verify each claim from the tests themselves."),
+    (TM_PLAN, "header line", "| Claim | Kind | Step | Method | Test |"),
+    (TM_PLAN, "row coverage", "every success criterion of the spec and every declared failure mode"),
+    (TM_PLAN, "method copied",
+     "copied from the spec's Verification Method column and never changed"),
+    (TM_PLAN, "method default", "without that column it is `test`"),
+    (TM_PLAN, "failure always tested", "a declared failure mode always has a test"),
+    (TM_PLAN, "test named", "a row that needs a test names it"),
+    (TM_PLAN, "no test code", "holds no test code"),
+    (TM_PLAN, "map findings fixed", "A Test Map finding is fixed the same way as a limit finding"),
+    (TM_PLAN, "section left out", "With neither, leave the section out"),
+    (TM_PLAN, "claim id",
+     "`Claim` starts with the criterion's id or the failure mode's declared error name"),
+    (TM_PLAN, "literal test reference",
+     "`path` is relative to the repository root; `name` is the text as it appears in that file"),
+    (TM_TEST, "existing test kept", "A named test that already exists is kept"),
+    (TM_TEST, "no duplicate test", "never add a second test with that name"),
+    (TM_TEST, "dash row", "A row whose `Test` cell is `-` asks for no test"),
+    (TM_TEST, "rows first",
+     "first write the test of each row, at the named path with the named name"),
+    (TM_TEST, "target with rows",
+     "the target is the rows, the changed logic and the project's coverage threshold"),
+    (TM_TEST, "target without rows", "Without rows, the target is the changed logic"),
+    *((rel, label, phrase)
+      for rel, when, remains in (
+          (TM_AGENTIC, "before the last scoped verification",
+           "finding that remains goes to `Known issues`"),
+          (TM_IMPLEMENT, "before the Delivery Checklist",
+           "tell the user each finding that remains"))
+      for label, phrase in (
+          ("rows passed", "with the step's rows of the Test Map"),
+          ("only with a section", "only when `00-overview.md` has a `## Test Map` section"),
+          ("tests command", 'python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py"'
+                            ' tests <plan folder>/00-overview.md'),
+          ("when it runs", "after review and docs fixes and " + when),
+          ("undone rows ignored", "a finding on a row whose step was not done"),
+          ("one pass", "once with the other findings and run the command again"),
+          ("only the Test cell", "nothing in the table but a `Test` cell"),
+          ("known issue", remains),
+          ("not-checked line", "Test map: not checked (<reason>)"))),
+    (TM_README, "test-agent target",
+     "the rows of the Test Map, the changed logic and the project's coverage threshold"),
+    (TM_README, "plan-agent Test Map", "Writes the Test Map"),
+    (TM_README, "tests command", "tests <overview>"),
+)
+TM_BANNED: Tuple[Tuple[str, str], ...] = (        # (file, phrase) that must be absent
+    (TM_TEST, "90%"),
+    (TM_README, "90%"),
+    (TM_AGENTIC, "the plan does NOT specify tests"),
+    (TM_IMPLEMENT, "the plan does NOT specify tests"),
+    (TM_PLAN, "No test specifications"),
+    (TM_GATE, "Test Map"),
+)
+TM_FILES: Tuple[str, ...] = tuple(dict.fromkeys(
+    [rel for rel, _, _ in TM_PINS] + [rel for rel, _ in TM_BANNED]))
+
+
+def _tm_findings(texts: Dict[str, str]) -> List[Tuple[str, str]]:
+    """Pure core of the test-map text rules: (repo-relative file, message without TM_PREFIX).
+    A file without text is one finding, so that no negative pin passes on it.
+
+    Validates:  none — internal, texts read by check_test_map_contract (missing file -> "")
+    Fails with: never raises
+    Invariants: pure, in memory
+    """
+    empty = [rel for rel in TM_FILES if not texts.get(rel, "").strip()]
+    found = [(rel, "file is missing, empty or unreadable") for rel in empty]
+    found += [(rel, f"missing {label} phrase '{phrase}'")
+              for rel, label, phrase in TM_PINS if rel not in empty and phrase not in texts[rel]]
+    found += [(rel, f"holds the retired phrase '{phrase}'")
+              for rel, phrase in TM_BANNED if phrase in texts.get(rel, "")]
+    return found
+
+
+def _selftest_test_map() -> List[str]:
+    """Clean fixtures give no finding; each mutant (every pin removed, every banned phrase
+    added, every file emptied) gives at least one.
+
+    Validates:  none — internal, called by check_test_map_contract
+    Fails with: never raises; a missed mutant -> "self-test: <label> not detected"
+    Invariants: pure, in memory
+    """
+    clean = {rel: "text\n" for rel in TM_FILES}
+    for rel, _, phrase in TM_PINS:
+        clean[rel] += phrase + "\n"
+    mutants = [(f"{label} removed from {rel}", rel, clean[rel].replace(phrase, ""))
+               for rel, label, phrase in TM_PINS]
+    mutants += [(f"'{phrase}' added to {rel}", rel, clean[rel] + phrase + "\n")
+                for rel, phrase in TM_BANNED]
+    mutants += [(f"{rel} emptied", rel, "") for rel in TM_FILES]
+    failures: List[str] = []
+    if _tm_findings(clean):
+        failures.append("self-test: clean fixture not detected as clean")
+    failures += [f"self-test: {label} not detected"
+                 for label, rel, text in mutants if not _tm_findings({**clean, rel: text})]
+    return failures
+
+
+def check_test_map_contract(root: Path) -> None:
+    """The plan writer, the test writer, both implement skills and README carry one pinned
+    phrase per Test Map rule, no retired sentence is back and the gate agent never names the
+    Test Map; self-tested on every run.
+
+    Validates:  root -> an existing directory (guaranteed by main())
+    Fails with: never raises; each violation, an unreadable file included -> one report line
+                with TM_PREFIX
+    Invariants: read-only on root
+    """
+    for rel, message in _tm_findings({rel: _cg_read(root, rel) for rel in TM_FILES}):
+        report(root / rel, 1, TM_PREFIX + message, root)
+    for message in _selftest_test_map():
+        report(root / "scripts" / "lint_plugin.py", 1, TM_PREFIX + message, root)
+
+
 def _finish(listing: List[str], found: List[str], version: str | None) -> int:
     """Print the info listing, then the problems, then the summary; return the exit status.
 
@@ -7723,6 +7856,7 @@ def main() -> int:
     check_gate_script_contract(root)
     check_shared_sections_contract(root)
     check_review_level_contract(root)
+    check_test_map_contract(root)
     return _finish(_ac_undeclared(root), problems, version)
 
 

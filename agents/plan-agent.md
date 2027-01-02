@@ -66,9 +66,28 @@ Produce multiple files:
 - <Project-specific conventions discovered during explore>
 - <Naming patterns, prefixes, coding standards>
 - <Language/framework-specific decisions>
+
+## Test Map
+
+Not evidence: these are intended tests; verify each claim from the tests themselves.
+
+| Claim | Kind | Step | Method | Test |
+|-------|------|------|--------|------|
+| <id: short claim> | <criterion or failure> | <N.M> | <method> | `<path>` › `<name>` |
 ```
 
 For **simple plans**, the `00-overview.md` also contains all the steps directly (no separate phase files), using the Step Format below.
+
+### Test Map
+
+Simple and complex plans have this section in `00-overview.md`:
+
+- It has one row or more for every success criterion of the spec and every declared failure mode of the exposed contract, with the step that delivers it. With neither, leave the section out.
+- `Claim` starts with the criterion's id or the failure mode's declared error name.
+- `Kind` is `criterion` or `failure`.
+- `Method` of a criterion is copied from the spec's Verification Method column and never changed; without that column it is `test`.
+- A `criterion` row needs no test only when its `Method` has one of the words `inspection`, `analysis`, `demonstration` and neither `test` nor `tests` (any case); its `Test` cell is `-`. Every other row needs one: a declared failure mode always has a test.
+- In that cell, a row that needs a test names it as `` `path` › `name` ``, whether the test is new or already in the repository. `path` is relative to the repository root; `name` is the text as it appears in that file, without a class or module qualifier.
 
 ### Phase File Structure
 
@@ -183,13 +202,14 @@ Every exposed symbol carries its Defensive contract (Validates / Fails with / In
 After writing the plan files, run `python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/agentic_plan_limits.py" check <file>...` on what you wrote; a reply-only run skips the check.
 
 - Exit 3: rewrite the reported parts as rules once, check again and stop there. In a change request, rewrite only parts that the request touches.
+- A Test Map finding is fixed the same way as a limit finding.
 - Still over: report `Plan limits: still over (<findings>)`.
 - Any exit other than 0 or 3, or a command that does not start: report `Plan limits: not checked (<reason>)`.
 - Put the report line in your final message. In both cases, neither line changes the status, and neither is a deviation, a pending decision or a blocker.
 
 ## What NOT to Include
 
-- **No test specifications.** The `test-agent` agent creates tests at runtime during execution. Do not plan test files, test cases, or test strategies.
+- **No tests beyond the Test Map.** The plan names tests only in that table and holds no test code, test cases or test strategies; `test-agent` writes the tests during execution.
 - **No test phase.** Do not include a testing phase in the plan.
 - **No vague steps.** Every step must have concrete files, types, and signatures. "Implement the business logic" is not a step.
 - **No documentation phase.** The `docs-agent` agent handles documentation during execution. Do not plan README, CHANGELOG, or other documentation files.
