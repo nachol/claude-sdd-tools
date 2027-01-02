@@ -127,7 +127,7 @@ N/A.
 | Document | Content | Location |
 |----------|---------|----------|
 | Loop skill, state field | cut ` in [Quality gate](#quality-gate) step 2`; "failed since" becomes "failed since (without `since_last_pass`)" | `skills/agentic-backlog/SKILL.md` |
-| README | remove the known limit; `suite_head` row; retry paragraph | `README.md` |
+| README | remove the known limit from the config table (the 1.11.0 release note keeps it: that version shipped with it); `suite_head` row; retry paragraph | `README.md` |
 | Specs | the changes of 8.1; gate step and gate-causes assumption | `specs/suite-delta/spec.md`, `specs/gate-script/spec.md`, `specs/gate-causes/spec.md` |
 
 ## 9. Spec Validation Checklist

@@ -137,7 +137,7 @@ Self-test:
 
 **Text rules:**
 - `skills/agentic-backlog/SKILL.md`, `suite_head` paragraph: only the two edits of spec 8.3. The file gets shorter; `CORE_CEILING_BYTES` does not change.
-- `README.md`: the known limit is gone from both places that state it, the "Narrower re-gates" item and the last sentence of the `commands.affected_cases` row.
+- `README.md`: the 1.11.0 "Narrower re-gates" release note keeps the limit (it shipped with it); the limit is gone from the last sentence of the `commands.affected_cases` row.
 - `README.md`, `suite_head` row (the lint pins its first cell): with the key on, a failed or `infra` run leaves the value as it was; with it off, a failed run clears it.
 - `README.md`, "Since the last passing run" text: a retry also runs every case the failed run selected, or the full run when that was one; the gate keeps the selection in the retry file (give its path) until a pass; suite reuse still comes first; in a fresh clone the file is absent, so a case whose changed files were all restored can be missed.
 - `specs/suite-delta/spec.md`: the three changes of spec 8.1 (Gate rule 1, SC-5, EC-1), with a pointer to `specs/suite-delta-retry/spec.md`.
