@@ -7016,7 +7016,7 @@ GS_IMPORTS: FrozenSet[str] = frozenset((            # exactly the modules the sc
 ))
 GS_CASES: Tuple[str, ...] = (
     "config-syntax", "config-values", "config-queue", "config-source", "config-test-summary",
-    "config-affected", "since-last-pass", "f09-masked", "f09-narrowed", "f19-bad-syntax", "command-option",
+    "config-affected", "since-last-pass", "since-retry", "f09-masked", "f09-narrowed", "f19-bad-syntax", "command-option",
     "catch-up-clean", "f13-conflict", "f14-key-clean", "f14-key-conflict", "f14-merged-up",
     "f15-keys-unreadable", "f19-dirty-tree", "f19-build-cache", "ec1-no-remote", "f03-gate-config",
     "catch-up-fetch", "exit4-check-commands", "exit4-fetch", "exit4-out", "exit4-report",

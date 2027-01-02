@@ -11,7 +11,8 @@ Usage (from the repository root):
 `run` deletes --out, refuses a merge in progress, adds `**/__pycache__/*.pyc` to git's exclude
 file (the line stays), catches up with the default branch, checks verifier integrity, runs the
 project's commands and writes the verdict file. A tree that is still dirty is the verdict
-code_failure, before the catch-up and before any command. `check-commands` validates the config on
+code_failure, before the catch-up and before any command. With since_last_pass, `run` also keeps
+the selected cases in <item>-retry.json until a pass. `check-commands` validates the config on
 the default branch and writes nothing. Exit codes: 0 verdict pass / config usable; 1 another
 verdict written (self-test: a case failed); 2 usage error; 3 unreadable or invalid config, or a
 masked or narrowed command (one 'config: ...' line on stdout); 4 internal, git or file error. The
@@ -1411,7 +1412,8 @@ def nothing_ran(log: str) -> bool:
 
 
 class Gate:
-    """State of one run: config, base, item, report lines, logs, statuses, suite_head."""
+    """State of one run: config, base, item, report lines, logs, statuses, suite_head and, with
+    since_last_pass, the selection kept for a retry."""
 
     def __init__(self, config: GateConfig, base: str, item: str) -> None:
         """Start an empty run.
@@ -1429,6 +1431,10 @@ class Gate:
         self.statuses: List[int] = []
         self.suite_head: Optional[str] = "unchanged"
         self.script = "{}/{}-affected.sh".format(GATE_DIR, item)
+        affected = config.affected_cases
+        self.since_last_pass = affected is not None and affected.since_last_pass
+        self.retry = "{}/{}-retry.json".format(GATE_DIR, item)
+        self.selection: Optional[List[str]] = None      # names of the `run:` line; None: full run
         if config.test and config.allow_narrowing and find_narrowing(config.test):
             self.report.append(fill(L_NARROWED, cmd=_shown_command(config.test)))
         if not config.gate_lock:
@@ -1597,9 +1603,66 @@ class Gate:
         self.report.append(fill(L_REUSED, suite_head=suite_head, gate_head=head, n=count))
         return True
 
+    def retry_options(self) -> List[str]:
+        """The helper options that keep the cases of a failed run selected.
+
+        Validates:  the retry file -> null or a list of printable strings
+        Fails with: never fails
+        Invariants: read-only; [] with the key off or without a file; ["--all"] for null or bad
+                    content
+        """
+        if not self.since_last_pass:
+            return []
+        try:
+            with open(self.retry, encoding="utf-8") as handle:
+                names = json.load(handle)
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError, RecursionError):
+            return ["--all"]
+        # A NUL or a lone surrogate would keep the helper from starting.
+        if isinstance(names, list) and all(isinstance(n, str) and n.isprintable() for n in names):
+            return ["--also=" + name for name in names]
+        return ["--all"]
+
+    def keep_selection(self) -> None:
+        """Write the selection to the retry file, before the run that may fail.
+
+        Validates:  none — internal, `selection` set by select_cases
+        Fails with: GateError("cannot write the retry file: <strerror>")
+        Invariants: writes nothing with the key off
+        """
+        if not self.since_last_pass:
+            return
+        try:
+            os.makedirs(GATE_DIR, exist_ok=True)
+            # In place: a write cut short is invalid JSON, which gives the full run.
+            with open(self.retry, "w", encoding="utf-8") as handle:
+                json.dump(self.selection, handle)
+        except OSError as error:
+            raise GateError("cannot write the retry file: {}".format(error.strerror)) from error
+
+    def drop_selection(self) -> None:
+        """Remove the retry file after a pass.
+
+        Validates:  none — internal
+        Fails with: GateError("cannot remove the retry file: <strerror>"); a missing file is not an
+                    error
+        Invariants: touches nothing with the key off
+        """
+        if not self.since_last_pass:
+            return
+        try:
+            os.remove(self.retry)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise GateError("cannot remove the retry file: {}".format(error.strerror)) from error
+
     def select_cases(self, suite_head: str) -> Optional[int]:
         """Run the selection of affected cases. None: full run; else the number of cases. With
-        since_last_pass and a non-empty suite_head, the selection starts from that commit.
+        since_last_pass and a non-empty suite_head, the selection starts from that commit, and the
+        retry file adds its cases.
 
         Validates:  none — internal; the selection helper judges the values and suite_head
         Fails with: GateError
@@ -1624,6 +1687,7 @@ class Gate:
         options += ["--full-path=" + entry for entry in cases.full_paths]
         if cases.since_last_pass and suite_head:
             options.append("--since=" + suite_head)
+        options += self.retry_options()
         options += ["--script", self.script]
         os.makedirs(GATE_DIR, exist_ok=True)
         try:
@@ -1643,6 +1707,8 @@ class Gate:
         if found is not None:
             count = int(found.group(1))
             if count == 0 or os.path.isfile(self.script):
+                if count:
+                    self.selection = lines[1][len("run: "):].split(", ")
                 return count
         self.report.append(fill(L_AC_HELPER, n=status))
         return None
@@ -1672,8 +1738,8 @@ class Gate:
         Validates:  none — internal; cases is None or at least 1
         Fails with: Stop(infra) for the causes of F-12 and F-15; Stop(code_failure) for every
                     other failure
-        Invariants: suite_head changes only when the command ran; a passing subset records a pass
-                    only with since_last_pass
+        Invariants: suite_head changes only when the command ran, and with since_last_pass only
+                    when it passed; a passing subset records a pass only with since_last_pass
         """
         if cases is None:
             if self.config.test is None:
@@ -1690,10 +1756,10 @@ class Gate:
                                       "{}\n{}".format(self.config.test, text))
         if result.lock_timeout:
             self.decide(result)
-        self.suite_head = None
+        if not self.since_last_pass:
+            self.suite_head = None
         self._judge_test(result, cases)
-        affected = self.config.affected_cases
-        records = cases is None or (affected is not None and affected.since_last_pass)
+        records = cases is None or self.since_last_pass
         self.suite_head = _rev("HEAD") if records else "unchanged"
 
     def _judge_test(self, result: CommandResult, cases: Optional[int]) -> None:
@@ -1741,7 +1807,7 @@ class Gate:
 
         Validates:  none — internal
         Fails with: Stop at the first failure; GateError
-        Invariants: the order of spec 4.1 item 4
+        Invariants: the order of spec 4.1 item 4; the selection is kept before pre-flight and test
         """
         for number, command in enumerate(self.config.pre_gate, 1):
             self.decide(self.shell("pre_gate-{}".format(number), command))
@@ -1753,6 +1819,7 @@ class Gate:
         cases = self.select_cases(suite_head)
         if cases == 0:
             return "no case is affected"
+        self.keep_selection()
         if self.config.preflight is not None and self.config.test is not None:
             self.preflight()
         self.test(cases)
@@ -1821,7 +1888,8 @@ def run(options: argparse.Namespace) -> int:
     Fails with: UsageError, ConfigError, GateError: the exit codes of spec 3.2; a dirty tree is the
                 verdict code_failure, not an error
     Invariants: exit 0 only with verdict pass; main() removed the old file at --out; a dirty tree
-                ends the run before the catch-up merge and before any project command
+                ends the run before the catch-up merge and before any project command; a pass
+                removes the retry file
     """
     if not ITEM_RE.fullmatch(options.item):
         raise UsageError("--item: not an item id")
@@ -1863,6 +1931,8 @@ def run(options: argparse.Namespace) -> int:
         "gate_exit": gate_exit,
         "on_update_kind": stop.on_update_kind if stop else None,
     })
+    if verdict == "pass":
+        gate.drop_selection()
     print("gate: {} ({})".format(verdict, reason), flush=True)
     return EXIT_PASS if verdict == "pass" else EXIT_VERDICT
 
@@ -4326,7 +4396,7 @@ def _since_box(tmp: str, commands: Dict[str, str]) -> _Box:
 
 def _case_since_last_pass(tmp: str) -> None:
     """SC-5, with the real selection helper: a passing subset records suite_head, the next run
-    selects from it, a failed one records null, zero cases record nothing, and a recorded subset
+    selects from it, a failed one records nothing, zero cases record nothing, and a recorded subset
     is reused.
 
     Validates:  none — internal
@@ -4364,7 +4434,7 @@ def _case_since_last_pass(tmp: str) -> None:
     box.commit({"one/marker": "fail\n"})
     verdict = box.gate("--suite-head=" + str(verdict["suite_head"]))
     _eq(_starting(verdict, "run:"), ["run: c1"], "failing selection")
-    _eq((verdict["verdict"], verdict["suite_head"]), ("code_failure", None), "failed subset")
+    _eq((verdict["verdict"], verdict["suite_head"]), ("code_failure", "unchanged"), "failed subset")
 
     box = _since_box(tmp, {"test": _OK, "reuse_suite": "true"})
     box.commit({"one/a.txt": "unit\n"})
@@ -4378,6 +4448,122 @@ def _case_since_last_pass(tmp: str) -> None:
     _eq(_starting(verdict, "Suite ") + _starting(verdict, "affected cases:"),
         [fill(L_REUSED, suite_head=recorded, gate_head=head, n=1)], "reuse line")
     _eq((verdict["verdict"], box.ran()[seen:]), ("pass", []), "reused")
+
+
+def _case_since_retry(tmp: str) -> None:
+    """With the real selection helper: after a run that did not pass, the next run selects at least
+    the cases of that run, until a pass (spec suite-delta-retry). The case command of c1, the
+    pre-flight and the full test command fail on files that the segments add and delete.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    retry = GATE_DIR + "/U1-retry.json"
+    every = "affected cases: full run - the failed run was a full run"
+
+    def fixture(key: bool = True, extra: str = "",
+                **more: str) -> Tuple[_Box, str]:
+        """A fixture after one passing subset: the box and the commit of that pass."""
+        commands = {"test": "[ ! -e extra/x ] && echo '5 passed'", **more}
+        block = "  affected_cases:\n    command: \"sh run.sh {case}\"\n"
+        if key:
+            block += "    since_last_pass: true\n"
+        box = _Box(_new(tmp), _yaml(commands, block) + extra, {
+            "run.sh": 'if [ "$1" = c1 ] && [ -e one/marker ]; then cat one/marker; exit 1; fi\n'
+                      'echo "$1 1 passed"\n',
+            "pre.sh": "if [ -e one/marker ]; then cat one/marker; exit 1; fi\n",
+            "evals/c1/prompt.md": "p\n", "evals/c1/covers.txt": "one/\n", "one/a.txt": "a\n",
+            "evals/c2/prompt.md": "p\n", "evals/c2/covers.txt": "two/\n", "two/a.txt": "a\n"})
+        box.commit({"one/a.txt": "unit\n"})
+        verdict = box.gate()
+        _eq((_starting(verdict, "run:"), verdict["verdict"]), (["run: c1"], "pass"), "passing subset")
+        return box, box.git("rev-parse", "HEAD")
+
+    def check(box: _Box, given: Sequence[str], run: Optional[str], verdict: str, head: str,
+              kept: Optional[str], label: str) -> Dict[str, object]:
+        """One gate run: the `run:` line, the verdict, suite_head and the retry file's text."""
+        found = box.gate(*given)
+        _eq((_starting(found, "run:"), found["verdict"], found["suite_head"],
+             box.read(retry) if os.path.exists(box.path(retry)) else None),
+            ([] if run is None else ["run: " + run], verdict, head, kept), label)
+        return found
+
+    both = '["c1", "c2"]'
+    for marker, failed in (("fail\n", "code_failure"), ("Could not resolve host\n", "infra")):
+        box, passed = fixture()
+        given = ["--suite-head=" + passed]
+        box.on_main({"one/marker": marker, "two/b.txt": "main\n"})
+        check(box, given, "c1, c2", failed, "unchanged", both, failed + ": first run")
+        check(box, given, "c1, c2", failed, "unchanged", both, failed + ": retry without a fix")
+        os.remove(box.path(retry))      # a fresh clone: suite_head alone keeps the merged files
+        check(box, given, "c1, c2", failed, "unchanged", both, failed + ": no retry file")
+        head = box.commit({}, delete=["one/marker", "two/b.txt"])
+        check(box, given, "c1, c2", "pass", head, None, failed + ": both files deleted")
+
+    box, _ = fixture()
+    # one/a.txt goes back to its base text: after the fix, only the retry file selects c1.
+    box.commit({"one/a.txt": "a\n", "two/a.txt": "unit\n", "one/marker": "fail\n"})
+    check(box, [], "c1, c2", "code_failure", "unchanged", both, "no suite head")
+    head = box.commit({}, delete=["one/marker"])
+    check(box, [], "c1, c2", "pass", head, None, "no suite head: retry")
+
+    box, passed = fixture(preflight="sh pre.sh")
+    box.commit({"one/marker": _API_LOG})
+    seen = box.ran().count("test")
+    check(box, ["--suite-head=" + passed], "c1", "infra", "unchanged", '["c1"]', "pre-flight")
+    _eq(box.ran().count("test"), seen, "the test did not run")
+
+    box, passed = fixture(extra="locks:\n  gate: false\n  wait_s: 0\n  commands:\n"
+                                "    - match: run.sh\n      lock: full\n")
+    box.commit({"one/a.txt": "again\n"})
+    holder = box.holder("full")
+    try:
+        check(box, ["--suite-head=" + passed], "c1", "infra", "unchanged", '["c1"]',
+              "lock timeout")
+    finally:
+        _release(holder)
+
+    box, passed = fixture(reuse_suite="true")
+    given = ["--suite-head=" + passed]
+    box.commit({"one/marker": "fail\n"})
+    check(box, given, "c1", "code_failure", "unchanged", '["c1"]', "reuse: failed")
+    box.commit({}, delete=["one/marker"])
+    seen = box.ran().count("test")
+    found = check(box, given, None, "pass", "unchanged", None, "restored content is reused")
+    _eq((len(_starting(found, "Suite reused: ")), box.ran().count("test")), (1, seen), "reused")
+
+    box, passed = fixture()
+    given = ["--suite-head=" + passed]
+    box.on_main({"extra/x": "main\n"})
+    check(box, given, None, "code_failure", "unchanged", "null", "failed full run")
+    head = box.commit({}, delete=["extra/x"])
+    found = check(box, given, None, "pass", head, None, "full run again")
+    _eq(_starting(found, "affected cases:"),
+        ["{} since {} (last passing run)".format(every, passed[:12])], "full run line")
+
+    box, passed = fixture()
+    given = ["--suite-head=" + passed]
+    box.write(retry, '["ghost", "c2"]')
+    check(box, given, "c2", "pass", passed, None, "unknown name")
+    for bad in ("{", "[1]"):
+        box.write(retry, bad)
+        found = check(box, given, None, "pass", passed, None, bad)
+        _eq(_starting(found, "affected cases:"),
+            ["{} since {} (last passing run)".format(every, passed[:12])], bad)
+
+    os.makedirs(box.path(retry))
+    status, out, error = box.call(*box.arguments(), *given)
+    _eq((status, os.path.exists(box.path(_OUT))), (4, False), "folder at the retry file")
+    _has("cannot write the retry file: ", out + error, "write message")
+
+    box, passed = fixture(key=False)
+    given = ["--suite-head=" + passed]
+    box.commit({"one/marker": "fail\n"})
+    check(box, given, "c1", "code_failure", None, None, "key off: failed")
+    box.write(retry, "{")
+    box.commit({"one/a.txt": "again\n"}, delete=["one/marker"])
+    check(box, given, "c1", "pass", "unchanged", "{", "key off: the file is not used")
 
 
 def _case_report_lines(tmp: str) -> None:
@@ -4741,6 +4927,7 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("config-test-summary", _case_config_test_summary),
     ("config-affected", _case_config_affected),
     ("since-last-pass", _case_since_last_pass),
+    ("since-retry", _case_since_retry),
     ("f09-masked", _case_f09_masked),
     ("config-one-line", _case_config_one_line),
     ("fact-length", _case_fact_length),

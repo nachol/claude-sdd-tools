@@ -82,7 +82,7 @@ Only with `since_last_pass`:
 
 **The two `infra` shapes:**
 - **Never started** (lock timeout, `infra` pre-flight): `suite_head` is `unchanged`, as before, and the retry file is already written (lock timeout of the test, pre-flight) or keeps its earlier content (lock timeout before the selection).
-- **Died mid-run** (`infra` from the log or a signal, or a killed gate): `suite_head` stays the last passing commit and the retry file holds the selection.
+- **Died mid-run** (`infra` after the test command started): `suite_head` stays the last passing commit and the retry file holds the selection.
 
 ### 4.2 Edge Cases
 | # | Scenario | Expected Behavior |
@@ -93,7 +93,7 @@ Only with `since_last_pass`:
 | EC-4 | fresh clone: no retry file | selection since `suite_head`; only EC-2 cases can be missed, and their failure is not `flaky` |
 | EC-5 | a retry file left by an abandoned unit of the same item | extra cases run |
 | EC-6 | unreadable retry file | full run |
-| EC-7 | `commands.reuse_suite`, and the fix restores the content of the last pass outside `specs/` and `odd/` | reuse comes first, as before: that content passed, no case runs, and a reverted covered path is not `flaky` |
+| EC-7 | `commands.reuse_suite`, and the fix restores the content of the last pass outside `specs/` and `odd/` | reuse comes first, as before: that content passed, no case runs |
 
 ### 4.3 Concurrency and Thread Safety
 N/A — one gate per item.

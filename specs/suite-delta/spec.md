@@ -15,7 +15,7 @@ With `commands.affected_cases` set, every gate run selects cases from the unit's
 | SC-2 | A merge of the default branch after `since` selects the cases that the merged files affect | helper self-test |
 | SC-3 | After `since`, a changed `agentic-backlog.yaml`, a `since` that is not an ancestor and an undeclared path each give a full run | helper self-tests |
 | SC-4 | With the key off and `--suite-head` given, the helper arguments are those of today | gate self-test |
-| SC-5 | A passing subset records `suite_head`; the next run passes `--since`; a failed subset records `null` | gate self-test with the real helper |
+| SC-5 | A passing subset records `suite_head`; the next run passes `--since`; a failed subset records nothing (`specs/suite-delta-retry/spec.md`) | gate self-test with the real helper |
 
 ### 1.3 Glossary
 | Term | Definition |
@@ -95,13 +95,13 @@ N/A — the gate logs no configuration line.
 8. "No case declares `<path>`" is judged, as today, only with the merge-base declarations of cases that are suite cases at the merge base and at HEAD.
 
 **Gate:**
-1. With `since_last_pass`, a subset that passes records `suite_head` = HEAD. A test run that fails records `null`.
+1. With `since_last_pass`, a subset that passes records `suite_head` = HEAD. With `since_last_pass`, a test run that fails leaves `suite_head` unchanged (`specs/suite-delta-retry/spec.md`).
 2. `commands.reuse_suite` is tried first, as today.
 
 ### 4.2 Edge Cases
 | # | Scenario | Expected Behavior |
 |---|----------|-------------------|
-| EC-1 | `suite_head` is `null` (new unit, failed run) | no `--since`; selection against the default branch. So after a failed test run, a case selected only for files merged from the default branch is not selected again |
+| EC-1 | `suite_head` is `null` (new unit) | no `--since`; selection against the default branch. For a retry after a failed run, see `specs/suite-delta-retry/spec.md` |
 | EC-2 | a unit removed a path from a declaration before `since` | the case is still selected when that path is in the delta |
 | EC-3 | a unit added a path to a declaration before `since` | the case is selected when that path is in the delta |
 | EC-4 | a case new in the unit, or undeclared at the merge base, has a narrow `covers.txt` at `since` | it runs |
