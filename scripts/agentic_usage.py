@@ -2591,7 +2591,8 @@ def _passing_commit(root: str, record: Dict[str, object], suite_head: Optional[s
                     passed_at: str, deadline: float) -> Optional[str]:
     """The commit that the later build-gate pass stands for, the failed one or a descendant:
     `suite_head` when it is one, else the head of the item's branch, when it was committed
-    strictly before that pass (`suite_head` records full runs only). None when neither is.
+    strictly before that pass (without `since_last_pass`, `suite_head` records full runs only).
+    None when neither is.
 
     Validates:  none — internal, `record` is a valid failure with a sha, `passed_at` is the `ts`
                 of a `gate-pass` event

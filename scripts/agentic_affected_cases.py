@@ -4,16 +4,17 @@ of agentic-backlog).
 
 Usage (the case command always arrives on stdin through a quoted heredoc):
   python3 -I -B agentic_affected_cases.py select --base <ref> --cases-dir <dir> [--tag <tag>]
-      [--no-case-path <entry>]... [--full-path <entry>]... --script <path> <<'EOF'
+      [--no-case-path <entry>]... [--full-path <entry>]... [--since <commit>] --script <path> <<'EOF'
   <command exactly as in agentic-backlog.yaml>
   EOF
 
-It runs from the repository root and reads committed content only (HEAD and the merge base).
+It runs from the repository root and reads committed content only (HEAD, the merge base and,
+with --since, that commit).
 Exactly one trailing newline is stripped from the command. Exit codes: 0 a decision was made,
 a full run included; 2 usage error (argparse, stderr); 3 config error (stdout 'config: invalid
 commands.affected_cases (<reason>)'); 4 git or file error (stderr 'io error: <message>').
 Writes nothing but the --script file. Every doubt ends in a full run. Standard library only;
-Python >= 3.8. Spec: specs/affected-cases/spec.md.
+Python >= 3.8. Specs: specs/affected-cases/spec.md; --since: specs/suite-delta/spec.md.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ BUILTIN_FULL_PATHS: Tuple[str, ...] = ("agentic-backlog.yaml", ".claude-plugin/p
 PROTECTED_PREFIXES: Tuple[str, ...] = ("skills/", "agents/", "references/")
 CASE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")      # fullmatch; safe unquoted in the shell
 TAG_ITEM = re.compile(r"[A-Za-z0-9_.:/-]+")                # fullmatch (A-4)
+COMMIT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")       # fullmatch; a full object id
 CASE_FILES: Tuple[str, ...] = ("prompt.md", "case.yaml")
 COVERS = "covers.txt"
 LINK_MODES = ("120000", "160000")                           # symbolic link, submodule: never followed
@@ -72,6 +74,13 @@ class Snapshot(NamedTuple):
     cases: Dict[str, Case]
     folders: FrozenSet[str]           # every direct child folder of the cases folder
     bad_layout: Tuple[str, ...]       # sorted paths for the reason 'unsupported case layout'
+
+
+class LastPass(NamedTuple):
+    """The last passing run, as the selection needs it."""
+    commit: str
+    snapshot: Snapshot
+    covers: Dict[str, Tuple[str, ...]]     # valid declarations at `commit`
 
 
 class Decision(NamedTuple):
@@ -387,13 +396,13 @@ def parse_covers(data: bytes) -> Optional[Tuple[str, ...]]:
 
 
 def read_covers(base: str, config: Config, cases: Dict[str, Case]) -> Dict[str, Tuple[str, ...]]:
-    """The valid declarations of the base cases. An entry that names nothing at the base, a
-    folder without its final "/" included, makes the declaration invalid: it could never match,
-    so the case would be skipped in silence.
+    """The valid declarations of `cases` at `base` (the merge base or the --since commit). An
+    entry that names nothing there, a folder without its final "/" included, makes the
+    declaration invalid: it could never match, so the case would be skipped in silence.
 
-    Validates:  every entry -> a file, or a folder that holds a file, at the base
+    Validates:  every entry -> a file, or a folder that holds a file, at `base`
     Fails with: GitError
-    Invariants: reads the base only; a case without a valid declaration has no key
+    Invariants: reads `base` only; a case without a valid declaration has no key
     """
     listed = set(split_z(git("ls-tree", "-r", "-z", "--name-only", base)))
     folders = {path[:index + 1] for path in listed for index, char in enumerate(path) if char == "/"}
@@ -407,9 +416,54 @@ def read_covers(base: str, config: Config, cases: Dict[str, Case]) -> Dict[str, 
     return covers
 
 
+def diff_paths(rev: str) -> List[str]:
+    """The paths that differ between `rev` and HEAD; renames are not followed.
+
+    Validates:  none — internal, rev is a commit id
+    Fails with: GitError
+    Invariants: git is only read
+    """
+    return split_z(git("diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z",
+                       rev, "HEAD"))
+
+
+def read_last_pass(since: str, config: Config) -> Optional[Tuple[List[str], LastPass]]:
+    """The paths changed since the commit of the last passing run, with that commit's cases
+    and declarations; None when the commit cannot be used (spec suite-delta 4.1).
+
+    Validates:  since -> full object id, ancestor of HEAD
+    Fails with: never for an unusable commit: returns None, a GitError of its own git calls
+                included
+    Invariants: reads `since` and HEAD only; the id format is checked before any git call
+    """
+    if not COMMIT_ID.fullmatch(since):
+        return None
+    try:
+        git("merge-base", "--is-ancestor", since, "HEAD")
+        changed = diff_paths(since)
+        snapshot = read_snapshot(since, config)
+        covers = read_covers(since, config, snapshot.cases)
+    except GitError:
+        return None
+    return changed, LastPass(since, snapshot, covers)
+
+
+def _covering(covers: Dict[str, Tuple[str, ...]], path: str) -> Set[str]:
+    """The cases whose declaration matches `path`.
+
+    Validates:  none — internal, declarations from read_covers()
+    Fails with: never fails
+    Invariants: pure
+    """
+    return {name for name, entries in covers.items()
+            if any(matches(entry, path) for entry in entries)}
+
+
 def decide(changed: List[str], config: Config, base: Snapshot, head: Snapshot,
-           covers: Dict[str, Tuple[str, ...]]) -> Decision:
-    """Choose a full run or the affected cases (spec 3.4 and 4.1).
+           covers: Dict[str, Tuple[str, ...]], last: Optional[LastPass] = None) -> Decision:
+    """Choose a full run or the affected cases (spec 3.4 and 4.1). With `last`, `changed` is
+    the delta since that run; the merge-base declarations stay in charge, and `last` only
+    adds cases or gives a full run (spec suite-delta 4.1).
 
     Validates:  none — internal, inputs from the functions above
     Fails with: never fails
@@ -426,27 +480,34 @@ def decide(changed: List[str], config: Config, base: Snapshot, head: Snapshot,
     for name, case in sorted(base.cases.items()):
         if case.suite and (name not in head.cases or head.cases[name].suite is False):
             return full(f"case left the suite: {shown(name)}")
-    bad = sorted({*base.bad_layout, *head.bad_layout})
+    bad = sorted({*base.bad_layout, *head.bad_layout,
+                  *(() if last is None else last.snapshot.bad_layout)})
     if bad:
         return full(f"unsupported case layout: {shown(bad[0])}")
     suite = {name for name, case in head.cases.items() if case.suite}
     if not suite:
         return full("no suite case found")                  # a wrong cases_dir or tag, not a pass
-    declaring = {name: entries for name, entries in covers.items()
-                 if name in suite and base.cases[name].suite}
+    # Every merge-base declaration selects; only those of cases that were already suite cases
+    # there count for "no case declares".
+    declared = {name: entries for name, entries in covers.items() if name in suite}
+    declaring = {name for name in declared if base.cases[name].suite}
     selected = {name for name in suite if name not in covers}
+    if last is not None:
+        selected.update(name for name in suite
+                        if name in last.snapshot.cases and name not in last.covers)
     # A folder counts as a case only when it was one at the base or is new: a unit cannot hide a
     # change in an existing helper folder by adding a prompt.md to it.
     owners = {name for name in head.cases if name in base.cases or name not in base.folders}
     for path in paths:
-        covering = {name for name, entries in declaring.items()
-                    if any(matches(entry, path) for entry in entries)}
+        covering = _covering(declared, path)
         selected.update(covering)
+        if last is not None:
+            selected.update(suite & _covering(last.covers, path))
         owner = (path[len(config.cases_dir):].partition("/")[0]
                  if path.startswith(config.cases_dir) else "")
         if owner in owners:
             selected.update(suite & {owner})
-        elif not covering and not any(matches(entry, path) for entry in config.no_case_paths):
+        elif not covering & declaring and not any(matches(entry, path) for entry in config.no_case_paths):
             return full(f"no case declares {shown(path)}")
     return Decision(None, tuple(sorted(selected)), tuple(sorted(suite - selected)))
 
@@ -486,7 +547,8 @@ def write_script(path: str, text: str) -> None:
 
 
 def _select(options: argparse.Namespace) -> List[str]:
-    """Run `select`: return the output lines, after the script of a subset is written.
+    """Run `select`: return the output lines, after the script of a subset is written. With
+    --since, the changed paths are those since that commit; an unusable one is a full run.
 
     Validates:  the configuration through build_config(); the current folder -> the
                 repository root (A-5)
@@ -504,18 +566,28 @@ def _select(options: argparse.Namespace) -> List[str]:
             raise
         # git merge-base prints nothing when the histories are unrelated or too shallow.
         raise GitError(f"no merge base with {shown(options.base)}") from error
-    changed = split_z(git("diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z",
-                          base, "HEAD"))
+    changed = diff_paths(base)
     at_base = read_snapshot(base, config)
-    decision = decide(changed, config, at_base, read_snapshot("HEAD", config),
-                      read_covers(base, config, at_base.cases))
+    at_head = read_snapshot("HEAD", config)
+    covers = read_covers(base, config, at_base.cases)
+    last: Optional[LastPass] = None
+    since_text, suffix = base[:12], ""
+    if options.since is not None:
+        found = read_last_pass(options.since, config)
+        if found is None:
+            return [f"{PREFIX}full run - cannot select since the last passing run "
+                    f"{shown(options.since)}"]
+        changed, last = found
+        since_text = f"{last.commit[:12]} (last passing run)"
+        suffix = f" since {since_text}"
+    decision = decide(changed, config, at_base, at_head, covers, last)
     if decision.reason is not None:
-        return [f"{PREFIX}full run - {decision.reason}"]
+        return [f"{PREFIX}full run - {decision.reason}{suffix}"]
     if decision.run:
         write_script(options.script, script_text(config.command, decision.run))
     total = len(decision.run) + len(decision.skip)
     return [f"{PREFIX}{len(decision.run)} of {total} suite cases, {len(changed)} changed path(s) "
-            f"since {base[:12]}",
+            f"since {since_text}",
             "run: " + (", ".join(decision.run) or "none"),
             "skip: " + (", ".join(decision.skip) or "none")]
 
@@ -540,6 +612,7 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="changed paths that no case exercises (repeatable)")
     select.add_argument("--full-path", action="append", default=[],
                         help="changed paths that force the full run (repeatable)")
+    select.add_argument("--since", help="commit of the last passing run: select what changed since")
     select.add_argument("--script", required=True, help="where to write the subset's script")
     return parser
 
