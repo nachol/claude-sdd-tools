@@ -6661,6 +6661,7 @@ GS_LOOP_RULES: Tuple[str, ...] = (          # pinned sentences of QG_REF
     "Mid-unit, first keep the `inflight` entry at `gate-build` and check out the default branch",
     "Before every retry or relaunch of `gate-build`: when `MERGE_HEAD` exists or the tree is "
     "dirty outside `.agentic-backlog/`",
+    "With `decided_by` empty, hand over the verdict's `reason` and `report` lines.",
 )
 GS_REFERENCE_MAX_BYTES = 14497             # spec SC-4; read by check_gate_script_contract
 GS_IMPORTS: FrozenSet[str] = frozenset((            # exactly the modules the script imports
@@ -6671,7 +6672,7 @@ GS_CASES: Tuple[str, ...] = (
     "config-syntax", "config-values", "config-queue", "config-source", "config-test-summary",
     "config-affected", "f09-masked", "f09-narrowed", "f19-bad-syntax", "command-option",
     "catch-up-clean", "f13-conflict", "f14-key-clean", "f14-key-conflict", "f14-merged-up",
-    "f15-keys-unreadable", "f19-dirty-tree", "ec1-no-remote", "f03-gate-config",
+    "f15-keys-unreadable", "f19-dirty-tree", "f19-build-cache", "ec1-no-remote", "f03-gate-config",
     "catch-up-fetch", "exit4-check-commands", "exit4-fetch", "exit4-out", "exit4-report",
     "exit2-arguments", "exit4-merge", "exit4-command-log", "exit4-git",
     "exit4-files", "config-reasons", "helper-contract", "pipefail", "self-test-failure",
