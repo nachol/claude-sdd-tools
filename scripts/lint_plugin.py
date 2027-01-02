@@ -6595,6 +6595,8 @@ BENCH_SELFTEST_TIMEOUT_S = 120    # twice the limit of NFR 2.2: lint may run on 
 BENCH_CASES: Tuple[str, ...] = (
     "kept-folder", "run-result", "report", "isolation", "accept-pass", "accept-wrong", "accept-error",
     "accept-budget", "accept-no-result", "accept-timeout", "privacy", "report-rejects",
+    "history-row", "history-missing", "history-mixed", "history-repeated", "history-file",
+    "history-rejects",
     "reject-max-spend", "reject-task", "reject-arm", "reject-arm-flag", "reject-ref",
     "batch-budgets", "batch-stops", "batch-no-cost", "batch-interrupted", "reject-batch-options",
     "contaminated-run", "delivered-branch", "no-deliverable", "deliverable-git-fails",
