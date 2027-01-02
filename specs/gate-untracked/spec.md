@@ -5,7 +5,7 @@
 
 ### 1.1 Constraints
 - **Hard:** a modified tracked file and an untracked source file MUST still fail the gate.
-- **Hard:** `references/backlog-quality-gate.md` stays at or below 14497 bytes; `skills/agentic-backlog/SKILL.md` stays below the core ceiling. This change edits neither.
+- **Hard:** `references/backlog-quality-gate.md` stays at or below 14497 bytes; `skills/agentic-backlog/SKILL.md` stays below the core ceiling. This change only removes the words "(the tree is clean)" from the exit 3 row of the reference, because a bad config with a dirty tree is now exit 3.
 - **Soft:** reuse the loop's existing verdicts.
 
 ### 1.2 Success Criteria
@@ -45,6 +45,7 @@ One exclude line covers the gate's tree check and every other git command of the
 - `scripts/lint_plugin.py` — the new case name in the pinned case list, and the pinned reference line "With `decided_by` empty, hand over the verdict's `reason` and `report` lines."
 - `specs/gate-script/spec.md` — amended where it states the old behaviour.
 - `references/usage-log.md` — the `verifier` row of Gate causes.
+- `references/backlog-quality-gate.md` — the exit 3 row.
 - `README.md` — what the gate does with the tree.
 
 ### 3.2 Types and Enums
@@ -126,6 +127,7 @@ N/A — standard library and git.
 | README | the exclude line and the dirty-tree verdict | `README.md` |
 | gate-script spec | the order of the 4.1 steps, row F-19, and what `run` writes | `specs/gate-script/spec.md` |
 | usage log | `verifier` row names the dirty tree | `references/usage-log.md` |
+| quality gate reference | the exit 3 row does not claim a clean tree | `references/backlog-quality-gate.md` |
 
 ## 9. Spec Validation Checklist
 - [x] Requirements use MUST/SHOULD/MAY where they prohibit or oblige

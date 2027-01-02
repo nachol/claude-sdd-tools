@@ -100,7 +100,7 @@ The coordinator records one cause for each `gate-fail` event with `classify`, as
 | `s1-review-open` | step 1, open review findings | `review-open` | as `s1-status` |
 | `s1-evidence` | step 1, missing evidence | `unclassified` | as `s1-status` |
 | `conflict` | step 2.1, merge conflict | `unclassified` | `gate-build` |
-| `verifier` | step 2.2, verifier integrity FAIL | `verifier-integrity` | `gate-build` |
+| `verifier` | step 2.2, verifier integrity FAIL, or a dirty tree at the start of step 2 | `verifier-integrity` | `gate-build` |
 | `pre-gate` | a `pre_gate` command | `build` | `gate-build` |
 | `build` | build command | `build` | `gate-build` |
 | `lint` | lint command | `lint` | `gate-build` |

@@ -48,7 +48,7 @@ This file is part of the agentic-backlog skill (`skills/agentic-backlog/SKILL.md
    | exit 1, `on_update`, `on_update_kind: merge` | apply it; write the `on_update applied:` line; always commit the merge, also with no file changed; run again |
    | exit 1, `on_update`, `on_update_kind: merged_up` | apply it; commit only when files changed; then write the same line; run again |
    | exit 1, `infra` | [Infra failures](../skills/agentic-backlog/SKILL.md#infra-failures) |
-   | exit 3 | end the tick `STOPPED` with the printed line as stop reason. Mid-unit, first keep the `inflight` entry at `gate-build` and check out the default branch (the tree is clean): the next tick relaunches the stage |
+   | exit 3 | end the tick `STOPPED` with the printed line as stop reason. Mid-unit, first keep the `inflight` entry at `gate-build` and check out the default branch: the next tick relaunches the stage |
    | any other: exit 2 or 4, a signal, a timeout, no `python3`, a missing or unparsable verdict file, a `head` mismatch, exit status and verdict that disagree | an `infra` failure of `gate-build`, its cause recorded; [salvage-and-restore](../skills/agentic-backlog/SKILL.md#salvage-and-restore) aborts a merge left in progress. Never a fix pass, never a push |
 
    "Run again" is the whole call, from the start.

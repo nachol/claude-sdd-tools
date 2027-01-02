@@ -25,7 +25,7 @@ Step 1.1 (gate script) -> Step 1.2 (lint pins) -> Step 1.3 (text files)
 
 - All content in English. No home-directory path and no private name in a committed file.
 - `scripts/agentic_gate.py`: standard library only, Python >= 3.8, no new import (the lint pins the import list). Every function, self-test cases included, has the docstring lines `Validates:`, `Fails with:` and `Invariants:`.
-- Do not edit `references/backlog-quality-gate.md` or `skills/agentic-backlog/SKILL.md` (spec 1.1).
+- Do not edit `skills/agentic-backlog/SKILL.md`. The only edit of `references/backlog-quality-gate.md` removes "(the tree is clean)" from its exit 3 row (spec 1.1).
 - Run Python with `-B`; leave no `__pycache__` behind.
 - Run every build, lint and test command from the repository root, in the background, under the gate lock:
 
@@ -127,10 +127,10 @@ GS_CASES, GS_LOOP_RULES
 **Pinned by:** `_gs_rule_findings` in `scripts/lint_plugin.py`; the rule on what the fix agent gets when no command decided.
 
 **Implementation Notes:**
-- The sentence is already in `references/backlog-quality-gate.md`; copy it from there exactly and do not change that file.
+- The sentence is already in `references/backlog-quality-gate.md`; copy it from there exactly.
 - The check's own self-test iterates both tuples, so it needs no change.
 
-**Done-when:** the lint exits 0, and `git diff --name-only` does not list `references/backlog-quality-gate.md`.
+**Done-when:** the lint exits 0.
 
 ---
 
@@ -138,7 +138,7 @@ GS_CASES, GS_LOOP_RULES
 
 **Goal:** no shipped text says that a dirty tree is exit 4 or that `run` writes nothing outside its own files.
 
-**File(s):** `specs/gate-script/spec.md`, `references/usage-log.md`, `README.md`
+**File(s):** `specs/gate-script/spec.md`, `references/usage-log.md`, `references/backlog-quality-gate.md`, `README.md`
 
 **Types/Signatures:** N/A — text only, no exposed symbol.
 
@@ -148,6 +148,8 @@ GS_CASES, GS_LOOP_RULES
   - Row F-19 gives exit 3 for the config syntax and `code_failure` for the dirty tree.
   - Row D-3 says that `run` also appends one line to git's exclude file, and that this is not a git command.
   - The `infra` and exit tables do not contradict these rules.
+- `references/backlog-quality-gate.md`, exit 3 row
+  - The row no longer says that the tree is clean: a bad config with a dirty tree is exit 3.
 - `references/usage-log.md`, `verifier` row of Gate causes
   - The gate path names the dirty tree next to the verifier-integrity failure. The reason, class and event cells do not change.
 - `README.md`, step 2 of the quality gate

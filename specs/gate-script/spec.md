@@ -38,7 +38,7 @@ The helpers already exist with stable exit codes; only the orchestration is pros
 |---|----------|--------|--------|
 | D-1 | Config | strict YAML-subset parser inside the script | advisor-reviewed |
 | D-2 | Auto-detected commands | the loop passes them with `--command`; refused when the config sets that key | advisor-reviewed |
-| D-3 | State | the script writes no `state.json`, report, event or GitHub data; it returns what the loop must record | advisor-reviewed |
+| D-3 | State | the script writes no `state.json`, report, event or GitHub data; it returns what the loop must record; `run` also appends one line to git's exclude file, which is not a git command | advisor-reviewed |
 | D-4 | Masked and narrowed commands | only the script checks them, also at tick start | advisor-reviewed |
 | D-5 | Writing git commands | exactly `git fetch`, `git merge --no-edit`, `git merge --no-ff --no-commit`; never commit, abort, checkout or push | advisor-reviewed |
 | D-6 | Long runs | the loop runs `run` in the background and waits for the notification | from-evidence |
@@ -99,9 +99,9 @@ N/A — the verdict file carries the run.
 ## 4. Behavioral Contract
 
 ### 4.1 Core flow of `run`
-1. Delete `--out`. Refuse a dirty tree (outside `.agentic-backlog/`) or a merge in progress: exit 4.
+1. Delete `--out`. Refuse a merge in progress: exit 4. Append the line `**/__pycache__/*.pyc` to git's exclude file unless the file has it (`specs/gate-untracked/spec.md` 4.1).
 2. Fetch when a remote exists. Read the config from `origin/<default>` (the local default branch when there is no remote). Run the `check-commands` rules; every config finding, a masked or narrowed command included, is exit 3 with its `config: ...` line and no verdict.
-3. Catch up (`ref:17`). Behind and no held key: `git merge --no-edit`. Conflicts: leave the merge, verdict `merge_conflict` with the paths. Behind with a held key and `merge_queue` set: `git merge --no-ff --no-commit`, verdict `on_update` (or `merge_conflict` carrying `on_update` too); nothing is committed. Up to date with a held key and a merge commit from elsewhere, without an `on_update applied:` line in `--report` for the current base: verdict `on_update`, no merge (`references/backlog-merge-queue.md`, Merged up elsewhere).
+3. A tree still dirty outside `.agentic-backlog/` ends the run here with the verdict `code_failure`, before the catch-up and before any project command. Then catch up (`ref:17`). Behind and no held key: `git merge --no-edit`. Conflicts: leave the merge, verdict `merge_conflict` with the paths. Behind with a held key and `merge_queue` set: `git merge --no-ff --no-commit`, verdict `on_update` (or `merge_conflict` carrying `on_update` too); nothing is committed. Up to date with a held key and a merge commit from elsewhere, without an `on_update applied:` line in `--report` for the current base: verdict `on_update`, no merge (`references/backlog-merge-queue.md`, Merged up elsewhere).
 4. Verifier integrity (`ref:23-49`), then `pre_gate`, build, lint, suite reuse (`ref:107-130`), affected cases (`ref:132-164`), pre-flight (`ref:166-186`), test, test summary (`ref:81-105`), "Nothing ran" (`ref:44`). Stop at the first failure.
 5. Commands run as `bash -o pipefail -c`, under the same locks and `locks.wait_s` as today, output redirected to the log.
 
@@ -144,7 +144,7 @@ Each row is a self-test case. Judgement in the reference resolves only toward fa
 | F-16 | pre-flight API error; pre-flight failing otherwise | `infra`; the test decides | ref:168-186 |
 | F-17 | suite reuse: nothing outside `specs/` and `odd/` changed; a code path changed | `pass` without a test run; test runs | ref:107-130 |
 | F-18 | affected cases: subset, zero cases, full run, helper failure | per reference | ref:132-164 |
-| F-19 | unreadable config syntax; dirty tree at start | exit 3; exit 4 | 3.4, 4.1 |
+| F-19 | unreadable config syntax; dirty tree at start | exit 3; `code_failure` | 3.4, 4.1 |
 | F-20 | the diff adds a mask or a narrowing to a file that defines gate commands (`Makefile`, `package.json`, CI workflows) | `pass`, one fact | skill, Inside the gate |
 | F-21 | a non-zero test run whose log has `API Error:`, no pre-flight | `code_failure`, as today | ref:188 |
 | F-22 | a command dies by SEGV, ABRT, BUS, FPE or ILL | `code_failure` | failure handling: a failing test is never `infra` |

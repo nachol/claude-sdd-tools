@@ -8,12 +8,14 @@ Usage (from the repository root):
   python3 -I -B agentic_gate.py check-commands --default <branch> [--command build|lint|test=<cmd>]...
   python3 -I -B agentic_gate.py self-test
 
-`run` deletes --out, catches up with the default branch, checks verifier integrity, runs the
-project's commands and writes the verdict file. `check-commands` validates the config on the
-default branch and writes nothing. Exit codes: 0 verdict pass / config usable; 1 another verdict
-written (self-test: a case failed); 2 usage error; 3 unreadable or invalid config, or a masked or
-narrowed command (one 'config: ...' line on stdout); 4 internal, git or file error. The helpers
-run from the folder of this file. Standard library only; Python >= 3.8.
+`run` deletes --out, refuses a merge in progress, adds `**/__pycache__/*.pyc` to git's exclude
+file (the line stays), catches up with the default branch, checks verifier integrity, runs the
+project's commands and writes the verdict file. A tree that is still dirty is the verdict
+code_failure, before the catch-up and before any command. `check-commands` validates the config on
+the default branch and writes nothing. Exit codes: 0 verdict pass / config usable; 1 another
+verdict written (self-test: a case failed); 2 usage error; 3 unreadable or invalid config, or a
+masked or narrowed command (one 'config: ...' line on stdout); 4 internal, git or file error. The
+helpers run from the folder of this file. Standard library only; Python >= 3.8.
 Spec: specs/gate-script/spec.md.
 """
 from __future__ import annotations
@@ -50,6 +52,8 @@ DEFAULT_WAIT_S = 1800
 DEFAULT_CASES_DIR = "evals"
 MAX_YAML_DEPTH = 32
 MAX_ARTIFACT_BYTES = 5_000_000
+BUILD_CACHE_PATTERN = b"**/__pycache__/*.pyc"   # without `**/` git anchors it to the root
+DIRTY_ENTRIES_MAX = 20                          # entries that the dirty-tree reason names
 FACT_MAX = 300
 ITEM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")            # fullmatch
 KEY_NAME_RE = re.compile(r"[a-z0-9-]+")                             # fullmatch
@@ -965,19 +969,63 @@ def load_config(base: str, detected: Dict[str, str]) -> GateConfig:
 # ---------------------------------------------------------------- catch-up
 
 
-def require_clean_tree() -> None:
-    """Refuse a merge in progress and any change outside STATE_DIR.
+def refuse_merge() -> None:
+    """Refuse a merge in progress.
 
     Validates:  none — internal
-    Fails with: GateError
+    Fails with: GateError when a merge is in progress or git fails
+    Invariants: read-only
+    """
+    status, _, error = _git_status("rev-parse", "--verify", "--quiet", "MERGE_HEAD")
+    if status == 0:
+        raise GateError("a merge is in progress")
+    if status != 1:
+        raise GateError("git rev-parse: exit {}: {}".format(status, error))
+
+
+def exclude_build_cache() -> None:
+    """Add BUILD_CACHE_PATTERN as a line of git's exclude file, unless the file has it.
+
+    Validates:  none — internal
+    Fails with: GateError when git cannot name the exclude file; an OSError on that file or its
+                folder is ignored
+    Invariants: only appends; a file that already has the line is not changed
+    """
+    path = git("rev-parse", "--git-path", "info/exclude")
+    if path.endswith(b"\n"):
+        path = path[:-1]
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read()
+        except FileNotFoundError:
+            data = b""
+        if BUILD_CACHE_PATTERN in data.split(b"\n"):
+            return
+        separator = b"\n" if data and not data.endswith(b"\n") else b""
+        with open(path, "ab") as handle:
+            handle.write(separator + BUILD_CACHE_PATTERN + b"\n")
+    except OSError:
+        pass  # the line only hides caches: without it, the tree check that follows decides
+
+
+def require_clean_tree() -> None:
+    """Fail the unit on any change outside STATE_DIR that git does not ignore.
+
+    Validates:  none — internal
+    Fails with: Stop(code_failure) whose reason names the entries, with an empty decided_by;
+                GateError when git fails
     Invariants: changes no file
     """
-    if _git_status("rev-parse", "--verify", "--quiet", "MERGE_HEAD")[0] == 0:
-        raise GateError("a merge is in progress")
-    status = git("status", "--porcelain", "-z", "--untracked-files=normal", "--", ".",
-                 ":(exclude)" + STATE_DIR)
-    if status:
-        raise GateError("the tree is not clean: {}".format(one_line(_nul(status)[0])))
+    entries = _nul(git("status", "--porcelain", "--no-renames", "-z", "--untracked-files=normal",
+                       "--", ".", ":(exclude)" + STATE_DIR))
+    if not entries:
+        return
+    reason = "the tree is not clean: " + ", ".join(entries[:DIRTY_ENTRIES_MAX])
+    if len(entries) > DIRTY_ENTRIES_MAX:
+        reason += " and {} more".format(len(entries) - DIRTY_ENTRIES_MAX)
+    raise Stop("code_failure", reason)
 
 
 def held_keys(config: GateConfig, declared: Sequence[str], old: str,
@@ -1760,15 +1808,18 @@ def run(options: argparse.Namespace) -> int:
 
     Validates:  --item -> [A-Za-z0-9][A-Za-z0-9._-]{0,63}; --command -> build|lint|test=<non-empty>,
                 one per name; --default -> a branch git resolves
-    Fails with: UsageError, ConfigError, GateError: the exit codes of spec 3.2
-    Invariants: exit 0 only with verdict pass; main() removed the old file at --out
+    Fails with: UsageError, ConfigError, GateError: the exit codes of spec 3.2; a dirty tree is the
+                verdict code_failure, not an error
+    Invariants: exit 0 only with verdict pass; main() removed the old file at --out; a dirty tree
+                ends the run before the catch-up merge and before any project command
     """
     if not ITEM_RE.fullmatch(options.item):
         raise UsageError("--item: not an item id")
     detected = _detected(options.command)
     if git("rev-parse", "--show-prefix").strip():
         raise GateError("not at the repository root")
-    require_clean_tree()
+    refuse_merge()
+    exclude_build_cache()
     if "origin" in _text(git("remote")).split():
         git("fetch", "origin")
     base = base_ref(options.default)
@@ -1776,6 +1827,7 @@ def run(options: argparse.Namespace) -> int:
     stop: Optional[Stop] = None
     reason = ""
     try:
+        require_clean_tree()
         catch_up(gate.config, base, options.declared_key, options.report)
         gate.facts = verifier_integrity(gate.config, base, options.artifact)
         reason = gate.run_all(options.suite_head)
@@ -2686,8 +2738,21 @@ def _case_f15_keys_unreadable(tmp: str) -> None:
     _eq(os.path.exists(box.path(".git/MERGE_HEAD")), False, "no merge")
 
 
+def _refused_tree(box: _Box, reason: str) -> None:
+    """The run ends with the dirty-tree verdict `reason` (exit 1) and no command ran.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside the fixture
+    """
+    verdict = box.gate()
+    _eq((verdict["verdict"], verdict["reason"], verdict["decided_by"], verdict["gate_exit"],
+         box.ran()), ("code_failure", "the tree is not clean: " + reason, [], 1, []), reason)
+
+
 def _case_f19_dirty_tree(tmp: str) -> None:
-    """F-19: a dirty tree and a merge in progress are exit 4; .agentic-backlog/ is not dirty.
+    """F-19: a dirty tree is code_failure with its entries; a merge in progress is exit 4. A bad
+    config (exit 3) and a failed fetch (exit 4) end the run before the tree check.
 
     Validates:  none — internal
     Fails with: AssertionError, OSError
@@ -2695,24 +2760,117 @@ def _case_f19_dirty_tree(tmp: str) -> None:
     """
     box = _green(tmp, {"test": _OK})
     box.write(STATE_DIR + "/state.json", "{}")
-    box.gate()
-    for rel in ("new.txt", "README.md"):
+    _eq(box.gate()["verdict"], "pass", STATE_DIR + " is not dirty")
+    for setting in ("normal", "no"):
+        for rel, entry in (("new.txt", "?? new.txt"), ("README.md", " M README.md")):
+            box = _green(tmp, {"test": _OK})
+            box.git("config", "status.showUntrackedFiles", setting)
+            box.write(rel, "dirty\n")
+            _refused_tree(box, entry)
+    for rel, entry in (("__pycache__/notes.txt", "?? __pycache__/"),        # EC-2
+                       ("a.pyc", "?? a.pyc")):                             # EC-4
+        box = _green(tmp, {"test": _OK})
         box.write(rel, "dirty\n")
-        box.write(_OUT, "old")
-        status, out, error = box.call(*box.arguments())
-        _eq((status, out, os.path.exists(box.path(_OUT))), (4, "", False), rel)
-        _has("not clean", error, "message")
-        box.git("checkout", "-q", "--", "README.md")
-        if rel == "new.txt":
-            os.remove(box.path(rel))
-    box.git("config", "status.showUntrackedFiles", "no")
-    box.write("new.txt", "dirty\n")
-    _eq(box.call(*box.arguments())[0], 4, "untracked, hidden by the git config")
+        box.write("__pycache__/a.pyc", "cache\n")               # ignored next to the other file
+        _refused_tree(box, entry)
+    box = _green(tmp, {"test": _OK}, files={"__pycache__/t.pyc": "base\n"})  # EC-3
+    box.write("__pycache__/t.pyc", "changed\n")
+    _refused_tree(box, " M __pycache__/t.pyc")
+    box = _green(tmp, {"test": _OK})
+    box.git("mv", "README.md", "z.md")
+    _refused_tree(box, "D  README.md, A  z.md")
+    box = _green(tmp, {"test": _OK})
+    names = ["f{:02}.txt".format(number) for number in range(21)]
+    for rel in names[:20]:
+        box.write(rel, "dirty\n")
+    listed = ", ".join("?? " + rel for rel in names[:20])
+    _refused_tree(box, listed)
+    box.write(names[20], "dirty\n")
+    _refused_tree(box, listed + " and 1 more")
+    behind = _behind(tmp, "")
+    head = behind.git("rev-parse", "HEAD")
+    behind.write("new.txt", "dirty\n")
+    _refused_tree(behind, "?? new.txt")
+    _eq((behind.git("rev-parse", "HEAD"), os.path.exists(behind.path(".git/MERGE_HEAD"))),
+        (head, False), "no catch-up")
     other = _behind(tmp, "")
     other.git("merge", "-q", "--no-ff", "--no-commit", "main")
-    status, _, error = other.call(*other.arguments())
-    _eq(status, 4, "merge in progress")
-    _has("merge is in progress", error, "message")
+    other.write(_OUT, "old")
+    _exits_4(other, other.arguments(), "a merge is in progress")
+    bad = _Box(_new(tmp), "commands:\n  test: {a: 1}\n")
+    bad.write("new.txt", "dirty\n")
+    status, out, _ = bad.call(*bad.arguments())
+    _eq((status, out.startswith("config: cannot read "), os.path.exists(bad.path(_OUT))),
+        (3, True, False), "bad config before the tree")
+    lost = _green(tmp, {"test": _OK}, remote=True)
+    lost.git("remote", "set-url", "origin", os.path.join(lost.tmp, "missing.git"))
+    lost.write("new.txt", "dirty\n")
+    _exits_4(lost, lost.arguments(), "git fetch: exit 128")
+
+
+def _case_f19_build_cache(tmp: str) -> None:
+    """F-19: untracked bytecode under __pycache__/ passes; `run` adds its exclude line once.
+
+    Validates:  none — internal
+    Fails with: AssertionError, OSError
+    Invariants: writes only inside `tmp`
+    """
+    box = _green(tmp, {"test": _OK})
+    exclude = box.path(".git/info/exclude")
+
+    def content() -> bytes:
+        """The bytes of the exclude file.
+
+        Validates:  none — internal
+        Fails with: OSError
+        Invariants: read-only
+        """
+        with open(exclude, "rb") as handle:
+            return handle.read()
+
+    def put(data: bytes) -> None:
+        """Replace the exclude file.
+
+        Validates:  none — internal
+        Fails with: OSError
+        Invariants: writes only inside the fixture
+        """
+        with open(exclude, "wb") as handle:
+            handle.write(data)
+
+    line = BUILD_CACHE_PATTERN + b"\n"
+    for rel in ("__pycache__/a.pyc", "new/deep/__pycache__/b.cpython-312.pyc"):
+        box.write(rel, "cache\n")
+    shutil.rmtree(os.path.dirname(exclude))
+    _eq((box.check()[0], os.path.exists(exclude)), (0, False), "check-commands, absent")
+    _eq(box.gate()["verdict"], "pass", "untracked caches")
+    _eq(content(), line, "file and folder created")
+    _eq(box.gate()["verdict"], "pass", "second run")
+    _eq(content(), line, "second run")
+    for before, after in ((b"*.log", b"*.log\n" + line), (b"\xff\n", b"\xff\n" + line),
+                          (b"#" + line, b"#" + line + line)):   # only a whole line counts
+        put(before)
+        _eq(box.check()[0], 0, "check-commands")
+        _eq(content(), before, "check-commands writes nothing")
+        _eq(box.gate()["verdict"], "pass", repr(before))
+        _eq(content(), after, repr(before))
+    linked = _green(tmp, {"test": _OK})                 # in a worktree `.git` is a file
+    exclude = linked.path(".git/info/exclude")
+    tree = os.path.join(linked.tmp, "tree")
+    linked.git("worktree", "add", "-q", "-b", "linked", tree)
+    linked.repo = tree
+    linked.write(_REPORT, "")
+    linked.write("__pycache__/a.pyc", "cache\n")
+    _eq(linked.gate()["verdict"], "pass", "linked worktree")
+    _has(line.decode(), content().decode(), "the shared exclude file")
+    locked = _green(tmp, {"test": _OK})
+    exclude = locked.path(".git/info/exclude")
+    put(b"# none\n")
+    os.chmod(exclude, 0o444)
+    if not os.access(exclude, os.W_OK):             # a user such as root can write it anyway
+        locked.write("__pycache__/a.pyc", "cache\n")
+        _refused_tree(locked, "?? __pycache__/")
+        _eq(content(), b"# none\n", "read-only file")
 
 
 def _case_ec1_no_remote(tmp: str) -> None:
@@ -4280,6 +4438,11 @@ def _case_exit4_git(tmp: str) -> None:
     box = _green(tmp, {"test": _OK})
     box.shim("merge-base --is-ancestor")
     _exits_4(box, box.arguments(), "git merge-base: exit 128")
+    for fail_on, message in (("--quiet MERGE_HEAD", "git rev-parse: exit 128"),
+                             ("--git-path info/exclude", "git rev-parse: exit 128")):
+        box = _green(tmp, {"test": _OK})
+        box.shim(fail_on)
+        _exits_4(box, box.arguments(), message)
     box = _green(tmp, {"test": _OK})
     box.env["PATH"] = _new(tmp)
     _exits_4(box, box.arguments(), "cannot run git: ")
@@ -4490,6 +4653,7 @@ _CASES: Tuple[Tuple[str, Callable[[str], None]], ...] = (
     ("f14-merged-up", _case_f14_merged_up),
     ("f15-keys-unreadable", _case_f15_keys_unreadable),
     ("f19-dirty-tree", _case_f19_dirty_tree),
+    ("f19-build-cache", _case_f19_build_cache),
     ("ec1-no-remote", _case_ec1_no_remote),
     ("catch-up-fetch", _case_catch_up_fetch),
     ("exit4-check-commands", _case_exit4_check_commands),
